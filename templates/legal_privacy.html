@@ -23,7 +23,7 @@
         the data we collect from you.</li>
   </ul>
   <p>Contact: HRzest, {{ seller.address_lines | join(", ") }}, India &middot;
-     <a href="mailto:{{ seller.email }}">{{ seller.email }}</a> &middot; {{ seller.phone }}</p>
+     <a href="mailto:{{ contact_mailto() }}">{{ seller.email }}</a> &middot; {{ seller.phone }}</p>
 
   <h2>2. What we collect</h2>
   <h3>From companies that sign up</h3>
@@ -113,7 +113,7 @@
   <p>Under the DPDP Act you can ask to access your personal data, correct or update it, erase it, withdraw
      consent, nominate someone to act for you, and raise a grievance. If you're an employee, ask your employer:
      HRzest gives employers tools to export or erase an employee's data. You can also email us at
-     <a href="mailto:{{ seller.email }}">{{ seller.email }}</a>. We'll reply within 30 days. If you're not
+     <a href="mailto:{{ contact_mailto() }}">{{ seller.email }}</a>. We'll reply within 30 days. If you're not
      satisfied with our answer, you can complain to the Data Protection Board of India.</p>
 
   <h2>10. Children</h2>
@@ -125,5 +125,5 @@
 
   <h2>12. Grievance officer</h2>
   <p>For any question or complaint about personal data, contact our grievance officer at
-     <a href="mailto:{{ seller.email }}">{{ seller.email }}</a> or {{ seller.address_lines | join(", ") }}, India.</p>
+     <a href="mailto:{{ contact_mailto() }}">{{ seller.email }}</a> or {{ seller.address_lines | join(", ") }}, India.</p>
 {% endblock %}

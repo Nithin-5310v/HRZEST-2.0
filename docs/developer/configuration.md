@@ -60,7 +60,9 @@ Either SMTP or Microsoft Graph. **Production uses Microsoft Graph.**
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM_NAME`, `SMTP_FROM_EMAIL` | SMTP (STARTTLS, or implicit TLS on 465) |
 | `EMAIL_PROVIDER=microsoft_graph`, `MICROSOFT_TENANT_ID`, `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `EMAIL_FROM_EMAIL`, `EMAIL_FROM_NAME`, `MICROSOFT_GRAPH_ENDPOINT` | Microsoft 365 via Graph (`utils/graph_mail.py`). **Not in `.env.example`.** |
 | `EMAIL_CONSOLE` | Print emails to the console instead of sending (development) |
-| `SUPPORT_EMAIL`, `CONTACT_EMAIL` | Addresses shown to users |
+| `SUPPORT_EMAIL` | Inbox the website's forms send enquiries to (default `noreply@hrzest.com`); never shown on a page |
+| `CONTACT_EMAIL` | Address the public pages show (default `contact@hrzest.com`) |
+| `CONTACT_MAILTO` | Where those pages' "email us" links actually send mail (default `noreply@hrzest.com`); the shown address stays `CONTACT_EMAIL` |
 
 A company can also save its own SMTP settings in the app (Settings → Email),
 which override `.env` for that company.

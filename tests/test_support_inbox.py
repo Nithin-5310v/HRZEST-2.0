@@ -122,7 +122,9 @@ class TestEnquiryReceipt:
         (subject, body), = _to(sent, "priya@acme.test")
         assert subject == "Thanks for contacting HRZest"
         assert "Hi Priya," in body and "within one business day" in body
-        assert 'href="mailto:contact@example.test"' in body
+        # Shows the public address; the link writes to CONTACT_MAILTO
+        # (noreply@hrzest.com by default) -- owner's choice, 30 Nov 2026.
+        assert '>contact@example.test</a>' in body and 'href="mailto:noreply@hrzest.com"' in body
         # What they wrote never goes back out (a public form can name any address).
         assert "Secret plans" not in body and "Pricing" not in body
 
@@ -153,20 +155,21 @@ class TestLandingPage:
         monkeypatch.setenv("CONTACT_EMAIL", "help@example.test")
         html = client.get("/").get_data(as_text=True)
         assert "contact@hrzest.com" not in html
-        assert html.count("help@example.test") >= 6
+        assert html.count("help@example.test") >= 5   # the visible address; links write to CONTACT_MAILTO
         assert 'id="contactFormError"' in html
 
     def test_never_shows_the_inbox_enquiries_go_to(self, client, monkeypatch):
         # The inbox is often someone's own mailbox; visitors see
-        # contact@hrzest.com unless CONTACT_EMAIL says otherwise -- never a
-        # noreply@ address.
+        # contact@hrzest.com unless CONTACT_EMAIL says otherwise. The links
+        # write to CONTACT_MAILTO (noreply@hrzest.com), never to SUPPORT_EMAIL,
+        # and noreply@ is never the address people read.
         monkeypatch.delenv("CONTACT_EMAIL", raising=False)
         monkeypatch.setenv("SUPPORT_EMAIL", "person@example.test")
         monkeypatch.setenv("EMAIL_FROM_EMAIL", "sender@example.test")
         html = client.get("/").get_data(as_text=True)
         assert "person@example.test" not in html and "sender@example.test" not in html
         assert html.count("contact@hrzest.com") >= 5
-        assert "noreply@" not in html
+        assert ">noreply@" not in html and 'href="mailto:person@example.test"' not in html
 
     def test_footer_has_no_magzest_credit(self, client):
         html = client.get("/").get_data(as_text=True)
