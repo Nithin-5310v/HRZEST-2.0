@@ -51,10 +51,20 @@ def _master(sql, params=None):
         db.close()
 
 
+# One reference time per test (set by _clean): _insert(minutes_ago=N) lands
+# exactly N minutes before it. Each insert used to take its own NOW() in its
+# own transaction, so on a busy machine the gaps came out a little over a
+# minute and a "600 commits/min" rate read 598.9 (Jenkins main #150,
+# 30 Nov 2026).
+_REF = {}
+
+
 @pytest.fixture(autouse=True)
 def _clean(_fresh_soc_state, client):
     _master("DELETE FROM health_snapshots")
+    _REF["now"] = _master("SELECT NOW()")[0][0]
     yield
+    _REF.clear()
 
 
 @pytest.fixture
@@ -72,8 +82,8 @@ def fake_proc(tmp_path, monkeypatch):
 
 def _insert(source, ok=True, metrics=None, error=None, minutes_ago=0):
     _master("INSERT INTO health_snapshots (taken_at, host, source, ok, metrics, error) "
-            "VALUES (NOW() - (%s * INTERVAL '1 minute'), 'test-host', %s, %s, %s, %s)",
-            (minutes_ago, source, ok, json.dumps(metrics or {}), error))
+            "VALUES (COALESCE(%s, NOW()) - (%s * INTERVAL '1 minute'), 'test-host', %s, %s, %s, %s)",
+            (_REF.get("now"), minutes_ago, source, ok, json.dumps(metrics or {}), error))
 
 
 class TestReadings:
