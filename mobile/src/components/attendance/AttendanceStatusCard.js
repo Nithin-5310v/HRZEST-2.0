@@ -151,8 +151,6 @@ export default function AttendanceStatusCard({
             name={
               checkedIn
                 ? "log-out-outline"
-                : completed
-                ? "refresh-outline"
                 : "log-in-outline"
             }
             size={20}
@@ -163,10 +161,8 @@ export default function AttendanceStatusCard({
             {checking
               ? "Processing..."
               : checkedIn
-              ? "Check Out Shift"
-              : completed
-              ? "Re-Login / Start Session"
-              : "Mark Attendance / Check In"}
+              ? "Check Out"
+              : "Check In"}
           </Text>
         </TouchableOpacity>
       )}

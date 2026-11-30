@@ -103,7 +103,7 @@ class TestCreate:
         page = client.get("/my_workspace")
         assert page.status_code == 200
         html = page.get_data(as_text=True)
-        assert emp_id in html and "Mark Attendance" in html
+        assert emp_id in html and "Check In" in html   # the attendance button (not checked in yet)
         # Their sign-in is the admin login: no separate employee password form.
         assert "Update Password" not in html
 
