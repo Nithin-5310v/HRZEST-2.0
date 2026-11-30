@@ -151,6 +151,21 @@ def plan_price_filter(paise):
     return format_price_inr(paise)
 
 
+@app.template_filter("avatar_initials")
+def avatar_initials_filter(name):
+    """"Rahul Sharma" -> "RS", "priya" -> "P": the letters shown in the coloured
+    circle that stands in for a photo (employees list)."""
+    words = str(name or "").split()
+    return "".join(w[0] for w in words[:2]).upper() or "?"
+
+
+@app.template_filter("avatar_color")
+def avatar_color_filter(name):
+    """0-7, always the same for the same name (not hash(): that changes every
+    restart), so a person keeps their circle colour; the CSS has c0..c7."""
+    return sum(ord(c) for c in str(name or "").lower()) % 8
+
+
 def _csrf_token():
     if "_csrf" not in session:
         session["_csrf"] = secrets.token_hex(32)
@@ -343,6 +358,29 @@ def inject_admin_name():
     words = (name or "").split()
     initials = "".join(w[0] for w in words[:2]) if len(words) > 1 else (name or username or "Admin")[:2]
     return {"admin_display_name": name, "admin_initials": initials.upper()}
+
+
+@app.context_processor
+def inject_sidebar_pins():
+    """The signed-in person's pinned sidebar items, as the JSON text that
+    static/sidebar.js reads from data-pins in templates/admin_base.html; ""
+    means "nothing saved yet" (the script then pins the default three).
+    Fail-soft, like the other banner lookups above."""
+    if not session.get("admin_logged_in"):
+        return {}
+    pins = ""
+    try:
+        db = get_db_connection()
+        cursor = db.cursor(buffered=True)
+        cursor.execute("SELECT sidebar_pins FROM admin_ui_prefs WHERE username=%s",
+                       (session.get("admin_username") or "",))
+        row = cursor.fetchone()
+        pins = (row[0] if row else "") or ""
+        cursor.close()
+        db.close()
+    except Exception:
+        app_log.warning("inject_sidebar_pins: lookup failed", exc_info=True)
+    return {"sidebar_pins": pins}
 
 
 @app.context_processor
