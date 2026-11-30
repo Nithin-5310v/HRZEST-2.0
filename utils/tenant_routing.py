@@ -20,8 +20,14 @@ middleware and blueprints/org.py's subdomain-format validation import it
 from here, so a new top-level route only needs to be added to one place.
 """
 import logging
+import re
 
 _log = logging.getLogger("attendance")
+
+# "/tel:+91...", "/mailto:x@y", "/acme/tel:..." -- a link scheme where a page
+# path should be (TenantPrefixMiddleware redirects these home). Group 1 is
+# the home to send them to: "/" or "/<slug>/".
+_LINK_AS_PAGE_RE = re.compile(r"^(/(?:[a-z0-9][a-z0-9-]{0,62}/)?)(?:tel|mailto|sms|callto):", re.IGNORECASE)
 
 RESERVED_PATH_SEGMENTS = frozenset({
     # infra / static
@@ -66,6 +72,18 @@ class TenantPrefixMiddleware:
         self.wsgi_app = wsgi_app
 
     def __call__(self, environ, start_response):
+        # A phone or email link fetched as if it were a page: crawlers and
+        # site scanners turn href="tel:+91..." into hrzest.com/tel:+91...
+        # (or /<company>/tel:...). It isn't a company or a page, so answer
+        # with a permanent redirect to that site's home instead of a 404.
+        # The Location is built only from a slug-shaped segment, never from
+        # anything else in the path, so it can't redirect off-site.
+        link = _LINK_AS_PAGE_RE.match(environ.get("PATH_INFO", "") or "")
+        if link:
+            start_response("301 Moved Permanently", [
+                ("Location", link.group(1)), ("Content-Length", "0"),
+                ("Cache-Control", "public, max-age=86400")])
+            return [b""]
         try:
             seg = environ.get("PATH_INFO", "").lstrip("/").split("/", 1)[0] or None
         except Exception:
