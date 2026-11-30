@@ -48,6 +48,9 @@
         <div class="wov-att-cell"><span class="wov-lbl">Shift</span><span class="wov-val">{{ emp[8].strftime('%I:%M %p') }} – {{ emp[9].strftime('%I:%M %p') }}</span></div>
         {% endif %}
       </div>
+      {# Check Out while checked in (logout); Check In after checking out
+         starts a new session (re-login). #}
+      <button type="button" class="wks-btn wks-btn-primary u-mt-12" data-on-click="{{ _mark_att }}"><i class="ti ti-{{ 'logout' if att_next == 'out' else 'login' }}" data-att-icon></i> <span data-att-label>{{ 'Check Out' if att_next == 'out' else 'Check In' }}</span></button>
       {% else %}
       <div class="wov-empty-row">
         <span class="wov-empty-ico"><i class="ti ti-clock"></i></span>
@@ -55,7 +58,7 @@
           <div class="wov-empty-title">You haven't checked in today</div>
           <div class="wov-empty-sub">{% if emp[8] and emp[9] %}Your shift: {{ emp[8].strftime('%I:%M %p') }} – {{ emp[9].strftime('%I:%M %p') }}{% else %}Mark your attendance to start the day.{% endif %}</div>
         </div>
-        <button type="button" class="wks-btn wks-btn-primary wov-empty-cta" data-on-click="{{ _mark_att }}"><i class="ti ti-fingerprint"></i> Check in</button>
+        <button type="button" class="wks-btn wks-btn-primary wov-empty-cta" data-on-click="{{ _mark_att }}"><i class="ti ti-login" data-att-icon></i> <span data-att-label>Check In</span></button>
       </div>
       {% endif %}
     </section>

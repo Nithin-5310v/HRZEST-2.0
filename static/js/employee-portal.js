@@ -598,20 +598,41 @@
         return null;
       }
 
+      // The attendance buttons say what the next punch does: "Check In"
+      // (login, or the re-login after checking out) or "Check Out" (logout).
+      // The page starts from portal.py's att_next (the modal's
+      // data-att-next) and flips it after each punch.
+      function attNext() {
+        var modal = document.getElementById("wfhScanModal");
+        return modal && modal.getAttribute("data-att-next") === "out" ? "out" : "in";
+      }
+      function setAttNext(next) {
+        var modal = document.getElementById("wfhScanModal");
+        if (modal) modal.setAttribute("data-att-next", next);
+        var word = next === "out" ? "Check Out" : "Check In";
+        document.querySelectorAll("[data-att-label]").forEach(function (el) { el.textContent = word; });
+        document.querySelectorAll("[data-att-icon]").forEach(function (el) {
+          el.className = "ti " + (next === "out" ? "ti-logout" : "ti-login");
+        });
+      }
+
       function openWfhScanner() {
         resetWfhUI();
         var combo = pickAuthCombo();
-        var labels = {
-          qr_face: "Start QR + Face Scanner", qr_fingerprint: "Start QR + Fingerprint Check-In",
-          fingerprint_only: "Start Fingerprint Check-In", qr_only: "Start QR Check-In",
+        var word = attNext() === "out" ? "Check Out" : "Check In";
+        var methods = {
+          qr_face: "QR + Face", qr_fingerprint: "QR + Fingerprint",
+          fingerprint_only: "Fingerprint", qr_only: "QR Code",
         };
+        var labels = {};
+        Object.keys(methods).forEach(function (k) { labels[k] = word + " with " + methods[k]; });
         var subtitles = {
           qr_face: "QR code + face verification + location check",
           qr_fingerprint: "QR code + fingerprint verification + location check",
           fingerprint_only: "Fingerprint verification + location check",
           qr_only: "QR code + location check",
         };
-        document.getElementById("wfhStartBtnLabel").textContent = labels[combo] || "Start Attendance Check-In";
+        document.getElementById("wfhStartBtnLabel").textContent = labels[combo] || word;
         document.getElementById("wfhSubtitle").textContent = subtitles[combo] || "Location check + verification";
         document.getElementById("wfhScanModal").style.display = "flex";
       }
@@ -875,8 +896,14 @@
           var typeMap = {
             "Full Day": "Full Day ✅", "Late - Full Day": "Late – Full Day ⚠️", "Half Day": "Half Day ⚠️",
           };
+          // A logout means the next punch is a Check In again; a login or a
+          // re-login means it's a Check Out. (A re-login used to be shown as
+          // a logout.)
+          var checkedOut = result.type === "logout";
+          setAttNext(checkedOut ? "in" : "out");
           var resBox    = document.getElementById("wfhResult");
-          var resTitle  = result.type === "login" ? "📍 Login Recorded ✅" : "📍 Logout Recorded ✅";
+          var resTitle  = checkedOut ? "📍 Check-Out Recorded ✅"
+                        : result.type === "relogin" ? "📍 Checked In Again ✅" : "📍 Check-In Recorded ✅";
           var resStatus = statusMap[result.status] || result.status;
           var resType   = result.att_type ? (typeMap[result.att_type] || result.att_type) : "";
           resBox.innerHTML =

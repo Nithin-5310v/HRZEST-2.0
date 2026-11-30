@@ -33,9 +33,12 @@
     </script>
 
     {# ═══ WFH SCANNER MODAL ═══ #}
-    <div class="u-d-none u-pos-fixed u-ins-0 u-bg-rgba15_23_42_0d75 u-zi-9999 u-ai-center u-jc-center u-p-20" id="wfhScanModal">
+    {# data-att-next: "in" = the next punch is a Check In (login), "out" = a
+       Check Out (logout); portal.py's att_next, flipped by
+       employee-portal.js after each punch. #}
+    <div class="u-d-none u-pos-fixed u-ins-0 u-bg-rgba15_23_42_0d75 u-zi-9999 u-ai-center u-jc-center u-p-20" id="wfhScanModal" data-att-next="{{ att_next or 'in' }}">
       <div class="u-bg-fff u-br-24 u-p-28-24-22 u-w-100pct u-maxw-440 u-ta-center u-shad-0-24-64-rgba15e5c1b1">
-        <div class="u-fs-17 u-fw-800 u-c-1e293b u-mb-6">&#128205; Mark Attendance</div>
+        <div class="u-fs-17 u-fw-800 u-c-1e293b u-mb-6">&#128205; <span data-att-label>{{ 'Check Out' if att_next == 'out' else 'Check In' }}</span></div>
         <div class="u-fs-12 u-c-64748b u-mb-18" id="wfhSubtitle">Location check + your company's configured verification method(s)</div>
 
         <div class="u-pos-relative u-w-240 u-h-240 u-m-0-auto-18 u-br-18 u-ov-hidden u-bg-f0f7ff u-bd-2-solid-bfdbfe">
@@ -54,7 +57,7 @@
         </style>
 
         <button class="u-w-100pct u-p-13 u-bd-none u-br-13 u-bg-linear-gradiene7a6cb u-c-fff u-fs-14 u-fw-800 u-cur-pointer u-mb-10" id="wfhStartBtn" data-on-click="startWfhFlow()">
-          &#128247; <span id="wfhStartBtnLabel">Start Attendance Check-In</span>
+          &#128247; <span id="wfhStartBtnLabel">{{ 'Check Out' if att_next == 'out' else 'Check In' }}</span>
         </button>
 
         <div class="u-d-none u-bg-f0f7ff u-bd-1-solid-bfdbfe u-br-10 u-p-11-14 u-fs-13 u-c-1e40af u-mb-10" id="wfhStatus"></div>

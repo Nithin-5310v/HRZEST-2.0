@@ -450,6 +450,10 @@ def _build_portal_context(emp_id):
         "today": today.strftime("%d %b %Y"),
         "today_long": today.strftime("%A, %d %B %Y"),
         "today_att": today_att,
+        # What the attendance button does next, so it can say so: "out" while
+        # checked in (Check Out = logout), else "in" (Check In = login, or the
+        # re-login after checking out). Same rule as the check-in routes.
+        "att_next": "out" if (today_att and today_att[0] and not today_att[1]) else "in",
         "monthly_att": monthly_att,
         "full_days": full_days, "late_days": late_days,
         "half_days": half_days, "absent_days": absent_days,
