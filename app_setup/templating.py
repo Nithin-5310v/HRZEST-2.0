@@ -182,6 +182,11 @@ app.jinja_env.globals["static_url"] = _static_url
 app.jinja_env.globals["photo_max_mb"] = _MAX_PHOTO_SIZE_MB
 app.jinja_env.globals["photo_min_px"] = PHOTO_MIN_PX
 app.jinja_env.globals["photo_rules_hint"] = PHOTO_RULES_HINT
+# The address every public "email us" link sends to (utils/email_utils.py):
+# pages show contact@hrzest.com, the mailto: goes here. Also used by the
+# email templates, which render on this same environment.
+from utils.email_utils import public_contact_mailto as _public_contact_mailto  # noqa: E402
+app.jinja_env.globals["contact_mailto"] = _public_contact_mailto
 
 
 # A <script>/<style> tag in a template's own source, not yet carrying a nonce.

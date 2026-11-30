@@ -148,6 +148,17 @@ def public_contact_email():
     return os.environ.get("CONTACT_EMAIL", "").strip() or "contact@hrzest.com"
 
 
+def public_contact_mailto():
+    """Where the website's email links send mail: CONTACT_MAILTO, else
+    noreply@hrzest.com (the team's Microsoft 365 mailbox; owner's choice,
+    30 Nov 2026). The pages keep SHOWING public_contact_email()
+    (contact@hrzest.com); only the link target, the mailto: address, is
+    this one. Never SUPPORT_EMAIL: a link's target is visible in the page
+    source and in the visitor's mail app, and SUPPORT_EMAIL may be a team
+    member's own mailbox."""
+    return os.environ.get("CONTACT_MAILTO", "").strip() or "noreply@hrzest.com"
+
+
 def render_email(template, **context):
     """HTML of templates/emails/<template> (layout: emails/base.html).
     Rendered on the app's Jinja environment directly, so it works outside a

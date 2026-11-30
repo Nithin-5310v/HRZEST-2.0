@@ -46,7 +46,7 @@
   <h2>5. Cancelling</h2>
   <p>You can cancel at any time, and you won't be charged for later billing periods. Amounts already paid
      aren't refunded, except where the law requires or we've charged you by mistake. If you think a charge is
-     wrong, email <a href="mailto:{{ seller.email }}">{{ seller.email }}</a> within 30 days of it.</p>
+     wrong, email <a href="mailto:{{ contact_mailto() }}">{{ seller.email }}</a> within 30 days of it.</p>
 
   <h2>6. Your data</h2>
   <ul>
@@ -74,7 +74,7 @@
   <h2>8. Availability and support</h2>
   <p>We work to keep HRzest available and secure, but we can't promise it will never be interrupted, for example
      during maintenance or outages at our providers. Support is available by email at
-     <a href="mailto:{{ seller.email }}">{{ seller.email }}</a> and by phone on {{ seller.phone }}.</p>
+     <a href="mailto:{{ contact_mailto() }}">{{ seller.email }}</a> and by phone on {{ seller.phone }}.</p>
 
   <h2>9. Responsibility and liability</h2>
   <ul>
@@ -100,5 +100,5 @@
 
   <h2>13. Contact</h2>
   <p>HRzest, {{ seller.address_lines | join(", ") }}, India &middot;
-     <a href="mailto:{{ seller.email }}">{{ seller.email }}</a> &middot; {{ seller.phone }}</p>
+     <a href="mailto:{{ contact_mailto() }}">{{ seller.email }}</a> &middot; {{ seller.phone }}</p>
 {% endblock %}
