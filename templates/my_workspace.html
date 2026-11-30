@@ -319,7 +319,7 @@
                the same one the employee portal's dashboard uses. With no
                check-in method enabled there's nothing to scan, so it shows
                the Attendance tab instead. #}
-            <button type="button" class="wks-btn wks-btn-light" id="sbn-ov-attendance" data-on-click="{{ _mark_att }}"><i class="ti ti-fingerprint"></i> Mark Attendance</button>
+            <button type="button" class="wks-btn wks-btn-light" id="sbn-ov-attendance" data-on-click="{{ _mark_att }}"><i class="ti ti-fingerprint"></i> <span data-att-label>{{ 'Check Out' if att_next == 'out' else 'Check In' }}</span></button>
             <button type="button" class="wks-btn wks-btn-ghost" data-on-click="showView('apply-leave')"><i class="ti ti-calendar-event"></i> Apply Leave</button>
             <button type="button" class="wks-btn wks-btn-ghost" data-on-click="showView('tickets')"><i class="ti ti-ticket"></i> Raise Ticket</button>
           </div>

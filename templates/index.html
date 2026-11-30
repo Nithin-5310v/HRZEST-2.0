@@ -1430,17 +1430,19 @@
           "Half Day":        { label: "Half Day ⚠️",         cls: "val-red"    },
         };
 
-        if (result.type === "login") {
-          $("resultTitle").textContent  = "Login Recorded ✅";
-          $("rAction").textContent      = "Login";
+        // Check In = login (or the re-login after checking out); Check Out =
+        // logout. A re-login used to be shown as a logout.
+        if (result.type === "login" || result.type === "relogin") {
+          $("resultTitle").textContent  = result.type === "relogin" ? "Checked In Again ✅" : "Check-In Recorded ✅";
+          $("rAction").textContent      = "Check In";
           $("rAction").className        = "val-green";
           $("attTypeRow").style.display = "none";
           $("overtimeRow").style.display= "none";
           const s = statusMap[result.status] || { label: result.status, cls: "val-blue" };
           $("rStatus").textContent = s.label; $("rStatus").className = s.cls;
         } else {
-          $("resultTitle").textContent  = "Logout Recorded ✅";
-          $("rAction").textContent      = "Logout";
+          $("resultTitle").textContent  = "Check-Out Recorded ✅";
+          $("rAction").textContent      = "Check Out";
           $("rAction").className        = "val-blue";
           const s = statusMap[result.status] || { label: result.status, cls: "val-blue" };
           $("rStatus").textContent = s.label; $("rStatus").className = s.cls;

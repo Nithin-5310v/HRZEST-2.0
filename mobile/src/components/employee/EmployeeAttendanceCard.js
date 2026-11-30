@@ -116,8 +116,6 @@ export default function EmployeeAttendanceCard({
           name={
             checkedIn
               ? "log-out-outline"
-              : completed
-              ? "refresh-outline"
               : "log-in-outline"
           }
           size={20}
@@ -128,8 +126,6 @@ export default function EmployeeAttendanceCard({
             ? "Processing..."
             : checkedIn
             ? "Check Out"
-            : completed
-            ? "Re-Login / Punch In"
             : "Check In"}
         </Text>
       </TouchableOpacity>

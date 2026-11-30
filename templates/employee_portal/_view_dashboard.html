@@ -193,8 +193,10 @@
           </div>
 
           {% if attendance_auth_cfg.qr_enabled or attendance_auth_cfg.face_enabled or attendance_auth_cfg.fingerprint_enabled %}
+          {# Check In (login) or Check Out (logout): att_next from portal.py;
+             employee-portal.js flips it after each punch. #}
           <button class="u-mt-8 u-w-100pct u-p-9 u-bd-none u-br-10 u-bg-linear-gradiene7a6cb u-c-fff u-fs-13 u-fw-700 u-cur-pointer u-d-flex u-ai-center u-jc-center u-gap-8" data-on-click="openWfhScanner()">
-            Mark Attendance
+            <span data-att-label>{{ 'Check Out' if att_next == 'out' else 'Check In' }}</span>
           </button>
           {% endif %}
         </div>
