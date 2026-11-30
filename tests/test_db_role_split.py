@@ -131,6 +131,26 @@ class TestOwnerContext:
         assert seen["in_context"] is False
 
 
+def test_startup_migration_gate_runs_on_the_owner_role(monkeypatch):
+    """The gate creates att_master.schema_migrations (DDL), so its connection
+    must come from the owner pool too. On the runtime role every boot failed
+    with "permission denied for schema att_master" and skipped migrations."""
+    from migrations import runner
+    gate_depth, migrate_depth = [], []
+
+    def no_gate():
+        gate_depth.append(getattr(database._owner_ctx, "depth", 0))
+        raise RuntimeError("no advisory locks")  # takes the ungated path
+
+    monkeypatch.setattr(runner, "get_db_connection", no_gate)
+    runner.run_startup_migrations(
+        lambda: migrate_depth.append(getattr(database._owner_ctx, "depth", 0)),
+        lambda: None, lambda: None)
+    assert gate_depth == [1]
+    assert migrate_depth == [1]
+    assert getattr(database._owner_ctx, "depth", 0) == 0
+
+
 def test_grant_statements_are_pure_and_reject_unsafe_identifiers():
     ok = database.runtime_grant_statements("tenant_acme", "hrzest_app")
     assert any("GRANT USAGE ON SCHEMA \"tenant_acme\"" in s for s in ok)
