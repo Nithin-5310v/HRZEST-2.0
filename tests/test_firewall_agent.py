@@ -4,6 +4,7 @@ real app -- that what it sends is accepted, stored and shown, and that the
 ban list it enforces is the one the SOC console manages.
 """
 import base64
+import datetime
 import importlib.util
 import ipaddress
 import json
@@ -23,15 +24,36 @@ _spec.loader.exec_module(agent)
 
 SECRET = "a" * 40
 NOW = time.time()
+IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
 
 
 def unb64(s):
     return base64.b64decode(s).decode() if s else None
 
 
+# Log lines with the current time, for the end-to-end tests. The app drops
+# firewall events more than 7 days old (utils/firewall_events._epoch), so a line
+# with a fixed date stops reaching the database a week later: the 21 Nov 2026
+# lines failed main #147 on 28 Nov. The parser tests below keep their fixed
+# dates; they check the parsing, not the app.
+def kern_line_now():
+    stamp = datetime.datetime.fromtimestamp(time.time() - 60, IST).strftime("%Y-%m-%dT%H:%M:%S.%f+05:30")
+    return TestHostFirewallLines.LINE_AT.format(stamp)
+
+
+def fail2ban_ban_now():
+    # fail2ban and ModSecurity write the server's local time (the agent reads them with time.mktime)
+    return TestFail2banLines.BAN_AT.format(time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - 60)))
+
+
+def modsec_stamp_now():
+    return time.strftime("%a %b %d %H:%M:%S %Y", time.localtime(time.time() - 60))
+
+
 class TestHostFirewallLines:
-    LINE = ("2026-11-21T06:31:51.601234+05:30 ip-10-0-1-5 kernel: [FW-DROP] IN=ens5 OUT= MAC=0a:1b SRC=45.33.32.156 "
-            "DST=10.0.1.5 LEN=60 TOS=0x00 PREC=0x00 TTL=50 ID=1 DF PROTO=TCP SPT=51515 DPT=3389 WINDOW=64240 SYN URGP=0")
+    LINE_AT = ("{} ip-10-0-1-5 kernel: [FW-DROP] IN=ens5 OUT= MAC=0a:1b SRC=45.33.32.156 "
+               "DST=10.0.1.5 LEN=60 TOS=0x00 PREC=0x00 TTL=50 ID=1 DF PROTO=TCP SPT=51515 DPT=3389 WINDOW=64240 SYN URGP=0")
+    LINE = LINE_AT.format("2026-11-21T06:31:51.601234+05:30")
 
     def test_inbound_drop(self):
         e = agent.parse_kern_line(self.LINE, NOW)
@@ -63,8 +85,10 @@ class TestHostFirewallLines:
 
 
 class TestFail2banLines:
+    BAN_AT = "{},601 fail2ban.actions        [125]: NOTICE  [hrzest-modsec] Ban 45.33.32.156"
+
     def test_ban_and_unban(self):
-        e = agent.parse_fail2ban_line("2026-11-21 06:31:51,601 fail2ban.actions        [125]: NOTICE  [hrzest-modsec] Ban 45.33.32.156")
+        e = agent.parse_fail2ban_line(self.BAN_AT.format("2026-11-21 06:31:51"))
         assert (e["layer"], e["action"], e["src_ip"], e["rule"]) == ("fail2ban", "ban", "45.33.32.156", "hrzest-modsec")
         e = agent.parse_fail2ban_line("2026-11-21 07:31:51,601 fail2ban.actions        [125]: NOTICE  [sshd] Unban 45.33.32.156")
         assert e["action"] == "unban"
@@ -79,9 +103,10 @@ class TestFail2banLines:
 
 
 class TestModSecurityRecords:
-    def record(self, code=403, rules=("941100", "941110", "949110"), ip="45.33.32.156"):
+    def record(self, code=403, rules=("941100", "941110", "949110"), ip="45.33.32.156",
+               stamp="Sat Nov 21 06:21:24 2026"):
         return json.dumps({"transaction": {
-            "client_ip": ip, "time_stamp": "Sat Nov 21 06:21:24 2026",
+            "client_ip": ip, "time_stamp": stamp,
             "request": {"method": "GET", "http_version": 2.0, "uri": "/acme/x?q=<script>alert(1)</script>"},
             "response": {"http_code": code},
             "messages": [{"message": "m", "details": {"ruleId": r}} for r in rules]}})
@@ -264,12 +289,13 @@ class TestEndToEnd:
     def test_every_host_layer_reaches_the_soc(self, wired, db_engine):
         a, d = wired
         a.cycle()                                   # first sight of the logs: start at their end
+        line = kern_line_now()
         with open(d / "ufw.log", "a") as fh:
-            fh.write(TestHostFirewallLines.LINE + "\n" + TestHostFirewallLines.LINE + "\n")
+            fh.write(line + "\n" + line + "\n")
         with open(d / "fail2ban.log", "a") as fh:
-            fh.write("2026-11-21 06:31:51,601 fail2ban.actions        [125]: NOTICE  [hrzest-modsec] Ban 45.33.32.156\n")
+            fh.write(fail2ban_ban_now() + "\n")
         with open(d / "audit.json", "a") as fh:
-            fh.write(TestModSecurityRecords().record() + "\n")
+            fh.write(TestModSecurityRecords().record(stamp=modsec_stamp_now()) + "\n")
         a.cycle()
         assert all(v.get("ok") for k, v in a.layers.items() if k in ("host", "fail2ban", "proxy", "app_report", "app_blocklist")), a.layers
         cur = db_engine.cursor()
@@ -311,7 +337,7 @@ class TestEndToEnd:
         a.cycle()
         a.cfg.secret, real = "b" * 40, a.cfg.secret
         with open(d / "ufw.log", "a") as fh:
-            fh.write(TestHostFirewallLines.LINE + "\n")
+            fh.write(kern_line_now() + "\n")
         a.cycle()
         assert len(a.pending) == 1
         a.cfg.secret = real
