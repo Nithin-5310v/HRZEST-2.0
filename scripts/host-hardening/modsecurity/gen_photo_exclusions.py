@@ -10,8 +10,10 @@ that the file matches what this prints.
 """
 import pathlib
 
-# CRS rules that read the "data:image/jpeg;base64," prefix as an attack.
-RULES = ("932235", "932260", "934170", "941130", "941170")
+# CRS rules that read the "data:image/jpeg;base64," prefix as an attack, and
+# 930120 (OS file names), which matched inside a check-in photo's base64 data
+# on 2026-11-30 and blocked a kiosk check-in.
+RULES = ("932235", "932260", "934170", "941130", "941170", "930120")
 # Fields that carry a photo as a data: URI, form-encoded or JSON.
 FIELDS = ("face_image", "face_photo", "photo")
 # Liveness frames the app reads (utils/liveness.py MAX_FRAMES).
@@ -23,7 +25,9 @@ HEADER = """# ── photos sent as data: URIs ───────────
 # Check-in and profile photos arrive as "data:image/jpeg;base64,...". The
 # prefix alone reads as an XSS attribute vector (941130, 941170), a PHP data
 # scheme (934170) and a ";" command separator (932235, 932260) -- 25 points,
-# every time. Excluded for these fields only (and the liveness frames the app
+# every time. The random-looking base64 that follows can also spell an OS file
+# name by chance (930120, which blocked a check-in on 2026-11-30).
+# Excluded for these fields only (and the liveness frames the app
 # reads), never by value: a value-based exclusion would let a request switch
 # the rules off for its other fields by carrying one dummy image. The app
 # decodes these as base64 and rejects anything else.

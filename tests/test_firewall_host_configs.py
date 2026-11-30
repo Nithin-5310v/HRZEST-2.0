@@ -103,6 +103,30 @@ class TestModSecurityExclusions:
         for field in gen.FIELDS:
             assert re.search(r'\.get\(\s*"' + field + '"', src), f"no route reads {field!r} any more"
 
+    def test_check_in_photos_never_trip_the_os_file_rule(self):
+        # 930120 matched inside a kiosk check-in photo's base64 (2026-11-30)
+        # and blocked it; the photo and liveness-frame fields are excluded.
+        before = _text(MODSEC / "hrzest-before-crs.conf")
+        gen = _load(MODSEC / "gen_photo_exclusions.py", "gen_photo_exclusions")
+        assert "930120" in gen.RULES
+        for target in ("ARGS:json.face_image", "ARGS:face_image", "ARGS:json.liveness.frames.array_0",
+                       f"ARGS:json.liveness.frames.array_{gen.FRAMES - 1}"):
+            assert f"ruleRemoveTargetById=930120;{target}" in before, target
+
+    def test_browser_reports_are_logged_never_blocked(self):
+        # Browser-sent CSP reports tripped 934110 + 941170 every minute or
+        # two; five blocks got the office's address banned by fail2ban
+        # (2026-11-30). Both report endpoints run in DetectionOnly.
+        before = _text(MODSEC / "hrzest-before-crs.conf")
+        m = re.search(r'SecRule REQUEST_FILENAME "@rx ([^"]+)" \\\n\s+"id:1001002,phase:1,pass,nolog,'
+                      r'ctl:ruleEngine=DetectionOnly"', before)
+        assert m, "the browser-report exclusion is missing"
+        rx = re.compile(m.group(1))
+        for path in ("/csp-report", "/api/client-log", "/gradzest/csp-report"):
+            assert rx.match(path), path
+        for path in ("/attendance", "/csp-report/x", "/api/client-logs", "/x/y/csp-report", "/login"):
+            assert not rx.match(path), path
+
     def test_rule_ids_are_unique_and_in_this_apps_range(self):
         ids = []
         for f in ("modsecurity.conf", "hrzest-before-crs.conf", "hrzest-after-crs.conf"):
