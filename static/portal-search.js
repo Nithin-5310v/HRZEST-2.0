@@ -72,7 +72,8 @@
     {t: 'Present Today', s: 'Attendance › Employees present today', u: '/today_present', i: 'user-check', k: 'present today in office checked in'},
     {t: 'Absent Today', s: 'Attendance › Employees absent today', u: '/today_absent', i: 'user-x', k: 'absent today missing not checked in absentees'},
     {t: 'Late Today', s: 'Attendance › Late check-ins today', u: '/today_late', i: 'alarm', k: 'late today late login late check in'},
-    {t: 'Bulk Mark Attendance', s: 'Attendance › Mark attendance for many employees', u: '/bulk_mark_attendance', i: 'list-check', k: 'mark attendance manual bulk correct regularize'},
+    {t: 'Bulk Mark Attendance', s: 'Attendance › Mark attendance for many employees', u: '/bulk_mark_attendance', i: 'list-check', k: 'mark attendance manual bulk correct regularize range week'},
+    {t: 'Import Attendance from Excel', s: 'Attendance › Upload a month of attendance', u: '/attendance/import', i: 'file-spreadsheet', k: 'attendance import excel xlsx upload month sheet muster bulk manual'},
     {t: 'Attendance Methods', s: 'Settings › Face, QR, GPS, passkey check-in', u: '/settings?tab=attendance', i: 'fingerprint', k: 'face recognition qr gps geofence passkey biometric punch method', r: 'admin'},
 
     // Leaves & Holidays

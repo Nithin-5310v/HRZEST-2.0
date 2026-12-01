@@ -885,3 +885,8 @@ def profile_reply_ticket(ticket_id):
     else:
         flash("Reply sent.", "success")
     return redirect(tpath(f"/profile/tickets/{ticket_id}"))
+
+
+# Delete my admin account -- after handing over to a new Administrator --
+# adds its routes to this blueprint (a module of its own).
+from blueprints import admin_handover  # noqa: E402,F401

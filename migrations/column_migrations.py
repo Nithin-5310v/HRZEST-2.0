@@ -30,6 +30,32 @@ def _run_schema_migrations(cursor, db):
     _run_role_hierarchy_migration(cursor, db)
     _run_default_roles_to_custom_migration(cursor, db)
     _run_pt_slabs_migration(cursor, db)
+    _run_pf_switch_and_state_pt_migration(cursor, db)
+
+
+def _run_pf_switch_and_state_pt_migration(cursor, db):
+    """PF on/off and Professional Tax by state (owner's request, 2026-12-01).
+
+    pf_enabled: a company that doesn't provide PF switches it off instead of
+    typing 0%. A company whose PF rates are both 0 starts switched off; the
+    rest start on. Filled only where still NULL, so a later change is kept.
+
+    pt_state / pt_slabs / pt_slabs_women / pt_feb_amount: the state's slab
+    table (utils/professional_tax.py). NULL until the company saves its
+    slabs; until then the three-slab columns apply as before."""
+    try:
+        cursor.execute("ALTER TABLE payroll_config ADD COLUMN IF NOT EXISTS pf_enabled SMALLINT")
+        cursor.execute("UPDATE payroll_config SET pf_enabled = CASE WHEN COALESCE(pf_employee_pct, 12) = 0 "
+                       "AND COALESCE(pf_employer_pct, 12) = 0 THEN 0 ELSE 1 END WHERE pf_enabled IS NULL")
+        cursor.execute("ALTER TABLE payroll_config ALTER COLUMN pf_enabled SET DEFAULT 1")
+        cursor.execute("ALTER TABLE payroll_config ADD COLUMN IF NOT EXISTS pt_state VARCHAR(40)")
+        cursor.execute("ALTER TABLE payroll_config ADD COLUMN IF NOT EXISTS pt_slabs TEXT")
+        cursor.execute("ALTER TABLE payroll_config ADD COLUMN IF NOT EXISTS pt_slabs_women TEXT")
+        cursor.execute("ALTER TABLE payroll_config ADD COLUMN IF NOT EXISTS pt_feb_amount DECIMAL(8,2)")
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        app_log.warning("Migration 'pf_switch_and_state_pt' failed: %s", exc, exc_info=True)
 
 
 def _run_leave_declined_to_rejected(cursor, db):

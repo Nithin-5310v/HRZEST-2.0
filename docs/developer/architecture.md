@@ -145,16 +145,19 @@ function and guards). About 800 URL rules in total.
 | Area | Blueprints |
 | --- | --- |
 | Sign-in and accounts | `auth`, `oauth_signup`, `my_sessions` |
-| Companies and sign-up | `org` (package), `company_profile`, `hr_team`, `billing`, `seats`, `auto_debit`, `billing_dunning`, `webhooks` |
+| Companies and sign-up | `org` (package), `company_profile` (plus `admin_handover`: Delete my admin account after choosing the new Administrator), `hr_team`, `billing`, `seats`, `auto_debit`, `billing_dunning`, `webhooks` |
 | Admin dashboard and settings | `admin_views` (package), `hr_dashboard`, `policies`, `email_blast`, `daily_report` |
 | Employees | `employees` (package), `employee_portal` (package; self-service and check-in APIs), `documents`, `onboarding`, `performance` |
-| Attendance and leave | `attendance`, `leave` |
-| Payroll | `payroll`, `disbursement` |
+| Attendance and leave | `attendance` (plus `attendance_import`: a month from Excel), `leave` |
+| Payroll | `payroll`, `disbursement`; PF on/off and the state Professional Tax slabs are in `utils/professional_tax.py` |
 | Support and AI | `tickets`, `notifications`, `ai_hrms` |
 | Operators and security | `platform_admin` (package, `/super_admin`), `soc` (`/socperson`), `firewall_ingest`, `privacy`, `honeypot_routes` |
 | Infrastructure | `core` (home page, CSP reports, token API), `health` (`/healthz`), `seo` (robots, sitemap, llms.txt, JSON-LD), `security_txt`, `legal` (`/privacy`, `/terms`) |
 
 `blueprints/trial_billing.py` has no routes; it only provides scheduled jobs.
+`blueprints/attendance_import.py` and `blueprints/admin_handover.py` are not in
+the registry: they add routes to `attendance_bp` and `company_profile_bp`, and
+are imported at the bottom of `attendance.py` and `company_profile.py`.
 
 ## Background work
 
