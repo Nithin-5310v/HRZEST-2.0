@@ -82,6 +82,14 @@
     .form-footer .count { font-size:15px;color:#64748b; }
     .btn-save { padding:7px 18px;border:none;border-radius:8px;background:#3b82f6;color:#fff;font-size:14px;font-weight:700;cursor:pointer;transition:.2s;box-shadow:0 4px 14px rgba(59,130,246,.3); }
     .btn-save:hover { background:#2563eb;transform:translateY(-1px); }
+    .import-link { display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border:1.5px solid #bfdbfe;border-radius:9px;background:#fff;color:#1e3a8a;font-size:14px;font-weight:700;text-decoration:none; }
+    .import-link:hover { background:#eff6ff; }
+    .range-line { display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px;font-weight:600;color:#334155; }
+    .range-line input { padding:6px 10px;border:1.5px solid #dbeafe;border-radius:8px;font-size:14px; }
+    .range-hint { font-size:12px;font-weight:400;color:#94a3b8; }
+    body.dark-mode .import-link { background:#161b22;border-color:#30363d;color:#93c5fd; }
+    body.dark-mode .range-line { color:#cdd9e5; }
+    body.dark-mode .range-line input { background:#0d1117;border-color:#30363d;color:#cdd9e5; }
     .empty { text-align:center;padding:48px 20px;color:#94a3b8; }
   </style>
 {% endblock %}
@@ -90,8 +98,9 @@
     <div class="page-header">
       <div>
         <h1><i class="ti ti-pencil hz-ico" aria-hidden="true"></i> Mark Attendance</h1>
-        <p>Select a date and mark attendance for all employees at once.</p>
+        <p>Select a date and mark attendance for all employees at once &mdash; for one day, or every working day up to a date.</p>
       </div>
+      <a class="import-link" href="{{ tpath('/attendance/import') }}"><i class="ti ti-file-spreadsheet hz-ico" aria-hidden="true"></i> Import a month from Excel</a>
     </div>
 
     {# Flash messages #}
@@ -209,6 +218,11 @@
 
         <div class="form-footer">
           <div class="count" id="visibleCount">{{ employees|length }} employee(s) shown</div>
+          <label class="range-line" for="date_to">
+            Also every working day up to
+            <input type="date" id="date_to" name="date_to" min="{{ date_str }}" max="{{ today.isoformat() }}"/>
+            <span class="range-hint">(optional &mdash; holidays and non-working days are skipped)</span>
+          </label>
           <button type="submit" class="btn-save"><i class="ti ti-device-floppy hz-ico" aria-hidden="true"></i> Save Attendance for {{ date_obj.strftime('%d %b %Y') }}</button>
         </div>
       </div>
