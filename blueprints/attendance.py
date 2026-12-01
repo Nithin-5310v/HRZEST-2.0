@@ -692,6 +692,10 @@ def bulk_mark_attendance():
         except ValueError:
             flash("Invalid date.", "error")
             return redirect(tpath("/bulk_mark_attendance"))
+        dates, skipped, range_error = _bulk_mark_dates(date_obj, request.form.get("date_to", ""))
+        if range_error:
+            flash(range_error, "error")
+            return redirect(tpath(f"/bulk_mark_attendance?date={date_obj.isoformat()}"))
 
         db = get_db_connection()
         cursor = db.cursor(buffered=True)
@@ -706,12 +710,13 @@ def bulk_mark_attendance():
                 continue
             login_t = request.form.get(f"login_{eid}", "").strip() or None
             logout_t = request.form.get(f"logout_{eid}", "").strip() or None
-            rows.append((eid, date_obj, login_t, logout_t, att_type))
+            for day in dates:
+                rows.append((eid, day, login_t, logout_t, att_type))
 
         # Single multi-row upsert instead of one INSERT round trip per
         # employee -- placeholders are a fixed repeated pattern sized off
         # len(rows), never user input, so this stays parameterized (%s).
-        saved = len(rows)
+        saved = len({r[0] for r in rows})
         if rows:
             placeholders = ",".join(["(%s,%s,%s,%s,%s,'Manual','Manual')"] * len(rows))
             params = [v for row in rows for v in row]
@@ -729,10 +734,15 @@ def bulk_mark_attendance():
 
         # Same unlock-on-manual-mark rule as correct_attendance() above.
         admin_username = session.get("admin_username")
-        for eid, _date, _login, _logout, _att_type in rows:
-            clear_attendance_lockout(eid, date_obj, admin_username)
+        for eid, day, _login, _logout, _att_type in rows:
+            clear_attendance_lockout(eid, day, admin_username)
 
-        flash(f"Attendance saved for {saved} employee(s) on {date_obj.strftime('%d %b %Y')}.", "success")
+        if len(dates) == 1:
+            flash(f"Attendance saved for {saved} employee(s) on {date_obj.strftime('%d %b %Y')}.", "success")
+        else:
+            note = f" {skipped} non-working day(s) and holiday(s) skipped." if skipped else ""
+            flash(f"Attendance saved for {saved} employee(s) on {len(dates)} days, "
+                  f"{dates[0].strftime('%d %b')} to {dates[-1].strftime('%d %b %Y')}.{note}", "success")
         return redirect(tpath(f"/bulk_mark_attendance?date={date_obj.isoformat()}"))
 
     date_str = request.args.get("date", today.isoformat())
@@ -820,6 +830,41 @@ def bulk_mark_attendance():
                            active_nav="attendance",
                            locked_employee_ids=locked_employee_ids,
                            )
+
+
+# One set of marks over several days at once (owner's request, 2026-12-01).
+BULK_MARK_MAX_DAYS = 31
+
+
+def _bulk_mark_dates(first, date_to):
+    """The days one Mark Attendance save covers: the chosen day, plus --
+    when "up to" is set -- every later working day (Settings -> Working
+    Days) that isn't a holiday, up to that date. -> (days, skipped, error)."""
+    date_to = (date_to or "").strip()
+    if not date_to:
+        return [first], 0, None
+    try:
+        last = datetime.date.fromisoformat(date_to)
+    except ValueError:
+        return None, 0, "Invalid date: the \"up to\" date isn't a date."
+    if last < first:
+        return None, 0, "Invalid date range: the \"up to\" date is before the chosen day."
+    if last > company_today():
+        return None, 0, "Invalid date range: the \"up to\" date is in the future."
+    if (last - first).days >= BULK_MARK_MAX_DAYS:
+        return None, 0, f"Date range too long: mark up to {BULK_MARK_MAX_DAYS} days at a time."
+    holidays = set()
+    for year, month in {(first.year, first.month), (last.year, last.month)}:
+        holidays |= set(fetch_holidays_set(year, month))
+    days, skipped = [first], 0
+    day = first + datetime.timedelta(days=1)
+    while day <= last:
+        if is_company_working_day(day) and day not in holidays:
+            days.append(day)
+        else:
+            skipped += 1
+        day += datetime.timedelta(days=1)
+    return days, skipped, None
 
 
 def _api_hr_username():
@@ -1812,3 +1857,8 @@ def api_shifts_assign():
     cursor.close()
     db.close()
     return jsonify({"ok": True})
+
+
+# The month's Excel import adds its routes to this blueprint (a module of its
+# own so this one doesn't grow further).
+from blueprints import attendance_import  # noqa: E402,F401

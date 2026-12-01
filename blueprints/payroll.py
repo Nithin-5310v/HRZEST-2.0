@@ -44,6 +44,7 @@ from utils.salary_utils import (
     apply_statutory_deductions,
 )
 import utils.config as cfg
+import utils.professional_tax as professional_tax
 from utils.data_cache import data_cache
 
 payroll_bp = Blueprint("payroll", __name__)
@@ -152,7 +153,7 @@ def compute_salary_data_for_month(year, month, active_cid=None, employee_ids=Non
     cursor.execute(f"""
         SELECT e.employee_id, e.name, e.email, s.salary_per_day,
                COALESCE(e.role,''), COALESCE(e.phone,''),
-               s.monthly_ctc, s.basic_pct, COALESCE(e.department,'')
+               s.monthly_ctc, s.basic_pct, COALESCE(e.department,''), e.gender
         FROM employees e
         LEFT JOIN salary_config s ON e.employee_id = s.employee_id
         {_where}
@@ -211,7 +212,7 @@ def compute_salary_data_for_month(year, month, active_cid=None, employee_ids=Non
         incentive_map = {}
 
     salary_data = []
-    for emp_id, name, email, spd, role, phone, monthly_ctc, basic_pct, dept in employees:
+    for emp_id, name, email, spd, role, phone, monthly_ctc, basic_pct, dept, gender in employees:
         spd, monthly_ctc, basic_pct = amount(spd), amount(monthly_ctc), amount(basic_pct, 50)
         entry = compute_salary_entry(emp_id, name, spd, att_map, billable_past,
                                      holidays_set=holidays_set,
@@ -219,6 +220,11 @@ def compute_salary_data_for_month(year, month, active_cid=None, employee_ids=Non
         entry["incentive"] = incentive_map.get(emp_id, 0.0)
         entry["monthly_ctc"] = float(monthly_ctc)
         entry["basic_pct"] = float(basic_pct)
+        # Professional Tax: February's rate, and the women's slabs in a
+        # state that has them (Maharashtra). Gender is decrypted only then.
+        entry["pay_month"] = month
+        if payroll_cfg.get("pt_slabs_women"):
+            entry["pt_women_slab"] = professional_tax.is_woman(decrypt_pii(gender))
         apply_statutory_deductions(entry, payroll_cfg, _standard_days)
         entry["email"] = email
         entry["role"] = role
@@ -1389,6 +1395,25 @@ def admin_payslips():
                            )
 
 
+def _pt_number(value):
+    """A slab figure for an input box: 15000, 208.33, or "" when unset."""
+    if value is None:
+        return ""
+    return str(int(value)) if float(value).is_integer() else f"{float(value):.2f}"
+
+
+def _pt_rows(slabs):
+    """A slab table as the settings page's rows: (up to, amount, the last
+    row's "Above Rs.X" label)."""
+    rows = []
+    for i, (upto, amt) in enumerate(slabs):
+        above = ""
+        if upto is None:
+            above = f"Above Rs. {slabs[i - 1][0]:,.0f}" if i else "Any pay"
+        rows.append((_pt_number(upto), _pt_number(amt), above))
+    return rows
+
+
 @payroll_bp.route("/payroll_settings", methods=["GET", "POST"])
 @role_required("admin")
 @limiter.limit("20 per minute")
@@ -1408,40 +1433,51 @@ def payroll_settings():
             # parse_finite_float() refuses "nan" and "inf" too: float()
             # accepts both, and either corrupts every payroll calculation
             # that uses the rate (QA SEC-13).
-            pf_emp = parse_finite_float(request.form.get("pf_employee_pct", 12))
-            pf_er = parse_finite_float(request.form.get("pf_employer_pct", 12))
-            pt = parse_finite_float(request.form.get("professional_tax", 200))
+            cursor.execute(PAYROLL_CONFIG_SQL)
+            saved = payroll_config_from_row(cursor.fetchone())
+            # PF switched off: its rate boxes are disabled and not sent, so
+            # the rates already saved are kept for when it's switched back on.
+            pf_on = request.form.get("pf_enabled") == "1"
+            pf_emp = parse_finite_float(request.form.get("pf_employee_pct", saved["pf_employee_pct_saved"]))
+            pf_er = parse_finite_float(request.form.get("pf_employer_pct", saved["pf_employer_pct_saved"]))
+            pf_cap = parse_finite_float(request.form.get("pf_basic_cap", saved["pf_basic_cap"]))
             tds = parse_finite_float(request.form.get("tds_annual_pct", 0))
-            pf_cap = parse_finite_float(request.form.get("pf_basic_cap", 15000))
-            # Professional Tax slabs (utils/salary_utils.professional_tax_for).
-            pt_exempt = parse_finite_float(request.form.get("pt_exempt_upto", 15000))
-            pt_mid_upto = parse_finite_float(request.form.get("pt_mid_upto", 20000))
-            pt_mid = parse_finite_float(request.form.get("pt_mid_amount", 150))
         except (ValueError, TypeError):
-            flash("Invalid values: every payroll setting must be a number.", "error")
+            flash("Payroll settings not saved. Invalid number: every PF and TDS setting must be a number.", "error")
             cursor.close()
             db.close()
             return redirect(tpath("/payroll_settings"))
-        if min(pt, pt_exempt, pt_mid_upto, pt_mid) < 0:
-            problem = "Professional Tax amounts and salary limits can't be negative."
-        elif pt_mid_upto < pt_exempt:
-            problem = (f"The second Professional Tax limit (Rs.{pt_mid_upto:,.0f}) must be at least the "
-                       f"no-PT limit (Rs.{pt_exempt:,.0f}).")
-        elif pt_mid > pt:
-            problem = (f"The middle slab's amount (Rs.{pt_mid:,.0f}) can't be more than the top slab's "
-                       f"(Rs.{pt:,.0f}). For a state without Professional Tax, set both to 0.")
+        problem = None
+        if min(pf_emp, pf_er, pf_cap, tds) < 0 or max(pf_emp, pf_er) > 100:
+            problem = "Invalid PF or TDS settings: rates must be between 0% and 100%, and the cap can't be negative."
         else:
-            problem = None
+            # Professional Tax by state (utils/professional_tax.py).
+            try:
+                slabs = professional_tax.parse_slab_rows(request.form.getlist("pt_upto"),
+                                                         request.form.getlist("pt_amount"))
+                women = (professional_tax.parse_slab_rows(request.form.getlist("ptw_upto"),
+                                                          request.form.getlist("ptw_amount"),
+                                                          table="Women's Professional Tax")
+                         if request.form.get("pt_women_on") == "1" else None)
+                feb = professional_tax.parse_feb_amount(request.form.get("pt_feb_amount"))
+            except ValueError as exc:
+                problem = f"Invalid Professional Tax slabs: {exc}"
         if problem:
-            flash(f"Payroll settings not saved. Invalid Professional Tax slabs: {problem}", "error")
+            flash(f"Payroll settings not saved. {problem}", "error")
             cursor.close()
             db.close()
             return redirect(tpath("/payroll_settings"))
+        # Slabs edited away from a state's preset are saved as Custom.
+        pt_state = professional_tax.matching_preset(slabs, women, feb, preferred=request.form.get("pt_state"))
+        pt_exempt, pt_mid_upto, pt_mid, pt_top = professional_tax.legacy_columns(slabs)
         cursor.execute("""
             UPDATE payroll_config SET pf_employee_pct=%s, pf_employer_pct=%s,
             professional_tax=%s, tds_annual_pct=%s, pf_basic_cap=%s,
-            pt_exempt_upto=%s, pt_mid_upto=%s, pt_mid_amount=%s
-        """, (pf_emp, pf_er, pt, tds, pf_cap, pt_exempt, pt_mid_upto, pt_mid))
+            pt_exempt_upto=%s, pt_mid_upto=%s, pt_mid_amount=%s,
+            pf_enabled=%s, pt_state=%s, pt_slabs=%s, pt_slabs_women=%s, pt_feb_amount=%s
+        """, (pf_emp, pf_er, pt_top, tds, pf_cap, pt_exempt, pt_mid_upto, pt_mid,
+              1 if pf_on else 0, pt_state, professional_tax.slabs_to_json(slabs),
+              professional_tax.slabs_to_json(women), feb))
         db.commit()
 
         # Update per-employee monthly CTC / basic_pct if submitted -- batched
@@ -1475,9 +1511,9 @@ def payroll_settings():
 
     # The same row the payslips use (PT slab gaps filled the same way).
     cursor.execute(PAYROLL_CONFIG_SQL)
-    _pc = payroll_config_from_row(cursor.fetchone())
-    cfg = tuple(_pc[k] for k in ("pf_employee_pct", "pf_employer_pct", "professional_tax", "tds_annual_pct",
-                                 "pf_basic_cap", "pt_exempt_upto", "pt_mid_upto", "pt_mid_amount"))
+    pc = payroll_config_from_row(cursor.fetchone())
+    pt_rows = _pt_rows(pc["pt_slabs"])
+    ptw_rows = _pt_rows(pc["pt_slabs_women"] or pc["pt_slabs"])
 
     cursor.execute("""
         SELECT e.employee_id, e.name, e.role, e.department,
@@ -1494,7 +1530,9 @@ def payroll_settings():
     db.close()
 
     return render_template("payroll_settings.html", active_nav="salary",
-                           cfg=cfg, employees=employees,
+                           pc=pc, pt_presets=professional_tax.presets_for_page(),
+                           pt_rows=pt_rows, ptw_rows=ptw_rows, pt_feb=_pt_number(pc["pt_feb_amount"]),
+                           pt_max_slabs=professional_tax.PT_MAX_SLABS, employees=employees,
                            pending_leaves=pending_leaves,
                            pending_resignations=pending_resignations,
                            pending_tickets=pending_tickets,

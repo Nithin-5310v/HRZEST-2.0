@@ -12,14 +12,18 @@ already happens at its own module top level.
 """
 import html as _html
 import utils.config as cfg
+import utils.professional_tax as pt
 from utils.attendance_utils import infer_type_legacy
 from utils.dlp import mask_tail
 
 PAYROLL_CONFIG_SQL = ("SELECT pf_employee_pct, pf_employer_pct, professional_tax, tds_annual_pct, pf_basic_cap, "
-                      "pt_exempt_upto, pt_mid_upto, pt_mid_amount FROM payroll_config LIMIT 1")
+                      "pt_exempt_upto, pt_mid_upto, pt_mid_amount, "
+                      "pf_enabled, pt_state, pt_slabs, pt_slabs_women, pt_feb_amount FROM payroll_config LIMIT 1")
 # Professional Tax is by slab on the month's gross pay (owner's request,
-# 2026-12-01; Telangana's slabs by default): nothing up to pt_exempt_upto,
-# pt_mid_amount up to pt_mid_upto, professional_tax above that.
+# 2026-12-01). The three-slab columns -- nothing up to pt_exempt_upto,
+# pt_mid_amount up to pt_mid_upto, professional_tax above (Telangana's
+# slabs by default) -- apply until a company saves its state's slabs
+# (pt_slabs, see utils/professional_tax.py).
 PAYROLL_CONFIG_DEFAULTS = {"pf_employee_pct": 12.0, "pf_employer_pct": 12.0, "professional_tax": 200.0,
                            "tds_annual_pct": 0.0, "pf_basic_cap": 15000.0,
                            "pt_exempt_upto": 15000.0, "pt_mid_upto": 20000.0, "pt_mid_amount": 150.0}
@@ -33,31 +37,48 @@ def payroll_config_from_row(row):
     and Rs.200 PT on every payslip (QA BUG-40).
 
     A missing or NULL middle PT slab never exceeds the top one, so a
-    company whose PT is 0 pays none in any slab (as the migration sets it)."""
-    if not row:
-        return dict(PAYROLL_CONFIG_DEFAULTS)
+    company whose PT is 0 pays none in any slab (as the migration sets it).
+
+    Besides the PAYROLL_CONFIG_DEFAULTS keys: pf_enabled (PF switched off
+    makes both PF rates 0; the rates the company typed stay in
+    pf_employee_pct_saved / pf_employer_pct_saved for the settings page),
+    pt_slabs, pt_slabs_women, pt_feb_amount and pt_state."""
+    row = tuple(row or ())
     values = dict(zip(PAYROLL_CONFIG_DEFAULTS, row))
     cfg = {key: float(default if values.get(key) is None else values[key])
            for key, default in PAYROLL_CONFIG_DEFAULTS.items()}
     if values.get("pt_mid_amount") is None:
         cfg["pt_mid_amount"] = min(PAYROLL_CONFIG_DEFAULTS["pt_mid_amount"], cfg["professional_tax"])
+    pf_enabled, pt_state, pt_slabs, pt_slabs_women, pt_feb = (row[8:] + (None,) * 5)[:5]
+    cfg["pf_enabled"] = pf_enabled is None or int(pf_enabled) != 0
+    cfg["pf_employee_pct_saved"], cfg["pf_employer_pct_saved"] = cfg["pf_employee_pct"], cfg["pf_employer_pct"]
+    if not cfg["pf_enabled"]:
+        cfg["pf_employee_pct"] = cfg["pf_employer_pct"] = 0.0
+    slabs = pt.slabs_from_json(pt_slabs) or pt.legacy_slabs(
+        cfg["pt_exempt_upto"], cfg["pt_mid_upto"], cfg["pt_mid_amount"], cfg["professional_tax"])
+    women = pt.slabs_from_json(pt_slabs_women)
+    feb = None if pt_feb is None else float(pt_feb)
+    cfg.update(pt_slabs=slabs, pt_slabs_women=women, pt_feb_amount=feb,
+               pt_state=pt.matching_preset(slabs, women, feb, preferred=pt_state))
     return cfg
 
 
-def professional_tax_for(monthly_gross, payroll_cfg=None):
-    """Monthly Professional Tax for a month's gross pay, by slab: 0 up to
-    pt_exempt_upto, pt_mid_amount up to pt_mid_upto, professional_tax above
-    (defaults: 0 up to Rs.15,000, Rs.150 up to Rs.20,000, Rs.200 above)."""
+def professional_tax_for(monthly_gross, payroll_cfg=None, month=None, woman=False):
+    """Monthly Professional Tax for a month's gross pay, by the company's
+    slabs (defaults: 0 up to Rs.15,000, Rs.150 up to Rs.20,000, Rs.200
+    above). month (1-12): February's top-slab amount where the state takes
+    more in February. woman: use the women's slabs where the state has them."""
     pc = dict(PAYROLL_CONFIG_DEFAULTS)
     pc.update(payroll_cfg or {})
-    if "pt_mid_amount" not in (payroll_cfg or {}):
-        pc["pt_mid_amount"] = min(pc["pt_mid_amount"], float(pc["professional_tax"]))
-    gross = float(monthly_gross or 0)
-    if gross <= float(pc["pt_exempt_upto"]):
-        return 0.0
-    if gross <= float(pc["pt_mid_upto"]):
-        return round(float(pc["pt_mid_amount"]), 2)
-    return round(float(pc["professional_tax"]), 2)
+    slabs = pc.get("pt_slabs")
+    if not slabs:
+        if "pt_mid_amount" not in (payroll_cfg or {}):
+            pc["pt_mid_amount"] = min(pc["pt_mid_amount"], float(pc["professional_tax"]))
+        slabs = pt.legacy_slabs(pc["pt_exempt_upto"], pc["pt_mid_upto"], pc["pt_mid_amount"],
+                                pc["professional_tax"])
+    if woman and pc.get("pt_slabs_women"):
+        slabs = pc["pt_slabs_women"]
+    return pt.pt_for_slabs(monthly_gross, slabs, pc.get("pt_feb_amount"), month)
 
 
 def apply_statutory_deductions(entry, payroll_cfg=None, standard_days=26):
@@ -68,7 +89,7 @@ def apply_statutory_deductions(entry, payroll_cfg=None, standard_days=26):
     half_earn) plus incentives -- the amount disbursed until now. The PF, PT
     and TDS from Payroll settings are deducted from that, computed as the
     payslip always did: PF on min(Basic, cap) with Basic = monthly CTC x
-    basic %, PT by slab on the month's gross earnings (professional_tax_for),
+    basic % (none when the company has PF switched off), PT by slab on the month's gross earnings (professional_tax_for),
     TDS = annual CTC x rate / 12. If they
     would exceed the earnings they are scaled down together, so net pay is
     never negative. The disbursement, the payslip and every screen use the
@@ -101,16 +122,19 @@ def apply_statutory_deductions(entry, payroll_cfg=None, standard_days=26):
                               + float(entry.get("half_earn") or 0), 2)
     earned = round(attendance_earned + float(entry.get("incentive") or 0), 2)
 
-    pf_base = min(basic, float(pc["pf_basic_cap"]))
+    pf_base = min(basic, float(pc["pf_basic_cap"])) if pc.get("pf_enabled", True) else 0.0
     pf = round(pf_base * float(pc["pf_employee_pct"]) / 100, 2)
     pf_employer = round(pf_base * float(pc["pf_employer_pct"]) / 100, 2)
-    pt = professional_tax_for(earned, payroll_cfg)
+    # entry["pay_month"] (February rates) and entry["pt_women_slab"] (a
+    # woman, where the state's slabs differ) come from the payroll query.
+    ptax = professional_tax_for(earned, payroll_cfg, month=entry.get("pay_month"),
+                                woman=bool(entry.get("pt_women_slab")))
     tds = round(monthly_ctc * 12 * float(pc["tds_annual_pct"]) / 100 / 12, 2)
-    statutory = pf + pt + tds
+    statutory = pf + ptax + tds
     if statutory > earned:
         ratio = earned / statutory if statutory > 0 else 0
-        pf, pt, tds = (round(v * ratio, 2) for v in (pf, pt, tds))
-    statutory = round(pf + pt + tds, 2)
+        pf, ptax, tds = (round(v * ratio, 2) for v in (pf, ptax, tds))
+    statutory = round(pf + ptax + tds, 2)
     net = max(0.0, round(earned - statutory, 2))
 
     gross = float(entry.get("gross") if entry.get("gross") is not None else attendance_earned)
@@ -118,7 +142,7 @@ def apply_statutory_deductions(entry, payroll_cfg=None, standard_days=26):
     entry.update({
         "monthly_ctc": monthly_ctc, "basic_pct": basic_pct, "basic": basic,
         "attendance_earned": attendance_earned, "earned": earned,
-        "pf": pf, "pf_employer": pf_employer, "pt": pt, "tds": tds, "statutory": statutory,
+        "pf": pf, "pf_employer": pf_employer, "pt": ptax, "tds": tds, "statutory": statutory,
         "attendance_ded": attendance_ded, "deduction": round(attendance_ded + statutory, 2),
         "net": net,
     })
@@ -164,6 +188,17 @@ def build_salary_slip_html(emp_name, emp_id, emp_email, month_name, year, month,
     half_earn = float(e.get("half_earn") or 0)
     earned = float(e["earned"])
     pf_ded, pf_er_ded, pt_monthly, tds_ded = float(e["pf"]), float(e["pf_employer"]), float(e["pt"]), float(e["tds"])
+    # A company with PF switched off shows no PF lines at all.
+    pf_row = pf_employer_box = ""
+    if pc.get("pf_enabled", True):
+        pf_row = (f'<tr><td>PF -- Employee Contribution ({pf_pct:.0f}% of Basic)</td>'
+                  f'<td class="red">Rs. {pf_ded:,.2f}</td></tr>')
+        pf_employer_box = (
+            '<div style="margin-top:10px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;'
+            'padding:10px 12px;font-size:12px;color:#15803d;">'
+            f'<b>PF -- Employer Contribution ({pf_er_pct:.0f}%)</b>: Rs. {pf_er_ded:,.2f}'
+            '<div style="color:#64748b;margin-top:2px;font-size:11px;">'
+            "Company's share -- not deducted from your pay</div></div>")
     total_ded = float(e["statutory"])
     attendance_ded = float(e["attendance_ded"])
     net_pay = float(e["net"])
@@ -291,15 +326,12 @@ def build_salary_slip_html(emp_name, emp_id, emp_email, month_name, year, month,
           {incentive_row}
           <tr class="tot"><td>Gross Earned</td><td>Rs. {earned:,.2f}</td></tr>
         </table>
-        <div style="margin-top:10px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:10px 12px;font-size:12px;color:#15803d;">
-          <b>PF -- Employer Contribution ({pf_er_pct:.0f}%)</b>: Rs. {pf_er_ded:,.2f}
-          <div style="color:#64748b;margin-top:2px;font-size:11px;">Company's share -- not deducted from your pay</div>
-        </div>
+        {pf_employer_box}
       </div>
       <div>
         <div class="sec-title">Deductions</div>
         <table class="pay-tbl">
-          <tr><td>PF -- Employee Contribution ({pf_pct:.0f}% of Basic)</td><td class="red">Rs. {pf_ded:,.2f}</td></tr>
+          {pf_row}
           <tr><td>Professional Tax</td><td class="red">Rs. {pt_monthly:,.2f}</td></tr>
           {"<tr><td>TDS -- Income Tax (annual " + f"{tds_ann_pct:.1f}%" + ")</td><td class='red'>Rs. " + f"{tds_ded:,.2f}</td></tr>" if tds_ded > 0 else ""}
           <tr class="tot"><td>Total Deductions</td><td>Rs. {total_ded:,.2f}</td></tr>

@@ -75,17 +75,21 @@ def test_migration_keeps_a_zero_pt_company_at_zero(db_engine):
     cur.close()
 
 
-FORM = {"pf_employee_pct": "12", "pf_employer_pct": "12", "pf_basic_cap": "15000", "tds_annual_pct": "0",
-        "pt_exempt_upto": "15000", "pt_mid_upto": "20000", "pt_mid_amount": "150", "professional_tax": "200"}
+# The settings form sends the slabs as rows since PT by state (2026-12-01,
+# tests/test_pf_switch_and_state_pt.py); the old three-slab columns are
+# still kept up to date from them.
+FORM = {"pf_enabled": "1", "pf_employee_pct": "12", "pf_employer_pct": "12", "pf_basic_cap": "15000",
+        "tds_annual_pct": "0", "pt_state": "custom",
+        "pt_upto": ["15000", "20000", ""], "pt_amount": ["0", "150", "200"]}
 
 
 def test_settings_page_shows_and_saves_the_slabs(client, seed_admin, db_engine):
     _admin_session(client, seed_admin["username"])
     html = client.get("/payroll_settings").get_data(as_text=True)
-    for name in ("pt_exempt_upto", "pt_mid_upto", "pt_mid_amount", "professional_tax"):
+    for name in ("pt_state", "pt_upto", "pt_amount", "pt_feb_amount"):
         assert f'name="{name}"' in html, name
-    client.post("/payroll_settings", data={**FORM, "pt_exempt_upto": "10000", "pt_mid_upto": "25000",
-                                           "pt_mid_amount": "175", "professional_tax": "300"})
+    client.post("/payroll_settings", data={**FORM, "pt_upto": ["10000", "25000", ""],
+                                           "pt_amount": ["0", "175", "300"]})
     cur = db_engine.cursor()
     cur.execute("SELECT pt_exempt_upto, pt_mid_upto, pt_mid_amount, professional_tax FROM payroll_config")
     assert tuple(float(v) for v in cur.fetchone()) == (10000.0, 25000.0, 175.0, 300.0)
@@ -93,9 +97,9 @@ def test_settings_page_shows_and_saves_the_slabs(client, seed_admin, db_engine):
 
 
 @pytest.mark.parametrize("change, reason", [
-    ({"pt_mid_upto": "12000"}, "must be at least the no-PT limit"),
-    ({"pt_mid_amount": "250"}, "can't be more than the top slab"),
-    ({"pt_exempt_upto": "-1"}, "can't be negative"),
+    ({"pt_upto": ["15000", "12000", ""]}, "must be more than the slab before it"),
+    ({"pt_amount": ["0", "150", "2600"]}, "must be between Rs.0 and Rs.2,500"),
+    ({"pt_upto": ["-1", "20000", ""]}, "must be more than Rs.0"),
 ])
 def test_settings_refuses_bad_slabs_with_the_reason(client, seed_admin, db_engine, change, reason):
     _admin_session(client, seed_admin["username"])
