@@ -650,7 +650,7 @@
       <div class="card-title"><i class="ti ti-qrcode"></i> QR Code</div>
       {% if qr_code %}
         <div class="center-col">
-          <img class="qr" loading="lazy" src="{{ tpath('/employees/' ~ emp_id ~ '/qr') }}" alt="QR for {{ name }}">
+          <img class="qr" loading="lazy" src="{{ tpath('/employees/' ~ emp_id ~ '/qr') }}?plain=1" alt="QR for {{ name }}">
           <a class="btn-dl" href="{{ tpath('/employees/' ~ emp_id ~ '/qr') }}" download="{{ emp_id }}_qr.png">
             <i class="ti ti-download"></i> Download QR
           </a>

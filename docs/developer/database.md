@@ -131,8 +131,10 @@ scratch, so a statement that only works on an existing schema fails there.
 ## Employee IDs
 
 An employee ID is the company code plus a number (`MAG001`; `EMP` when no code
-is set). Changing the code renumbers the employees whose ID follows the old
-code, keeping the number, through `utils/employee_ids.py`. Every foreign key to
+is set). Changing the code moves every employee whose ID is a code plus a
+number onto the new code, keeping the number (a taken number gets the next free
+one), through `utils/employee_ids.py`; the Organization page also offers to move
+IDs still on an earlier code (`pending_ids`). Every foreign key to
 `employees(employee_id)` is `ON UPDATE CASCADE`
 (`_run_employee_id_cascade_migration`); the other columns that hold an ID are
 listed in `RENAMED_COLUMNS`. **A new table or column that stores an employee ID

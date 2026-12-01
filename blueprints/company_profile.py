@@ -258,6 +258,39 @@ def org_details():
     return details
 
 
+@company_profile_bp.route("/profile/convert_employee_ids", methods=["POST"])
+@role_required("admin")
+def profile_convert_employee_ids():
+    """Move the employees still on an earlier code onto the current one,
+    keeping their numbers (utils/employee_ids.py). The Organization page
+    offers it when some IDs don't carry the code yet -- made before the code
+    was set, or before a code change renumbered them."""
+    db = get_db_connection()
+    cursor = db.cursor()
+    try:
+        with transaction(db):
+            code = employee_ids.current_code(cursor)
+            renames = employee_ids.pending_ids(cursor, code)
+            employee_ids.rename_employees(cursor, renames)
+        emailed = employee_ids.after_rename(cursor, renames, "", code)
+    except employee_ids.EmployeeIdClash as exc:
+        flash(f"Employee IDs not changed. {exc}", "error")
+        return redirect(tpath("/profile"))
+    except Exception:
+        app_log.error("Converting employee IDs failed", exc_info=True)
+        flash("Employee IDs not changed. Save failed: nothing was changed. Please try again.", "error")
+        return redirect(tpath("/profile"))
+    finally:
+        cursor.close()
+        db.close()
+    if renames:
+        flash(f"Employee IDs moved to {employee_ids.prefix_for(code)}." + employee_ids.renamed_message(renames, emailed),
+              "success")
+    else:
+        flash(f"Every employee ID already uses {employee_ids.prefix_for(code)}.", "success")
+    return redirect(tpath("/profile"))
+
+
 @company_profile_bp.route("/profile/details", methods=["POST"])
 @role_required("admin")
 def profile_details_save():
@@ -401,7 +434,10 @@ def profile_company_info():
     # set, and the form must not save that back: a new code renumbers the
     # employees (utils/employee_ids.py), so the form says how many.
     company_code = employee_ids.current_code(cursor)
-    code_id_count = len(employee_ids.ids_with_code(cursor, company_code))
+    code_id_count = len(employee_ids.code_style_ids(cursor, company_code))
+    # Employees still on an earlier code (made before the code was set or
+    # last changed): the page offers to move them onto the current one.
+    pending_ids = employee_ids.pending_ids(cursor, company_code)
     cursor.execute("SELECT job_title, email, mobile FROM admin_users WHERE username=%s",
                    (session.get("admin_username"),))
     job_title, admin_email, admin_mobile = cursor.fetchone() or (None, None, None)
@@ -439,6 +475,7 @@ def profile_company_info():
         admin_mobile=admin_mobile or co.get("contact_phone") or "",
         is_owner_admin=session.get("admin_role") == OWNER_ROLE, own_profile=own_profile,
         company_code=company_code, code_prefix=employee_ids.prefix_for(company_code), code_id_count=code_id_count,
+        pending_ids=pending_ids,
         own_departments=departments, today_iso=company_today().isoformat(),
     )
 
