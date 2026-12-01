@@ -511,7 +511,10 @@ class TestOfferLetterSend:
         _admin_session(client, seed_admin)
         body = client.post(f"/offer_letter_send/{letter_id}", follow_redirects=True).get_data(as_text=True)
         assert "Email not sent: the offer letter couldn" in body
-        assert "relay-internal" not in body and "535" not in body and "hr-mailer" not in body
+        # Not a bare "535": the page's random CSRF token is hex and sometimes
+        # contains it, which made this test fail about once in 25 runs.
+        for leaked in ("relay-internal", "5.7.8", "auth failed", "hr-mailer"):
+            assert leaked not in body
 
     def test_not_configured_flashes_error(self, client, seed_admin, monkeypatch, offer_letter_row):
         letter_id, _ = offer_letter_row
