@@ -291,7 +291,7 @@
         {% set _hero_h = 'h1' if active_tab == 'company' else 'h2' %}
         <{{ _hero_h }}>{{ co.company_name }}</{{ _hero_h }}>
         <div class="org-hero-meta">
-          {% if co.company_code %}<span><i class="ti ti-id-badge-2"></i>{{ co.company_code }}</span>{% endif %}
+          {% if company_code %}<span><i class="ti ti-id-badge-2"></i>{{ company_code }}</span>{% endif %}
           {% if co.industry %}<span><i class="ti ti-briefcase"></i>{{ co.industry }}</span>{% endif %}
           {% if co.company_size %}<span><i class="ti ti-users"></i>{{ co.company_size }} employees</span>{% endif %}
           {% if co.city or co.address %}<span><i class="ti ti-map-pin"></i>{{ co.city or co.address }}</span>{% endif %}
@@ -366,7 +366,7 @@
           <div><dt>Tagline</dt><dd>{{ co.company_tagline or na }}</dd></div>
           <div><dt>Industry</dt><dd>{{ co.industry or na }}</dd></div>
           <div><dt>Company size</dt><dd>{{ co.company_size ~ ' employees' if co.company_size else na }}</dd></div>
-          <div><dt>Organization code</dt><dd>{{ co.company_code or na }}</dd></div>
+          <div><dt>Organization code</dt><dd>{{ company_code or na }}</dd></div>
           <div><dt>Website</dt><dd>{{ co.website or na }}</dd></div>
           <div><dt>Subdomain</dt><dd>{{ application.subdomain if application and application.subdomain else na }}</dd></div>
           <div><dt>Email domain</dt><dd>{{ co.email_domain or na }}</dd></div>
@@ -397,8 +397,9 @@
           </div>
           <div class="zf-f">
             <label class="zf-label" for="p-code-input">Organization code</label>
-            <input class="p-input zf-input zf-code" type="text" id="p-code-input" name="company_code" value="{{ '' if _setup else co.company_code or '' }}" placeholder="e.g. ACME" minlength="2" maxlength="10" pattern="[A-Za-z0-9]{2,10}" title="2 to 10 letters or numbers" autocomplete="off">
-            <span class="zf-hint">Optional prefix for new employee IDs.</span>
+            <input class="p-input zf-input zf-code" type="text" id="p-code-input" name="company_code" value="{{ '' if _setup else company_code }}" placeholder="e.g. ACME" minlength="2" maxlength="10" pattern="[A-Za-z0-9]{2,10}" title="2 to 10 letters or numbers" autocomplete="off"
+                   data-original="{{ company_code }}" data-prefix="{{ code_prefix }}" data-id-count="{{ code_id_count }}">
+            <span class="zf-hint">Prefix for employee IDs ({{ code_prefix }}001, {{ code_prefix }}002 ...).{% if code_id_count %} Changing it renumbers the {{ code_id_count }} employee(s) whose ID starts with {{ code_prefix }}: each keeps its number, and new employees continue the series.{% endif %}</span>
           </div>
           <div class="zf-f">
             <label class="zf-label" for="p-website">Website</label>
@@ -933,6 +934,22 @@
     var card = e.target.closest('.zf-card');
     if (card) open(card);
   }, true);
+
+  // A new organization code renumbers the employees whose ID uses the
+  // current one (utils/employee_ids.py): say so before saving.
+  var code = document.getElementById('p-code-input');
+  form.addEventListener('submit', function (e) {
+    if (!code) return;
+    var count = Number(code.dataset.idCount) || 0;
+    var next = (code.value || '').trim().toUpperCase() || 'EMP';
+    var prefix = code.dataset.prefix || 'EMP';
+    if (!count || next === prefix) return;
+    var ok = window.confirm('Change the organization code from ' + prefix + ' to ' + next + '?\n\n' +
+      'This renumbers ' + count + ' employee ID(s), keeping each number: ' + prefix + '001 becomes ' + next +
+      '001, and new employees continue the series. Attendance, leave and payroll move with them. Employees are ' +
+      'emailed their new ID, sign in to the mobile app again, and need their new QR badge.');
+    if (!ok) e.preventDefault();
+  });
 
   // Organization Profile form: show the chosen file's name next to its picker.
   document.querySelectorAll('.zf-file').forEach(function (input) {

@@ -31,6 +31,41 @@ def _run_schema_migrations(cursor, db):
     _run_default_roles_to_custom_migration(cursor, db)
     _run_pt_slabs_migration(cursor, db)
     _run_pf_switch_and_state_pt_migration(cursor, db)
+    _run_employee_id_cascade_migration(cursor, db)
+
+
+_FK_REFERENCES_RE = re.compile(r"(REFERENCES\s+\S+?\([^)]*\)(?:\s+MATCH\s+\w+)?)", re.I)
+
+
+def _run_employee_id_cascade_migration(cursor, db):
+    """Renaming employee IDs (utils/employee_ids.py, when the company code
+    changes, 2026-12-01): every foreign key to employees(employee_id)
+    follows a renamed ID (ON UPDATE CASCADE). Before, a renamed employee
+    with any attendance, leave or salary row couldn't be renamed at all --
+    the key refused the change. What happens ON DELETE is kept as it was.
+    Only keys not already cascading are changed, so this runs once."""
+    try:
+        cursor.execute("""
+            SELECT c.conname, cl.relname, pg_get_constraintdef(c.oid)
+            FROM pg_constraint c
+            JOIN pg_class cl ON cl.oid = c.conrelid
+            JOIN pg_class ref ON ref.oid = c.confrelid
+            JOIN pg_namespace n ON n.oid = c.connamespace
+            WHERE c.contype = 'f' AND ref.relname = 'employees' AND n.nspname = current_schema()
+              AND c.confupdtype <> 'c'
+        """)
+        for name, table, definition in cursor.fetchall():
+            new_definition, count = _FK_REFERENCES_RE.subn(r"\1 ON UPDATE CASCADE", definition, count=1)
+            if not count or "ON UPDATE" in definition.upper():
+                continue
+            # Identifiers come from the catalog, quoted; the definition is
+            # Postgres's own text for this key.
+            cursor.execute(f'ALTER TABLE "{table}" DROP CONSTRAINT "{name}", '  # nosec B608 -- catalog names
+                           f'ADD CONSTRAINT "{name}" {new_definition}')
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        app_log.warning("Migration 'employee_id_cascade' failed: %s", exc, exc_info=True)
 
 
 def _run_pf_switch_and_state_pt_migration(cursor, db):
