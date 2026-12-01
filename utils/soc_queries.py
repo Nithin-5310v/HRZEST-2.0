@@ -1131,10 +1131,10 @@ def posture():
             "Set LOKI_URL to query shipped logs from the console.")
     elif _loki_raw:
         add("loki", "Log pipeline (Loki)", "warn",
-            "LOKI_URL is set but does not start with http:// or https://, so the Logs view is disabled.",
+            "LOKI_URL is set but does not start with http:// or https://, so the Logs tab is hidden.",
             "Include the scheme, e.g. LOKI_URL=http://loki:3100.")
     else:
-        add("loki", "Log pipeline (Loki)", "info", "LOKI_URL is not set; the Logs view is disabled.",
+        add("loki", "Log pipeline (Loki)", "info", "LOKI_URL is not set; the Logs tab is hidden.",
             "Set LOKI_URL to query shipped logs from the console.")
     _firewall_check(add)
     order = {"fail": 0, "warn": 1, "info": 2, "pass": 3}

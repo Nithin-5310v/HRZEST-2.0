@@ -43,7 +43,6 @@ ROUTES = [
     ("lookup-ip", "#/entity?ip=185.220.101.1"),
     ("lookup-account", "#/entity?identifier=asha%40acme.example"),
     ("analysis", "#/analysis"),
-    ("logs", "#/logs"),
     ("cases", "#/cases"),
     ("response", "#/response"),
     ("response-signed-in", "#/response?tab=signedin"),
@@ -473,6 +472,7 @@ def test_log_search_with_loki_connected(browser, soc, stand_in_loki):
     try:
         problems, _ = _watch(page, {"view": "logs"})
         _sign_in(page, soc)
+        expect(page.locator("#nav a[data-view='logs']")).to_have_count(1)
         page.goto(soc["url"] + "/socperson#/logs")
         box = page.get_by_label("LogQL query")
         expect(box).to_have_value('{app="hrms"} |= "security_event"')
@@ -488,6 +488,25 @@ def test_log_search_with_loki_connected(browser, soc, stand_in_loki):
         page.click("#view button:has-text('Run')")
         expect(page.locator("#view")).to_contain_text(
             "Loki could not run this query: parse error at line 1, col 12: syntax error")
+    finally:
+        ctx.close()
+
+
+def test_without_loki_the_logs_tab_is_hidden(browser, soc, monkeypatch):
+    """No LOKI_URL, nothing to search: the menu has no Logs tab, and an old #/logs
+    link opens Overview instead of a page about a log server that isn't there."""
+    monkeypatch.delenv("LOKI_URL", raising=False)
+    ctx = browser.new_context(viewport=VIEWPORTS["desktop"])
+    page = ctx.new_page()
+    try:
+        problems, _ = _watch(page, {"view": "logs-hidden"})
+        _sign_in(page, soc)
+        expect(page.locator("#nav a[data-view='analysis']")).to_have_count(1)
+        expect(page.locator("#nav a[data-view='logs']")).to_have_count(0)
+        page.goto(soc["url"] + "/socperson#/logs")
+        expect(page).to_have_url(soc["url"] + "/socperson#/overview")
+        expect(page.locator("#view")).not_to_contain_text("Loki")
+        assert problems == [], "\n".join(problems)
     finally:
         ctx.close()
 
