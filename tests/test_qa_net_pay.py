@@ -102,9 +102,11 @@ class TestTheCalculation:
         attendance = e["full_earn"] + e["late_earn"] + e["half_earn"]
         assert e["absent"] == 1 and e["late_days"] == 2 and e["half_days"] == 2
         assert e["pf"] == 1560.0          # 12% of min(basic 13,000, cap 15,000)
-        assert e["pt"] == 200.0
+        # PT by slab on the month's gross pay (2026-12-01): this month's pay is
+        # in the Rs.15,001-20,000 slab.
+        assert 15000 < e["earned"] <= 20000 and e["pt"] == 150.0
         assert e["tds"] == 0.0
-        assert e["net"] == round(attendance + 750 - 1560 - 200, 2)
+        assert e["net"] == round(attendance + 750 - 1560 - 150, 2)
 
     def test_deductions_never_exceed_earnings(self):
         e = apply_statutory_deductions({"spd": 1000, "full_earn": 1000, "late_earn": 0, "half_earn": 0,

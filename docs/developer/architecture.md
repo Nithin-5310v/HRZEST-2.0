@@ -59,7 +59,7 @@ migrations. Use `run_dev.py`.
 | # | Hook | Where | What it does |
 | --- | --- | --- | --- |
 | 1 | `_assign_request_id` | `extensions.py` | Request ID for logs (`X-Request-ID`) |
-| 2 | rate limiter | Flask-Limiter | Global and per-route limits → 429 |
+| 2 | rate limiter | Flask-Limiter | Global and per-route limits → 429 with `Retry-After`; every limited response carries `X-RateLimit-Limit/-Remaining/-Reset` (`headers_enabled`) |
 | 3 | `_telemetry_start` | `app_setup/telemetry.py` | Starts the request timer |
 | 4 | `_normalize_loopback_host` | `app_setup/tenant.py` | `127.0.0.1` → `localhost` (passkeys need it) |
 | 5 | `_resolve_tenant` | `app_setup/tenant.py` | Decides the company (below) |

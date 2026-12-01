@@ -29,6 +29,10 @@ server_tokens off;
 limit_req_zone $binary_remote_addr zone=login:10m rate=30r/m;
 limit_req_zone $binary_remote_addr zone=general:10m rate=20r/s;
 limit_conn_zone $binary_remote_addr zone=perip:10m;
+# A request over the limit is "429 Too Many Requests", not nginx's default
+# 503, as on the bare-metal config (scripts/host-hardening/nginx/hrzest-site.conf).
+limit_req_status 429;
+limit_conn_status 429;
 
 # gzip must also live in the http{} context (same reasoning as the zones
 # above). This is what actually shrinks bytes over the wire for mobile
