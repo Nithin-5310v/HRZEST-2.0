@@ -125,11 +125,12 @@ Dashboard: "My Profile" card shows name, employee ID, email, role/department, da
   on). The donut chart breaks down this period's days into Full/Late/Half/Absent, and "Upcoming
   Holidays" lists the next holidays from the company calendar.
 Attendance: a month/year-filterable calendar (color-coded Full/Late/Half/Absent/Holiday/weekend)
-  plus a table of daily records, with a PDF download. Login within the shift's grace period counts
-  as on time (Full Day); logging in after the grace period but before the shift's half-day cutoff
-  counts as Late (still a full day's pay); logging in after the half-day cutoff counts as Half Day.
-  These thresholds are set per company/shift -- use the employee's own "Assigned shift" line below
-  if it's present, since it has their real grace/cutoff times.
+  plus a table of daily records, with a PDF download. Login within the company's grace minutes of
+  shift start counts as on time (Full Day); after that but before the shift's half-day cutoff it
+  counts as Late; after the half-day cutoff it counts as Half Day. The grace minutes, how much of a
+  day's pay a Late or Half Day earns, and the shift times are this company's own settings -- take
+  them from the "Attendance and pay rules" and "Assigned shift" lines below, never from general
+  practice.
 Apply Leave: the employee picks a date range (or a single half-day with morning/afternoon), a leave
   type from the ones the company has configured (each with its own annual quota), and a reason, then
   submits. There is no employee-side approval step -- an admin, HR, or manager reviews and
@@ -172,6 +173,30 @@ def _n8n_webhook_url():
 
 def _n8n_webhook_secret():
     return os.environ.get("N8N_WEBHOOK_SECRET", "").strip()
+
+
+def company_rules_lines():
+    """The attendance and pay rules HRZEST applies for the current company
+    (Settings: default shift, grace minutes, late/half-day deductions,
+    holiday and leave pay) -- the values attendance_utils.classify_login()
+    and salary_utils use, so an assistant states this company's numbers
+    rather than typical ones."""
+    import utils.config as cfg
+    shift = cfg.shift_rules()
+    pay = cfg.salary_rules()
+    late_pays = round(100 - pay.late_deduction_rate * 100, 2)
+    half_pays = round(100 - pay.half_day_rate * 100, 2)
+    return [
+        "Attendance and pay rules (this company's settings):",
+        f"  Company default shift: {shift.start:%H:%M}-{shift.end:%H:%M}, half-day cutoff {shift.half:%H:%M}",
+        f"  A check-in more than {shift.grace_minutes} minutes after shift start is Late; "
+        "after the shift's half-day cutoff it is a Half Day",
+        f"  A Late day earns {late_pays:g}% of the day's pay; a Half Day earns {half_pays:g}%",
+        "  Holidays are paid as full days" if pay.holiday_pay == "paid"
+        else "  Holidays are unpaid (counted as an absence)",
+        "  Approved leave counts as an absence" if pay.leave_pay == "absent"
+        else "  Approved leave is not counted as an absence",
+    ]
 
 
 def build_employee_context(cursor, emp_id):
@@ -260,8 +285,16 @@ def build_employee_context(cursor, emp_id):
         if shift_row:
             s_name, s_start, s_half, s_end = shift_row
             lines.append(f"Assigned shift: {s_name} ({s_start}-{s_end}, half-day cutoff {s_half})")
+        else:
+            # What check-in actually uses then (attendance_utils.get_employee_shift).
+            lines.append("Assigned shift: none -- the company default shift applies")
     except Exception as exc:
         app_log.debug("AI assistant context: shift lookup failed for %s: %s", emp_id, exc)
+
+    try:
+        lines.extend(company_rules_lines())
+    except Exception as exc:
+        app_log.debug("AI assistant context: company rules lookup failed: %s", exc)
 
     try:
         cursor.execute(
