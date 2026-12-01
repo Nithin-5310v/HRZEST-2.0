@@ -103,10 +103,20 @@
           <i class="ti ti-receipt-tax"></i> Tax Deductions
         </div>
         <div class="grid2">
+          {# Professional Tax by slab on the month's gross pay
+             (utils/salary_utils.professional_tax_for). #}
           <div class="form-group">
-            <label>Professional Tax — Monthly (Rs.)</label>
-            <input type="number" name="professional_tax" value="{{ cfg[2] }}" step="1" min="0"/>
-            <div class="hint">Fixed flat amount per employee per month (varies by state)</div>
+            <label>Professional Tax — Monthly slabs (Rs.)</label>
+            <div class="hint">No PT when the month's gross pay is up to</div>
+            <input type="number" name="pt_exempt_upto" value="{{ cfg[5] | round | int }}" step="1" min="0" aria-label="No Professional Tax up to (Rs.)"/>
+            <div class="hint">PT amount when gross pay is above that and up to</div>
+            <div class="grid2">
+              <input type="number" name="pt_mid_upto" value="{{ cfg[6] | round | int }}" step="1" min="0" aria-label="Middle slab upper limit (Rs.)"/>
+              <input type="number" name="pt_mid_amount" value="{{ cfg[7] | round | int }}" step="1" min="0" aria-label="Professional Tax in the middle slab (Rs.)"/>
+            </div>
+            <div class="hint">PT amount when gross pay is above the second limit</div>
+            <input type="number" name="professional_tax" value="{{ cfg[2] | round | int }}" step="1" min="0" aria-label="Professional Tax above the second limit (Rs.)"/>
+            <div class="hint">Telangana: none up to Rs.15,000 · Rs.150 up to Rs.20,000 · Rs.200 above. Set all amounts to 0 in a state without Professional Tax.</div>
           </div>
           <div class="form-group">
             <label>TDS — Annual Income Tax Rate (%)</label>

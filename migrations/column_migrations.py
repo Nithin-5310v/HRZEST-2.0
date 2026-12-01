@@ -29,6 +29,7 @@ def _run_schema_migrations(cursor, db):
     _run_leave_declined_to_rejected(cursor, db)
     _run_role_hierarchy_migration(cursor, db)
     _run_default_roles_to_custom_migration(cursor, db)
+    _run_pt_slabs_migration(cursor, db)
 
 
 def _run_leave_declined_to_rejected(cursor, db):
@@ -45,6 +46,32 @@ def _run_leave_declined_to_rejected(cursor, db):
     except Exception as exc:
         db.rollback()
         app_log.warning("Migration 'leave_declined_to_rejected_v1' failed: %s", exc, exc_info=True)
+
+
+def _run_pt_slabs_migration(cursor, db):
+    """Professional Tax by slab (owner's request, 2026-12-01; Telangana's
+    slabs as the default): no PT up to Rs.15,000 of the month's gross pay,
+    Rs.150 up to Rs.20,000, and professional_tax (Rs.200) above that. Each
+    company can change them in Payroll Settings.
+
+    A company that had set PT to 0 (a state without professional tax) keeps
+    paying none: its middle slab starts at 0 too, never above the top one.
+    Filled only where still NULL, so a later edit in Settings is kept."""
+    try:
+        cursor.execute("ALTER TABLE payroll_config ADD COLUMN IF NOT EXISTS pt_exempt_upto DECIMAL(10,2)")
+        cursor.execute("ALTER TABLE payroll_config ADD COLUMN IF NOT EXISTS pt_mid_upto DECIMAL(10,2)")
+        cursor.execute("ALTER TABLE payroll_config ADD COLUMN IF NOT EXISTS pt_mid_amount DECIMAL(8,2)")
+        cursor.execute("UPDATE payroll_config SET pt_exempt_upto = 15000 WHERE pt_exempt_upto IS NULL")
+        cursor.execute("UPDATE payroll_config SET pt_mid_upto = 20000 WHERE pt_mid_upto IS NULL")
+        cursor.execute("UPDATE payroll_config SET pt_mid_amount = LEAST(150, COALESCE(professional_tax, 200)) "
+                       "WHERE pt_mid_amount IS NULL")
+        cursor.execute("ALTER TABLE payroll_config ALTER COLUMN pt_exempt_upto SET DEFAULT 15000")
+        cursor.execute("ALTER TABLE payroll_config ALTER COLUMN pt_mid_upto SET DEFAULT 20000")
+        cursor.execute("ALTER TABLE payroll_config ALTER COLUMN pt_mid_amount SET DEFAULT 150")
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        app_log.warning("Migration 'pt_slabs' failed: %s", exc, exc_info=True)
 
 
 def _run_role_hierarchy_migration(cursor, db):
