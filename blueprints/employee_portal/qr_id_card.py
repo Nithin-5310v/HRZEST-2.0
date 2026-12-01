@@ -3,7 +3,7 @@
 from database import get_db_connection
 from flask import jsonify
 from io import BytesIO
-from qr_generator import generate_qr
+from qr_generator import generate_qr, qr_badge_png
 from utils.auth import employee_api_required, any_user_required
 from utils.helpers import self_service_emp_id
 from utils.storage import open_private
@@ -38,8 +38,9 @@ def my_qr():
     emp_id = self_service_emp_id()
     if not emp_id:
         return "Not logged in", 401
-    stored_ref = _generate_and_persist_qr(emp_id)
-    return send_file(BytesIO(open_private(stored_ref)), mimetype="image/png",
+    _generate_and_persist_qr(emp_id)
+    # The badge: the code with the employee's details under it (qr_badge_png).
+    return send_file(BytesIO(qr_badge_png(emp_id)), mimetype="image/png",
                      as_attachment=True, download_name=f"QR_{emp_id}.png")
 
 

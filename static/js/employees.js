@@ -545,7 +545,7 @@
         // ownership-checked route, same reasoning as regenForm.action above.
         const qrUrl = '/employees/' + empId + '/qr';
         if (hasQr && hasQr !== 'None' && hasQr !== '') {
-          imgEl.src           = qrUrl;
+          imgEl.src           = qrUrl + '?plain=1';   // the bare code; the download is the badge
           imgEl.style.display = 'block';
           dlBtn.href          = qrUrl;
           dlBtn.download      = empId + '_qr.png';

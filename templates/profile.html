@@ -343,6 +343,15 @@
     <form class="zf{{ ' is-editing' if _setup }}" method="POST" action="{{ tpath('/profile/details') }}" enctype="multipart/form-data">
       <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}" />
       {% if not admin_display_name and not _setup %}<div class="banner warn"><i class="ti ti-alert-triangle"></i> Please add your name to complete your profile.</div>{% endif %}
+      {% if pending_ids and not _setup %}
+      {# Employees still on an earlier code (utils/employee_ids.pending_ids). #}
+      <div class="banner info ids-pending" id="ids-pending">
+        <i class="ti ti-id-badge-2"></i>
+        <span>{{ pending_ids|length }} employee ID(s) don't use your code {{ code_prefix }} yet:
+          {% for old, new in pending_ids[:3] %}{{ old }} &rarr; {{ new }}{{ ', ' if not loop.last }}{% endfor %}{{ ' and %d more' % (pending_ids|length - 3) if pending_ids|length > 3 }}.</span>
+        <button class="org-btn primary" type="submit" form="ids-convert-form"><i class="ti ti-arrows-exchange"></i> Move them to {{ code_prefix }}</button>
+      </div>
+      {% endif %}
 
       {% if _setup %}
       <section class="org-panel zf-hero">
@@ -399,7 +408,7 @@
             <label class="zf-label" for="p-code-input">Organization code</label>
             <input class="p-input zf-input zf-code" type="text" id="p-code-input" name="company_code" value="{{ '' if _setup else company_code }}" placeholder="e.g. ACME" minlength="2" maxlength="10" pattern="[A-Za-z0-9]{2,10}" title="2 to 10 letters or numbers" autocomplete="off"
                    data-original="{{ company_code }}" data-prefix="{{ code_prefix }}" data-id-count="{{ code_id_count }}">
-            <span class="zf-hint">Prefix for employee IDs ({{ code_prefix }}001, {{ code_prefix }}002 ...).{% if code_id_count %} Changing it renumbers the {{ code_id_count }} employee(s) whose ID starts with {{ code_prefix }}: each keeps its number, and new employees continue the series.{% endif %}</span>
+            <span class="zf-hint">Prefix for employee IDs ({{ code_prefix }}001, {{ code_prefix }}002 ...).{% if code_id_count %} Changing it moves all {{ code_id_count }} employee ID(s) onto the new code: each keeps its number, and new employees continue the series.{% endif %}</span>
           </div>
           <div class="zf-f">
             <label class="zf-label" for="p-website">Website</label>
@@ -489,6 +498,8 @@
       </div>
     </form>
     <form id="zf-logo-remove" method="POST" action="{{ tpath('/profile/logo/remove') }}"><input type="hidden" name="_csrf_token" value="{{ csrf_token() }}" /></form>
+    {% if pending_ids %}<form id="ids-convert-form" method="POST" action="{{ tpath('/profile/convert_employee_ids') }}"
+          data-on-submit="return hzConfirmSubmit(event, 'Move {{ pending_ids|length }} employee ID(s) to {{ code_prefix }}, keeping each number? Employees are emailed their new ID, sign in to the mobile app again, and need their new QR badge.')"><input type="hidden" name="_csrf_token" value="{{ csrf_token() }}" /></form>{% endif %}
     <form id="zf-photo-remove" method="POST" action="{{ tpath('/profile/photo/remove') }}"><input type="hidden" name="_csrf_token" value="{{ csrf_token() }}" /></form>
 
     {# The owner admin's own employee profile (utils/own_profile.py): HR and
@@ -945,9 +956,9 @@
     var prefix = code.dataset.prefix || 'EMP';
     if (!count || next === prefix) return;
     var ok = window.confirm('Change the organization code from ' + prefix + ' to ' + next + '?\n\n' +
-      'This renumbers ' + count + ' employee ID(s), keeping each number: ' + prefix + '001 becomes ' + next +
-      '001, and new employees continue the series. Attendance, leave and payroll move with them. Employees are ' +
-      'emailed their new ID, sign in to the mobile app again, and need their new QR badge.');
+      'This moves all ' + count + ' employee ID(s) onto the new code, keeping each number: ' + prefix + '001 ' +
+      'becomes ' + next + '001, and new employees continue the series. Attendance, leave and payroll move with ' +
+      'them. Employees are emailed their new ID, sign in to the mobile app again, and need their new QR badge.');
     if (!ok) e.preventDefault();
   });
 
