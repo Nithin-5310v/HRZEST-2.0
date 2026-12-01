@@ -2,7 +2,9 @@
 """admin_views: settings page, rule/flag/company saves, Bearer-token settings API"""
 import datetime
 import utils.config as cfg
-from database import get_db_connection
+from database import get_db_connection, transaction
+from extensions import app_log
+from utils import employee_ids
 from flask import flash, g, jsonify, redirect, render_template, request, session
 from utils.attendance_utils import _td_to_time, standard_working_days_per_month
 from utils.auth import api_required, api_role_required, role_required
@@ -514,17 +516,44 @@ def toggle_fingerprint():
     return redirect(tpath("/settings?tab=attendance"))
 
 
+def _save_with_code(code, sql, params):
+    """Run the company_settings UPDATE that sets company_code and, when the
+    code changes, renumber the employees whose ID is the old code plus a
+    number (utils/employee_ids.py) -- one transaction. -> (renames, message
+    to add for the admin). Raises ValueError (a bad code) or
+    employee_ids.EmployeeIdClash, as "Type: reason"; nothing is saved then."""
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    try:
+        with transaction(db):
+            old = employee_ids.current_code(cursor)
+            if code != old:
+                employee_ids.clean_code(code)
+            renames = employee_ids.plan_code_change(cursor, old, code)
+            cursor.execute(sql, params)
+            employee_ids.rename_employees(cursor, renames)
+        emailed = employee_ids.after_rename(cursor, renames, old, code)
+        return renames, employee_ids.renamed_message(renames, emailed)
+    finally:
+        cursor.close()
+        db.close()
+
+
 @admin_views_bp.route("/save_company_code", methods=["POST"])
 @role_required("admin")
 def save_company_code():
     code = request.form.get("company_code", "").strip().upper()[:10]
-    db = get_db_connection()
-    cursor = db.cursor(buffered=True)
-    cursor.execute("UPDATE company_settings SET company_code=%s", (code,))
-    db.commit()
-    cursor.close()
-    db.close()
-    flash(f"Company code set to '{code}'.", "success")
+    try:
+        _renames, note = _save_with_code(code, "UPDATE company_settings SET company_code=%s", (code,))
+    except (ValueError, employee_ids.EmployeeIdClash) as exc:
+        flash(f"Company code not changed. {exc}", "error")
+        return redirect(tpath("/settings?tab=company"))
+    except Exception:
+        app_log.error("company code save failed", exc_info=True)
+        flash("Company code not changed. Save failed: nothing was changed. Please try again.", "error")
+        return redirect(tpath("/settings?tab=company"))
+    invalidate_settings_cache()
+    flash(f"Company code set to '{code}'.{note}", "success")
     return redirect(tpath("/settings?tab=company"))
 
 
@@ -545,17 +574,19 @@ def save_company_info():
         flash("Invalid working days selected.", "danger")
         return redirect(tpath("/settings?tab=company"))
     w_days = ",".join(d for d in w_days_raw if d in _VALID_DAYS)
-    db = get_db_connection()
-    cursor = db.cursor(buffered=True)
-    cursor.execute(
-        "UPDATE company_settings SET company_name=%s, company_code=%s, timezone=%s, working_days=%s",
-        (name, code, timezone, w_days or "Mon,Tue,Wed,Thu,Fri")
-    )
-    db.commit()
-    cursor.close()
-    db.close()
+    try:
+        _renames, note = _save_with_code(
+            code, "UPDATE company_settings SET company_name=%s, company_code=%s, timezone=%s, working_days=%s",
+            (name, code, timezone, w_days or "Mon,Tue,Wed,Thu,Fri"))
+    except (ValueError, employee_ids.EmployeeIdClash) as exc:
+        flash(f"Company info not saved. {exc}", "error")
+        return redirect(tpath("/settings?tab=company"))
+    except Exception:
+        app_log.error("company code save failed", exc_info=True)
+        flash("Company info not saved. Save failed: nothing was changed. Please try again.", "error")
+        return redirect(tpath("/settings?tab=company"))
     invalidate_settings_cache()
-    flash("Company info saved.", "success")
+    flash("Company info saved." + note, "success")
     return redirect(tpath("/settings?tab=company"))
 
 
@@ -699,18 +730,18 @@ def api_settings_save_company():
     if w_days_set and not w_days_set.issubset(_VALID_DAYS):
         return jsonify({"ok": False, "msg": "Invalid working days selected."}), 400
     w_days = ",".join(d for d in w_days_raw if d in _VALID_DAYS)
-
-    db = get_db_connection()
-    cursor = db.cursor(buffered=True)
-    cursor.execute(
-        "UPDATE company_settings SET company_name=%s, company_code=%s, timezone=%s, working_days=%s",
-        (name, code, timezone, w_days or "Mon,Tue,Wed,Thu,Fri")
-    )
-    db.commit()
-    cursor.close()
-    db.close()
+    try:
+        renames, note = _save_with_code(
+            code, "UPDATE company_settings SET company_name=%s, company_code=%s, timezone=%s, working_days=%s",
+            (name, code, timezone, w_days or "Mon,Tue,Wed,Thu,Fri"))
+    except (ValueError, employee_ids.EmployeeIdClash) as exc:
+        return jsonify({"ok": False, "msg": str(exc)}), 400
+    except Exception:
+        app_log.error("api_settings_save_company failed", exc_info=True)
+        return jsonify({"ok": False, "msg": "Save failed: nothing was changed. Please try again."}), 500
     invalidate_settings_cache()
-    return jsonify({"ok": True, "msg": "Company info saved."})
+    return jsonify({"ok": True, "msg": "Company info saved." + note,
+                    "renamed": [{"old": o, "new": n} for o, n in renames]})
 
 
 @admin_views_bp.route("/api/settings/geo_radius", methods=["POST"])

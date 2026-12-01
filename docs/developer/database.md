@@ -128,6 +128,19 @@ if not cursor.fetchone():
 After adding a migration, run the test suite: it creates a fresh database from
 scratch, so a statement that only works on an existing schema fails there.
 
+## Employee IDs
+
+An employee ID is the company code plus a number (`MAG001`; `EMP` when no code
+is set). Changing the code renumbers the employees whose ID follows the old
+code, keeping the number, through `utils/employee_ids.py`. Every foreign key to
+`employees(employee_id)` is `ON UPDATE CASCADE`
+(`_run_employee_id_cascade_migration`); the other columns that hold an ID are
+listed in `RENAMED_COLUMNS`. **A new table or column that stores an employee ID
+must either have that foreign key or be added to `RENAMED_COLUMNS`**, or a
+renamed employee loses those rows. `audit_logs`, `security_events` and
+`consent_records` are append-only and keep the old IDs; consent is recorded
+again under the new ID.
+
 ## Encrypted personal data
 
 Employee `email` and `phone` (and some pay fields) are encrypted at rest.

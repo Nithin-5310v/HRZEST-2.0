@@ -30,9 +30,11 @@ from database import get_db_connection, get_master_db, transaction
 from qr_generator import generate_qr
 from utils.auth import generate_password_hash
 from utils.helpers.crypto import encrypt_contact
-from utils.helpers.db import _audit
+from utils.helpers.db import _audit, _db
 from utils.leave_utils import assign_leave_balances_for_employee
 from utils.own_profile import OWNER_ROLE, linked_employee_id
+from utils import employee_ids
+from extensions import app_log
 from utils.storage import save_upload
 from utils.tenant_files import face_photo_path
 from utils.auth import role_required, api_required, api_role_required, admin_required, require_access
@@ -263,9 +265,11 @@ def profile_details_save():
     the admin's own details. The address's city, state, PIN and country, the
     organization code, website, logo and photo are optional; everything else
     is mandatory. All of it stays editable: a
-    file field left empty keeps what's already saved. The code prefixes new
-    employee IDs only; existing IDs keep theirs. Everything is checked before anything is written, so a bad
-    file can't leave the form half saved."""
+    file field left empty keeps what's already saved. The code prefixes
+    employee IDs: changing it renumbers the employees whose ID is the old code
+    plus a number, keeping the number (utils/employee_ids.py). Everything is
+    checked before anything is written, so a bad file can't leave the form
+    half saved."""
     code = (request.form.get("company_code") or "").strip().upper()
     name = " ".join((request.form.get("display_name") or "").split())[:100]
     text = {key: " ".join((request.form.get(key) or "").split())[:limit] for key, limit in (
@@ -307,6 +311,14 @@ def profile_details_save():
     if error:
         flash(error, "error")
         return redirect(tpath("/profile"))
+    # A new code renumbers the employees: refuse before anything is saved if
+    # their new IDs would clash with existing ones.
+    with _db() as (cursor, _conn):
+        try:
+            employee_ids.plan_code_change(cursor, employee_ids.current_code(cursor), code)
+        except employee_ids.EmployeeIdClash as exc:
+            flash(f"Organization profile not saved. {exc}", "error")
+            return redirect(tpath("/profile"))
     photo_path = admin_photo_path()
 
     img = None
@@ -336,22 +348,37 @@ def profile_details_save():
         save_image(img, photo_path, "JPEG", quality=88)
     db = get_db_connection()
     cursor = db.cursor()
-    cursor.execute("UPDATE admin_users SET display_name=%s, job_title=%s, email=%s, mobile=%s WHERE username=%s",
-                   (name, text["job_title"], text["email"], mobile, session.get("admin_username")))
-    # Every mandatory field is in place by here, so this unlocks the dashboard
-    # for a new company (app.py's _enforce_org_profile).
-    cursor.execute(
-        "UPDATE company_settings SET company_code=%s, industry=%s, company_size=%s, address=%s, city=%s, "
-        "state=%s, postal_code=%s, country=%s, org_profile_pending=0",
-        (code or None, industry, company_size, text["address"], text["city"] or None,
-         text["state"] or None, text["postal_code"] or None, text["country"] or None),
-    )
-    db.commit()
-    cursor.close()
-    db.close()
+    renames, emailed, old_code = [], 0, ""
+    try:
+        with transaction(db):
+            old_code = employee_ids.current_code(cursor)
+            renames = employee_ids.plan_code_change(cursor, old_code, code)
+            cursor.execute("UPDATE admin_users SET display_name=%s, job_title=%s, email=%s, mobile=%s "
+                           "WHERE username=%s",
+                           (name, text["job_title"], text["email"], mobile, session.get("admin_username")))
+            # Every mandatory field is in place by here, so this unlocks the
+            # dashboard for a new company (app.py's _enforce_org_profile).
+            cursor.execute(
+                "UPDATE company_settings SET company_code=%s, industry=%s, company_size=%s, address=%s, city=%s, "
+                "state=%s, postal_code=%s, country=%s, org_profile_pending=0",
+                (code or None, industry, company_size, text["address"], text["city"] or None,
+                 text["state"] or None, text["postal_code"] or None, text["country"] or None),
+            )
+            employee_ids.rename_employees(cursor, renames)
+        emailed = employee_ids.after_rename(cursor, renames, old_code, code)
+    except employee_ids.EmployeeIdClash as exc:
+        flash(f"Organization profile not saved. {exc}", "error")
+        return redirect(tpath("/profile"))
+    except Exception:
+        app_log.error("Organization profile save failed", exc_info=True)
+        flash("Organization profile not saved. Save failed: nothing was changed. Please try again.", "error")
+        return redirect(tpath("/profile"))
+    finally:
+        cursor.close()
+        db.close()
     save_org_fields(org_updates)
     invalidate_settings_cache()
-    flash("Organization profile saved.", "success")
+    flash("Organization profile saved." + employee_ids.renamed_message(renames, emailed), "success")
     return redirect(tpath("/admin" if was_pending else "/profile"))
 
 
@@ -370,6 +397,11 @@ def profile_company_info():
     department_count = cursor.fetchone()[0]
     cursor.execute("SELECT COUNT(*) FROM company_policies WHERE is_published=1")
     published_policy_count = cursor.fetchone()[0]
+    # The code as saved -- get_company_settings() shows "COMP" when none is
+    # set, and the form must not save that back: a new code renumbers the
+    # employees (utils/employee_ids.py), so the form says how many.
+    company_code = employee_ids.current_code(cursor)
+    code_id_count = len(employee_ids.ids_with_code(cursor, company_code))
     cursor.execute("SELECT job_title, email, mobile FROM admin_users WHERE username=%s",
                    (session.get("admin_username"),))
     job_title, admin_email, admin_mobile = cursor.fetchone() or (None, None, None)
@@ -406,6 +438,7 @@ def profile_company_info():
         admin_job_title=job_title or "", admin_email=admin_email or "",
         admin_mobile=admin_mobile or co.get("contact_phone") or "",
         is_owner_admin=session.get("admin_role") == OWNER_ROLE, own_profile=own_profile,
+        company_code=company_code, code_prefix=employee_ids.prefix_for(company_code), code_id_count=code_id_count,
         own_departments=departments, today_iso=company_today().isoformat(),
     )
 

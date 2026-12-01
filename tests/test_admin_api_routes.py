@@ -75,12 +75,21 @@ class TestCompanySettingsApi:
     URL = "/api/settings/company"
 
     def test_saves_the_company_info(self, client, db_engine, admin_headers):
-        resp = client.post(self.URL, json={"company_name": "  Route Test Pvt Ltd ", "company_code": "rtc-longer-than-ten",
+        resp = client.post(self.URL, json={"company_name": "  Route Test Pvt Ltd ", "company_code": "rtclongerthanten",
                                            "timezone": "Asia/Dubai", "working_days": ["Mon", "Tue", "Sat"]},
                            headers=admin_headers)
         assert resp.status_code == 200 and resp.get_json()["ok"] is True
         assert _settings(db_engine, "company_name", "company_code", "timezone", "working_days") == (
-            "Route Test Pvt Ltd", "RTC-LONGER", "Asia/Dubai", "Mon,Tue,Sat")
+            "Route Test Pvt Ltd", "RTCLONGERT", "Asia/Dubai", "Mon,Tue,Sat")
+
+    def test_a_code_must_be_letters_and_numbers(self, client, db_engine, admin_headers):
+        # The code is every employee ID's prefix, and changing it renumbers
+        # them (utils/employee_ids.py): 2-10 letters or numbers, as on the
+        # Organization page.
+        before = _settings(db_engine, "company_code")
+        resp = client.post(self.URL, json={"company_name": "Route Co", "company_code": "rtc-1"}, headers=admin_headers)
+        assert resp.status_code == 400 and resp.get_json()["msg"].startswith("Invalid company code:")
+        assert _settings(db_engine, "company_code") == before
 
     def test_working_days_as_text(self, client, db_engine, admin_headers):
         client.post(self.URL, json={"company_name": "Route Co", "working_days": "Mon, Wed,Fri"},

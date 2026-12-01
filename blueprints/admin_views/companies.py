@@ -3,14 +3,13 @@
 import os
 import re
 import secrets
-import shutil
 from database import get_db_connection, transaction
 from extensions import app, app_log
 from flask import flash, redirect, request, session
-from qr_generator import generate_qr
 from utils.auth import role_required
 from utils.helpers import _safe_redirect, _validate_image_file, invalidate_companies_cache, tpath
-from utils.tenant_files import face_photo_path, legacy_face_photo_path, tenant_key
+from utils.tenant_files import tenant_key
+from utils import employee_ids
 from . import admin_views_bp
 
 
@@ -238,7 +237,6 @@ def edit_company(cid):
     old_code = (row[0] or "").strip().upper() if row else ""
     old_logo_path = row[1] if row and row[1] else None
 
-    renamed_count = 0
     to_rename = []
     try:
         with transaction(db):
@@ -247,80 +245,26 @@ def edit_company(cid):
                 "website=%s, email=%s, phone=%s WHERE id=%s",
                 (name, new_code, w_days, address, website, email, phone, cid)
             )
-
-            if old_code and new_code and old_code != new_code:
-                cursor.execute(
-                    "SELECT employee_id FROM employees WHERE company_id=%s AND employee_id LIKE %s",
-                    (cid, old_code + "%")
-                )
-                to_rename = [
-                    (r[0], new_code + r[0][len(old_code):])
-                    for r in cursor.fetchall() if r[0].startswith(old_code)
-                ]
-
-                related_tables = [
-                    "attendance", "salary_config", "leave_requests", "notifications",
-                    "resignation_requests", "tickets", "employee_incentives",
-                    "employee_experience", "employee_education", "leave_balances",
-                    "employee_documents", "performance_reviews", "overtime_records",
-                    "compoff_balance", "employee_onboarding",
-                ]
-
-                # One UPDATE per related table for the whole renamed batch (via a
-                # Postgres UNNEST mapping table), instead of one UPDATE per table
-                # PER renamed employee -- a rename of N employees previously issued
-                # N*16 round trips here; this issues a flat 16 regardless of N.
-                old_ids = [p[0] for p in to_rename]
-                new_ids = [p[1] for p in to_rename]
-                for tbl in related_tables:
-                    # No inner try/except here on purpose: a failure partway
-                    # through this per-table loop must propagate to the
-                    # outer except below (which rolls the whole rename back
-                    # and flashes "no changes were made") -- swallowing it
-                    # locally previously let some related tables keep the
-                    # old employee_id while others got the new one, leaving
-                    # the rename applied inconsistently across tables.
-                    cursor.execute(
-                        f"UPDATE {tbl} AS t SET employee_id = m.new_eid "  # nosec B608 -- tbl is one of the fixed related_tables literals above, never user input  # noqa: E501
-                        f"FROM (SELECT * FROM UNNEST(%s::text[], %s::text[]) AS m(old_eid, new_eid)) AS m "
-                        f"WHERE t.employee_id = m.old_eid",
-                        (old_ids, new_ids)
-                    )
-
-                for old_eid, new_eid in to_rename:
-                    new_img = face_photo_path(new_eid)
-                    # The QR signs the employee ID, so a renamed employee
-                    # needs a freshly signed badge, not the old file renamed.
-                    new_qr = generate_qr(new_eid)
-                    cursor.execute(
-                        "UPDATE employees SET employee_id=%s, face_image=%s, qr_code=%s "
-                        "WHERE employee_id=%s AND company_id=%s",
-                        (new_eid, new_img, new_qr, old_eid, cid)
-                    )
-                    renamed_count += 1
+            # A new code renumbers this company's employees whose ID is the
+            # old code plus a number, everywhere an ID is kept
+            # (utils/employee_ids.py, which also issues new QR badges).
+            to_rename = employee_ids.plan_group_code_change(cursor, cid, old_code, new_code)
+            employee_ids.rename_employees(cursor, to_rename)
+    except employee_ids.EmployeeIdClash as exc:
+        cursor.close()
+        db.close()
+        flash(f"Company not updated. {exc}", "error")
+        return redirect(dest)
     except Exception:
         cursor.close()
         db.close()
-        app_log.warning("edit_company failed mid-transaction for company %s, rolled back", cid)
+        app_log.warning("edit_company failed mid-transaction for company %s, rolled back", cid, exc_info=True)
         flash("Failed to update company; no changes were made.", "error")
         return redirect(dest)
 
-    # File renames happen only after the DB transaction has committed, so a
-    # rollback above never leaves files renamed out from under DB rows that
-    # still point at the old employee_id.
-    for old_eid, new_eid in to_rename:
-        new_img = face_photo_path(new_eid)
-        own_img = face_photo_path(old_eid)
-        shared_img = legacy_face_photo_path(old_eid)
-        try:
-            if os.path.exists(own_img):
-                os.replace(own_img, new_img)
-            elif os.path.exists(shared_img):
-                # Pre-migration flat file: copy, never move -- another
-                # company's employee with the same ID may still use it.
-                shutil.copy2(shared_img, new_img)
-        except Exception as exc:
-            app_log.warning("Could not move employee photo for %s -> %s during company edit: %s", old_eid, new_eid, exc)
+    # Photos move only after the commit (employee_ids.after_rename), so a
+    # rollback above never leaves files renamed out from under DB rows.
+    emailed = employee_ids.after_rename(cursor, to_rename, old_code, new_code)
 
     if logo_file and logo_file.filename:
         new_logo_path = _save_company_image(logo_file, cid, "logo")
@@ -329,14 +273,7 @@ def edit_company(cid):
         if old_logo_path and old_logo_path != new_logo_path:
             _delete_company_image(old_logo_path)
 
-    if to_rename:
-        flash(
-            f"Company updated. {renamed_count} employee ID(s) renamed: "
-            f"{old_code}xxx → {new_code}xxx.",
-            "success"
-        )
-    else:
-        flash("Company updated.", "success")
+    flash("Company updated." + employee_ids.renamed_message(to_rename, emailed), "success")
 
     cursor.close()
     db.close()
