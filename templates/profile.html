@@ -551,6 +551,18 @@
     </section>
     {% endif %}
 
+    {# Delete my admin account, after choosing the new Administrator
+       (blueprints/admin_handover.py). #}
+    {% if is_owner_admin and not _setup %}
+    <section class="org-panel zf-card" id="delete-admin-account">
+      <div class="zf-card-head"><span class="zf-card-icon"><i class="ti ti-user-x"></i></span><div><h2>Delete my admin account</h2><p>Hand the company over to a new Administrator, then delete your login.</p></div></div>
+      <div class="own-emp-foot">
+        <span class="zf-hint">You choose who takes over first. The company's data and subscription stay as they are.</span>
+        <a class="org-btn" href="{{ tpath('/profile/delete_account') }}"><i class="ti ti-arrow-right"></i> Hand over and delete</a>
+      </div>
+    </section>
+    {% endif %}
+
     {% if not _setup %}
     </div>
     <aside class="org-rail">
