@@ -237,6 +237,36 @@ class TestUpdateMyProfile:
         })
         assert rv.status_code == 302
 
+    def test_web_bank_change_reaches_the_soc_rules(self, client, db_engine, seed_employee):
+        """The app's twin always wrote this audit row; the web route didn't,
+        so the SOC's sensitive_admin_change and payroll_off_hours rules never
+        saw a web change of the account salary is paid into."""
+        import utils.detections as det
+        emp_id = seed_employee["employee_id"]
+        cur = db_engine.cursor()
+        cur.execute("SELECT COALESCE(MAX(id), 0) FROM audit_logs")
+        before = cur.fetchone()[0]
+        _emp_session(client, seed_employee)
+        client.post("/update_my_bank_details", data={"bank_account": "123456789", "bank_ifsc": "CIBN0000001"})
+        cur.execute("SELECT actor, actor_type, target_id, detail FROM audit_logs "
+                    "WHERE id > %s AND action='update_bank_details'", (before,))
+        assert cur.fetchall() == [(emp_id, "employee", emp_id, "Updated via web portal")]
+        rule = next(r for r in det.RULES if r.name == "sensitive_admin_change")
+        cur.execute(rule.sql, rule.params())
+        assert any(row[1] == emp_id and row[2] == "update_bank_details" for row in cur.fetchall())
+        cur.close()
+
+    def test_web_profile_change_is_audited_like_the_app(self, client, db_engine, seed_employee):
+        emp_id = seed_employee["employee_id"]
+        cur = db_engine.cursor()
+        cur.execute("SELECT COALESCE(MAX(id), 0) FROM audit_logs")
+        before = cur.fetchone()[0]
+        _emp_session(client, seed_employee)
+        client.post("/update_my_profile", data={"city": "Chennai"})
+        cur.execute("SELECT actor, action FROM audit_logs WHERE id > %s", (before,))
+        assert cur.fetchall() == [(emp_id, "update_profile")]
+        cur.close()
+
 
 # ── add/delete experience ─────────────────────────────────────────────────────
 

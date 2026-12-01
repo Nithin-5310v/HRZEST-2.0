@@ -5,7 +5,7 @@ from flask import redirect, request
 from utils.auth import any_user_required
 from utils.face_utils import _face_recognition_available, detection_array, face_recognition
 from utils.helpers import (
-    _validate_image_file, encrypt_contact, encrypt_pii, tpath,
+    _audit, _validate_image_file, encrypt_contact, encrypt_pii, tpath,
     self_service_emp_id, self_service_return_path,
 )
 from utils.storage import save_image
@@ -48,6 +48,7 @@ def update_my_profile():
     db.commit()
     cursor.close()
     db.close()
+    _audit("update_profile", "employees", emp_id, "Updated via web portal")
     return redirect(self_service_return_path("?profile_saved=1#my-profile"))
 
 
@@ -76,6 +77,11 @@ def update_my_bank_details():
     db.commit()
     cursor.close()
     db.close()
+    # Same audit row as the app's twin (self_service_api.api_update_my_bank_details):
+    # the SOC's sensitive_admin_change and payroll_off_hours rules watch
+    # update_bank_details, and without it a web change of the account salary
+    # is paid into never reached them (security review 2026-12-01).
+    _audit("update_bank_details", "employees", emp_id, "Updated via web portal")
     return redirect(self_service_return_path("?bank_saved=1#my-profile"))
 
 
