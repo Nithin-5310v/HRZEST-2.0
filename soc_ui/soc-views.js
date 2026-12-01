@@ -737,18 +737,12 @@
   });
 
   /* ============ Loki logs (optional) ============ */
-  SOC.register({
+  // Registered only when LOKI_URL is set: without a Loki there is nothing to search,
+  // so the tab is left out of the menu and #/logs falls back to Overview.
+  if (SOC.loki) SOC.register({
     id: 'logs', label: 'Logs (Loki)', title: 'Log search', icon: 'logs', min: 'analyst',
     async render(root, ctl) {
       root.textContent = '';
-      if (!SOC.loki) {
-        root.append(SOC.callout('Loki is not configured, so there are no shipped server logs to search here. This view searches the raw application and web-server logs collected by a separate Loki log server.', 'warn'),
-          SOC.card('Where to look instead', h('ul', { class: 'list' },
-            h('li', null, h('a', { href: '#/events' }, 'Events'), ' — every security event the platform recorded (logins, WAF blocks, honeypot hits, denials, detections).'),
-            SOC.can('analyst') ? h('li', null, h('a', { href: '#/analysis' }, 'Log analysis'), ' — attack findings and block recommendations from that same activity, or from a log file you upload.') : null)),
-          SOC.card('To enable this view', h('p', null, 'Run the log pipeline in observability/ (Loki + Promtail/Alloy, see observability/README.md), then set LOKI_URL on the app server, e.g. http://loki:3100, and restart.')));
-        return;
-      }
       // Both log pipelines (observability/promtail, observability/alloy) label every line
       // app="hrms"; neither sets `job`, so the old default {job=~".+"} matched nothing.
       const q = h('input', { class: 'input', 'aria-label': 'LogQL query', value: ctl.params.q || '{app="hrms"} |= "security_event"' });
