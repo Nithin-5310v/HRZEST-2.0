@@ -38,8 +38,8 @@ from utils.attendance_utils import clear_attendance_lockout, fetch_holidays_set,
 from utils.auth import admin_required, require_access
 from utils.helpers import _audit, co_scope_column, company_today, hr_scope_column
 
-MAX_BYTES = 2 * 1024 * 1024
-MAX_EMPLOYEES = 1000
+MAX_BYTES = 5 * 1024 * 1024
+MAX_EMPLOYEES = 5000
 MAX_PROBLEMS = 200
 _INSERT_CHUNK = 500
 
@@ -227,7 +227,7 @@ def _read_sheet(file_storage, year, month):
         return None, "Wrong file type: upload an Excel .xlsx file -- download the month's template to start from."
     data = file_storage.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
-        return None, "File too large: the sheet is over 2 MB. Split it into smaller sheets."
+        return None, "File too large: the sheet is over 5 MB. Split it into smaller sheets."
     days_in_month = calendar.monthrange(year, month)[1]
     try:
         from openpyxl import load_workbook
