@@ -15,10 +15,14 @@ import utils.config as cfg
 from utils.attendance_utils import infer_type_legacy
 from utils.dlp import mask_tail
 
-PAYROLL_CONFIG_SQL = ("SELECT pf_employee_pct, pf_employer_pct, professional_tax, tds_annual_pct, pf_basic_cap "
-                      "FROM payroll_config LIMIT 1")
+PAYROLL_CONFIG_SQL = ("SELECT pf_employee_pct, pf_employer_pct, professional_tax, tds_annual_pct, pf_basic_cap, "
+                      "pt_exempt_upto, pt_mid_upto, pt_mid_amount FROM payroll_config LIMIT 1")
+# Professional Tax is by slab on the month's gross pay (owner's request,
+# 2026-12-01; Telangana's slabs by default): nothing up to pt_exempt_upto,
+# pt_mid_amount up to pt_mid_upto, professional_tax above that.
 PAYROLL_CONFIG_DEFAULTS = {"pf_employee_pct": 12.0, "pf_employer_pct": 12.0, "professional_tax": 200.0,
-                           "tds_annual_pct": 0.0, "pf_basic_cap": 15000.0}
+                           "tds_annual_pct": 0.0, "pf_basic_cap": 15000.0,
+                           "pt_exempt_upto": 15000.0, "pt_mid_upto": 20000.0, "pt_mid_amount": 150.0}
 
 
 def payroll_config_from_row(row):
@@ -26,11 +30,34 @@ def payroll_config_from_row(row):
     column falls back to its default: a configured 0 stays 0 -- a company
     not registered for PF, or in a state without professional tax, sets
     them to 0, and `float(value or 12)` used to turn that back into 12% PF
-    and Rs.200 PT on every payslip (QA BUG-40)."""
+    and Rs.200 PT on every payslip (QA BUG-40).
+
+    A missing or NULL middle PT slab never exceeds the top one, so a
+    company whose PT is 0 pays none in any slab (as the migration sets it)."""
     if not row:
         return dict(PAYROLL_CONFIG_DEFAULTS)
-    return {key: float(PAYROLL_CONFIG_DEFAULTS[key] if value is None else value)
-            for key, value in zip(PAYROLL_CONFIG_DEFAULTS, row)}
+    values = dict(zip(PAYROLL_CONFIG_DEFAULTS, row))
+    cfg = {key: float(default if values.get(key) is None else values[key])
+           for key, default in PAYROLL_CONFIG_DEFAULTS.items()}
+    if values.get("pt_mid_amount") is None:
+        cfg["pt_mid_amount"] = min(PAYROLL_CONFIG_DEFAULTS["pt_mid_amount"], cfg["professional_tax"])
+    return cfg
+
+
+def professional_tax_for(monthly_gross, payroll_cfg=None):
+    """Monthly Professional Tax for a month's gross pay, by slab: 0 up to
+    pt_exempt_upto, pt_mid_amount up to pt_mid_upto, professional_tax above
+    (defaults: 0 up to Rs.15,000, Rs.150 up to Rs.20,000, Rs.200 above)."""
+    pc = dict(PAYROLL_CONFIG_DEFAULTS)
+    pc.update(payroll_cfg or {})
+    if "pt_mid_amount" not in (payroll_cfg or {}):
+        pc["pt_mid_amount"] = min(pc["pt_mid_amount"], float(pc["professional_tax"]))
+    gross = float(monthly_gross or 0)
+    if gross <= float(pc["pt_exempt_upto"]):
+        return 0.0
+    if gross <= float(pc["pt_mid_upto"]):
+        return round(float(pc["pt_mid_amount"]), 2)
+    return round(float(pc["professional_tax"]), 2)
 
 
 def apply_statutory_deductions(entry, payroll_cfg=None, standard_days=26):
@@ -41,7 +68,8 @@ def apply_statutory_deductions(entry, payroll_cfg=None, standard_days=26):
     half_earn) plus incentives -- the amount disbursed until now. The PF, PT
     and TDS from Payroll settings are deducted from that, computed as the
     payslip always did: PF on min(Basic, cap) with Basic = monthly CTC x
-    basic %, PT a flat monthly amount, TDS = annual CTC x rate / 12. If they
+    basic %, PT by slab on the month's gross earnings (professional_tax_for),
+    TDS = annual CTC x rate / 12. If they
     would exceed the earnings they are scaled down together, so net pay is
     never negative. The disbursement, the payslip and every screen use the
     resulting `net`, so a payslip shows exactly what is paid.
@@ -76,7 +104,7 @@ def apply_statutory_deductions(entry, payroll_cfg=None, standard_days=26):
     pf_base = min(basic, float(pc["pf_basic_cap"]))
     pf = round(pf_base * float(pc["pf_employee_pct"]) / 100, 2)
     pf_employer = round(pf_base * float(pc["pf_employer_pct"]) / 100, 2)
-    pt = round(float(pc["professional_tax"]), 2)
+    pt = professional_tax_for(earned, payroll_cfg)
     tds = round(monthly_ctc * 12 * float(pc["tds_annual_pct"]) / 100 / 12, 2)
     statutory = pf + pt + tds
     if statutory > earned:

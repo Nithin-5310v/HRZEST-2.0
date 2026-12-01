@@ -1413,15 +1413,35 @@ def payroll_settings():
             pt = parse_finite_float(request.form.get("professional_tax", 200))
             tds = parse_finite_float(request.form.get("tds_annual_pct", 0))
             pf_cap = parse_finite_float(request.form.get("pf_basic_cap", 15000))
+            # Professional Tax slabs (utils/salary_utils.professional_tax_for).
+            pt_exempt = parse_finite_float(request.form.get("pt_exempt_upto", 15000))
+            pt_mid_upto = parse_finite_float(request.form.get("pt_mid_upto", 20000))
+            pt_mid = parse_finite_float(request.form.get("pt_mid_amount", 150))
         except (ValueError, TypeError):
-            flash("Invalid values.", "error")
+            flash("Invalid values: every payroll setting must be a number.", "error")
+            cursor.close()
+            db.close()
+            return redirect(tpath("/payroll_settings"))
+        if min(pt, pt_exempt, pt_mid_upto, pt_mid) < 0:
+            problem = "Professional Tax amounts and salary limits can't be negative."
+        elif pt_mid_upto < pt_exempt:
+            problem = (f"The second Professional Tax limit (Rs.{pt_mid_upto:,.0f}) must be at least the "
+                       f"no-PT limit (Rs.{pt_exempt:,.0f}).")
+        elif pt_mid > pt:
+            problem = (f"The middle slab's amount (Rs.{pt_mid:,.0f}) can't be more than the top slab's "
+                       f"(Rs.{pt:,.0f}). For a state without Professional Tax, set both to 0.")
+        else:
+            problem = None
+        if problem:
+            flash(f"Payroll settings not saved. Invalid Professional Tax slabs: {problem}", "error")
             cursor.close()
             db.close()
             return redirect(tpath("/payroll_settings"))
         cursor.execute("""
             UPDATE payroll_config SET pf_employee_pct=%s, pf_employer_pct=%s,
-            professional_tax=%s, tds_annual_pct=%s, pf_basic_cap=%s
-        """, (pf_emp, pf_er, pt, tds, pf_cap))
+            professional_tax=%s, tds_annual_pct=%s, pf_basic_cap=%s,
+            pt_exempt_upto=%s, pt_mid_upto=%s, pt_mid_amount=%s
+        """, (pf_emp, pf_er, pt, tds, pf_cap, pt_exempt, pt_mid_upto, pt_mid))
         db.commit()
 
         # Update per-employee monthly CTC / basic_pct if submitted -- batched
@@ -1453,9 +1473,11 @@ def payroll_settings():
         db.close()
         return redirect(tpath("/payroll_settings"))
 
-    cursor.execute(
-        "SELECT pf_employee_pct, pf_employer_pct, professional_tax, tds_annual_pct, pf_basic_cap FROM payroll_config LIMIT 1")
-    cfg = cursor.fetchone() or (12, 12, 200, 0, 15000)
+    # The same row the payslips use (PT slab gaps filled the same way).
+    cursor.execute(PAYROLL_CONFIG_SQL)
+    _pc = payroll_config_from_row(cursor.fetchone())
+    cfg = tuple(_pc[k] for k in ("pf_employee_pct", "pf_employer_pct", "professional_tax", "tds_annual_pct",
+                                 "pf_basic_cap", "pt_exempt_upto", "pt_mid_upto", "pt_mid_amount"))
 
     cursor.execute("""
         SELECT e.employee_id, e.name, e.role, e.department,

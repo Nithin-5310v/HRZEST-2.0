@@ -717,6 +717,11 @@ limiter = Limiter(
     app=app,
     storage_uri=_limiter_storage_uri,
     default_limits=["300 per minute"],
+    # Every rate-limited response says its limit (X-RateLimit-Limit,
+    # -Remaining, -Reset) and a 429 says when to retry (Retry-After), as
+    # clients and security scanners expect (2026-12-01). The limits are not
+    # secret: stating them changes nothing about enforcing them.
+    headers_enabled=True,
 )
 
 
