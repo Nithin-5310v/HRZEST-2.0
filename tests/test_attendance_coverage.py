@@ -25,6 +25,31 @@ def _patch_shift_rules(mocker, **changes):
     mocker.patch.object(_cfg, "shift_rules", lambda: _REAL_SHIFT_RULES()._replace(**changes))
 
 
+# Check-in and check-out status depend on the time of day (late, half day,
+# early logout), and these tests set shift times around the moment they run.
+# On the real clock they failed near midnight India time: at 23:59 a "late"
+# login was already a half day, and just after midnight a half day was still
+# "late" (CI, 2026-12-01). The check-in code reads the company clock at noon
+# today instead -- the date the tests' own rows use (datetime.date.today()).
+_CLOCK_MODULES = ("blueprints.attendance", "blueprints.employee_portal.checkin", "utils.attendance_utils")
+
+
+@pytest.fixture
+def company_noon(mocker):
+    import importlib
+
+    import pytz
+    today = datetime.date.today()
+    noon = pytz.timezone("Asia/Kolkata").localize(datetime.datetime.combine(today, datetime.time(12, 0)))
+    for name in _CLOCK_MODULES:
+        module = importlib.import_module(name)
+        if hasattr(module, "company_now"):
+            mocker.patch.object(module, "company_now", lambda: noon)
+        if hasattr(module, "company_today"):
+            mocker.patch.object(module, "company_today", lambda: today)
+    return noon
+
+
 # ── Session / token helpers ──────────────────────────────────────────────────
 
 def _admin_session(client, seed_admin):
@@ -651,6 +676,7 @@ class TestBulkMarkAttendanceCoverage:
 # Kiosk /attendance — Late Login and Half Day Login (lines 1118-1122)
 # ═══════════════════════════════════════════════════════════════════════════════
 
+@pytest.mark.usefixtures("company_noon")
 class TestKioskLoginStatus:
 
     def _login_fresh(self, client, seed_employee, db_engine, mocker, s_start, s_half, grace, signed_qr):
@@ -708,6 +734,7 @@ class TestKioskLoginStatus:
 # Kiosk /attendance — Half Day Logout, Early Logout (lines 1143-1148)
 # ═══════════════════════════════════════════════════════════════════════════════
 
+@pytest.mark.usefixtures("company_noon")
 class TestKioskLogoutStatus:
 
     def _logout(self, client, seed_employee, db_engine, mocker, s_half, s_end, signed_qr):
@@ -824,6 +851,7 @@ class TestKioskWfhGeoFence:
 # /api/attendance/checkin — Late/Half Day Login, Half Day/Early Logout, WFH fence
 # ═══════════════════════════════════════════════════════════════════════════════
 
+@pytest.mark.usefixtures("company_noon")
 class TestApiCheckinStatusBranches:
 
     def _patch_shifts(self, s_start, s_half, s_end, grace=0):
@@ -933,6 +961,7 @@ class TestApiCheckinStatusBranches:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 @pytest.mark.usefixtures("app_gps_checkin_on")  # exercises the location-only app check-in (QA NV-18)
+@pytest.mark.usefixtures("company_noon")
 class TestApiEmployeeCheckinCoverage:
 
     def _patch_shifts(self, s_start, s_half, s_end, grace=0):
@@ -1071,6 +1100,7 @@ class TestApiEmployeeCheckinCoverage:
 # /api/employee/qr-face-checkin — WFH fence, optional face save, login/logout
 # ═══════════════════════════════════════════════════════════════════════════════
 
+@pytest.mark.usefixtures("company_noon")
 class TestQrFaceCheckinCoverage:
 
     @pytest.fixture(autouse=True)
