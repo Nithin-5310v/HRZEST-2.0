@@ -3,11 +3,17 @@
 2026-12-01).
 
 Employee IDs are the company code plus a number (MAG001, MAG002 ...; EMP
-when no code is set). Changing the code renames every employee whose ID is
-the old code plus digits, keeping the number -- MAG007 becomes NEW007 --
-so the series carries on: the next employee added is NEW + (highest + 1).
-IDs that don't follow the old code's pattern (typed in by hand, or another
-company's code) are left alone.
+when no code is set). Changing the code moves every employee of the company
+onto the new code, keeping their number -- MAG007 becomes NEW007, and
+EMP003 (made before a code was set) becomes NEW003 -- so the series carries
+on: the next employee added is NEW + (highest + 1). "Every employee" means
+every ID that is a code plus a number: letters, an optional - _ or /, and
+digits (MAG-007 becomes NEW-007), or the old code (which may contain
+digits) plus digits. An employee whose number is already taken under the
+new code gets the next free one. IDs of another shape (a name typed in by
+hand) and employees of a group company with its own code (Settings ->
+Companies) are left alone. pending_ids() lists the employees still not on
+the current code, so the Organization page can move them too.
 
 One rename covers everything that stores an employee ID, in the caller's
 transaction:
@@ -26,6 +32,7 @@ reference face photo moves to the new ID's file.
 audit_logs and security_events are append-only history and keep the old
 IDs; the rename itself is audited with the old -> new list.
 """
+import datetime
 import os
 import re
 import shutil
@@ -84,31 +91,93 @@ def clean_code(code):
     return code
 
 
-def ids_with_code(cursor, code):
-    """The main company's employee IDs that are this code's prefix plus
-    digits (not a group company's with its own code)."""
-    prefix = prefix_for(code)
-    like = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+_CODE_STYLE = re.compile(r"^([A-Za-z]+)([-_/]?)(\d+)$")
+
+
+def _main_company_employees(cursor):
+    """[(employee ID, date of joining)] of the main company: not of a group
+    company that has its own code (Settings -> Companies)."""
     group = ""
     if _exists(cursor, "employees", "company_id") and _exists(cursor, "companies", "code"):
         group = (" AND (e.company_id IS NULL OR "
                  "e.company_id NOT IN (SELECT id FROM companies WHERE COALESCE(code,'') <> ''))")
-    cursor.execute(f"SELECT e.employee_id FROM employees e WHERE e.employee_id ILIKE %s{group}",  # nosec B608
-                   (like,))
-    return sorted(emp_id for (emp_id,) in cursor.fetchall()
-                  if emp_id and emp_id.upper().startswith(prefix) and emp_id[len(prefix):].isdigit())
+    joined = "e.date_of_joining" if _exists(cursor, "employees", "date_of_joining") else "NULL"
+    cursor.execute(f"SELECT e.employee_id, {joined} FROM employees e WHERE TRUE{group}")  # nosec B608 -- fixed SQL
+    return [(emp_id, joined_on) for emp_id, joined_on in cursor.fetchall() if emp_id]
+
+
+def _code_parts(emp_id, known_prefixes=()):
+    """(prefix, separator, number) when emp_id is a code plus a number --
+    one of known_prefixes plus digits (codes may contain digits), or
+    letters, an optional - _ or /, and digits -- else None."""
+    upper = emp_id.upper()
+    for prefix in known_prefixes:
+        if prefix and upper.startswith(prefix) and emp_id[len(prefix):].isdigit():
+            return prefix, "", emp_id[len(prefix):]
+    match = _CODE_STYLE.match(emp_id)
+    return (match.group(1).upper(), match.group(2), match.group(3)) if match else None
+
+
+def code_style_ids(cursor, code=""):
+    """The main company's IDs that are a code plus a number: what a code
+    change moves."""
+    known = [prefix_for(code)]
+    return sorted(e for e, _j in _main_company_employees(cursor) if _code_parts(e, known))
+
+
+def plan_to_code(cursor, code, known_codes=()):
+    """[(old ID, new ID)] moving every code-style ID of the main company
+    that isn't on `code` yet onto it, keeping its number (and separator).
+    Earliest joiners first: when a number is taken under the new code --
+    EMP001 and MAG001 both becoming NEW001, or an existing NEW001 -- the
+    later one gets the next free number in the series."""
+    new_prefix = prefix_for(code)
+    known = [prefix_for(c) for c in known_codes] + [new_prefix]
+    moving = []
+    for emp_id, joined_on in _main_company_employees(cursor):
+        parts = _code_parts(emp_id, known)
+        if parts and parts[0] != new_prefix:
+            joined = joined_on if isinstance(joined_on, datetime.date) else datetime.date.max
+            moving.append((joined, emp_id.upper(), emp_id, parts[1], parts[2]))
+    if not moving:
+        return []
+    moving.sort()
+    leaving = {m[1] for m in moving}
+    cursor.execute("SELECT UPPER(employee_id) FROM employees")
+    used = {r[0] for r in cursor.fetchall() if r[0]} - leaving
+    cursor.execute("SELECT UPPER(username) FROM admin_users")
+    used |= {r[0] for r in cursor.fetchall() if r[0]} - leaving
+
+    def numbers_in_series():
+        """The numbers already used in the series (code + digits, as new
+        employees are numbered): NEW01 and NEW001 are the same number."""
+        return {int(u[len(new_prefix):]) for u in used
+                if u.startswith(new_prefix) and u[len(new_prefix):].isdigit()}
+
+    mapping = []
+    for _joined, _upper, emp_id, sep, number in moving:
+        new_id = f"{new_prefix}{sep}{number}"
+        taken = numbers_in_series()
+        if new_id.upper() in used or (not sep and int(number) in taken):
+            new_id = f"{new_prefix}{max(taken, default=0) + 1:0{max(3, len(number))}d}"
+        used.add(new_id.upper())
+        mapping.append((emp_id, new_id))
+    check_clashes(cursor, mapping)
+    return sorted(mapping)
 
 
 def plan_code_change(cursor, old_code, new_code):
-    """[(old ID, new ID)] for a company code change, sorted: the main
-    company's employees whose ID is the old prefix plus digits, keeping the
-    number. Raises EmployeeIdClash when a new ID is already taken."""
-    old_prefix, new_prefix = prefix_for(old_code), prefix_for(new_code)
-    if old_prefix == new_prefix:
+    """[(old ID, new ID)] for a company code change: everyone moves onto
+    the new code (plan_to_code). Nothing when the code isn't changing."""
+    if prefix_for(old_code) == prefix_for(new_code):
         return []
-    mapping = [(emp_id, new_prefix + emp_id[len(old_prefix):]) for emp_id in ids_with_code(cursor, old_code)]
-    check_clashes(cursor, mapping)
-    return mapping
+    return plan_to_code(cursor, new_code, known_codes=[old_code])
+
+
+def pending_ids(cursor, code):
+    """[(old ID, new ID)]: employees whose ID isn't on the current code yet
+    -- made before the code was set or last changed."""
+    return plan_to_code(cursor, code, known_codes=[code])
 
 
 def plan_group_code_change(cursor, company_id, old_code, new_code):

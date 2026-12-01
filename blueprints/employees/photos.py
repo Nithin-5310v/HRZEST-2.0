@@ -4,7 +4,7 @@ import os
 from database import get_db_connection
 from flask import abort, flash, redirect, request, send_file
 from io import BytesIO
-from qr_generator import generate_qr
+from qr_generator import generate_qr, qr_badge_png
 from utils.auth import admin_required, any_user_required
 from utils.face_utils import _face_recognition_available, face_recognition, detection_array
 from utils.helpers import _validate_image_file, hr_scope_denied as _hr_scope_denied, tpath, self_service_emp_id
@@ -105,7 +105,11 @@ def admin_view_qr(emp_id):
     if not found:
         return "Employee not found", 404
     stored_ref = generate_qr(emp_id)
-    return send_file(BytesIO(open_private(stored_ref)), mimetype="image/png",
+    # The download is the badge -- the code with the employee's name, ID,
+    # role, email and mobile under it (qr_badge_png); ?plain=1 is the bare
+    # code for the small preview on the employee's page.
+    image = open_private(stored_ref) if request.args.get("plain") == "1" else qr_badge_png(emp_id)
+    return send_file(BytesIO(image), mimetype="image/png",
                      as_attachment=True, download_name=f"QR_{emp_id}.png")
 
 
