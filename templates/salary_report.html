@@ -214,9 +214,11 @@
           </p>
         </div>
         <div class="u-d-flex u-ai-center u-gap-10 u-mt-32 u-fxw-wrap">
+          {% if is_administrator() %}
           <a class="u-d-inline-flex u-ai-center u-gap-6 u-p-8-16 u-br-9 u-tdec-none u-fs-13 u-fw-700" style="background:#eef2ff;color:#4f46e5;border:1.5px solid #c7d2fe;" href="{{ tpath('/payroll_settings') }}">
             <i class="ti ti-adjustments-horizontal"></i> Payroll Settings
           </a>
+          {% endif %}
           <a class="u-d-inline-flex u-ai-center u-gap-6 u-p-8-16 u-br-9 u-tdec-none u-fs-13 u-fw-700" style="background:#eef2ff;color:#4f46e5;border:1.5px solid #c7d2fe;" href="{{ tpath('/admin_payslips') }}">
             <i class="ti ti-file-invoice"></i> Payslip Lookup
           </a>
@@ -254,8 +256,10 @@
           <button type="button" class="btn-action btn-email-all" id="sendAllBtn" data-on-click="sendAllEmails()">
             <i class="ti ti-send"></i> Send All Salary Slips
           </button>
-          {% else %}
+          {% elif is_administrator() %}
           <a href="{{ tpath('/email_config') }}" class="btn-action btn-setup-email"><i class="ti ti-alert-triangle"></i> Setup Email First</a>
+          {% else %}
+          <span class="btn-action btn-setup-email" title="Only the Administrator can set up email"><i class="ti ti-alert-triangle"></i> Email isn't set up</span>
           {% endif %}
           {% if is_locked %}
           <button class="btn-action btn-lock" type="button" data-on-click="unlockPayroll()">
