@@ -17,10 +17,11 @@ from flask import (
 
 from extensions import app_log
 from database import get_db_connection
-from utils.attendance_utils import is_company_working_day
+from utils.attendance_utils import is_company_working_day, scan_overtime
+from utils import overtime as ot
 from utils.auth import (
     admin_required, employee_required, any_user_required, api_required, employee_api_required, api_role_required,
-    require_access, MANAGER_ROLE,
+    require_access, MANAGER_ROLE, role_required,
 )
 from utils.helpers import (
     tpath, _audit, _create_notification, get_company_settings, co_scope_subquery, co_scope_column,
@@ -28,6 +29,7 @@ from utils.helpers import (
     get_employee_sidebar_info, coerce_datetime, invalidate_pending_counts_cache, int_param,
     notify_new_holiday, encrypt_amount, self_service_emp_id, self_service_return_path,
     manager_scope_subquery, manager_scope_column, manager_scope_denied, can_access,
+    parse_finite_float, invalidate_settings_cache,
 )
 from utils.email_utils import send_email_async, get_email_config, get_admin_emails
 from utils.leave_utils import get_indian_holidays
@@ -1714,11 +1716,19 @@ def overtime():
             "earned_days": earned_days, "used_days": used_days, "avail_days": avail_days
         })
 
+    ot_rules = ot.settings(cursor)
+    cursor.execute(f"SELECT e.employee_id, e.name FROM employees e WHERE COALESCE(e.is_active,1)=1 {_hr} {_mgr} "
+                   "ORDER BY e.name", _hr_args + _mgr_args)  # nosec B608
+    ot_employees = cursor.fetchall()
     cursor.close()
     db.close()
 
     return render_template("overtime.html",
-                           co=co,
+                           co=co, ot_rules=ot_rules, ot_employees=ot_employees,
+                           can_edit_ot=can_access("overtime", "edit"),
+                           can_set_ot_rules=session.get("admin_role") in ("admin", "superadmin")
+                           or session.get("admin_base_type") == "admin",
+                           today_iso=today.isoformat(), describe_ot=ot.describe,
                            pending_leaves=pending_leaves,
                            pending_resignations=pending_resignations,
                            pending_tickets=pending_tickets,
@@ -1800,6 +1810,287 @@ def overtime_action(oid):
     cursor.close()
     db.close()
     return redirect(tpath("/overtime?tab=ot"))
+
+
+def _ot_back(form=None):
+    """Back to the OT records tab, on the month the form came from."""
+    form = form or request.form
+    month, year = int_param(form.get("month") or 0), int_param(form.get("year") or 0)
+    if 1 <= month <= 12 and year:
+        return redirect(tpath(f"/overtime?tab=ot&month={month}&year={year}"))
+    return redirect(tpath("/overtime?tab=ot"))
+
+
+def _compoff_min_minutes(cursor):
+    cursor.execute("SELECT COALESCE(compoff_min_ot_minutes,120) FROM company_settings LIMIT 1")
+    row = cursor.fetchone()
+    return int(row[0]) if row else 120
+
+
+def _compoff_credit(minutes, status, min_ot):
+    """Comp-off minutes an overtime record earns (approved, at the minimum)."""
+    return int(minutes) if status == "Approved" and int(minutes) >= min_ot else 0
+
+
+def _adjust_compoff(cursor, emp_id, delta):
+    if delta:
+        cursor.execute("""
+            INSERT INTO compoff_balance (employee_id, earned_minutes, used_minutes) VALUES (%s, %s, 0)
+            ON CONFLICT (employee_id) DO UPDATE SET
+                earned_minutes = GREATEST(0, compoff_balance.earned_minutes + %s)
+        """, (emp_id, max(0, delta), delta))
+
+
+def _ot_not_allowed(emp_id):
+    """Why this session can't change this employee's overtime, or None."""
+    if hr_scope_denied(emp_id) or manager_scope_denied(emp_id):
+        return "Not allowed: that employee isn't in your team."
+    if _approving_own_record(emp_id):
+        return "Not allowed: you can't change your own overtime. Ask the Administrator."
+    return None
+
+
+def _ot_pay_from_form(cursor, emp_id, minutes):
+    """(pay, set by hand?) -- the rule's pay, or the amount typed in.
+    Raises ValueError with the reason."""
+    if request.form.get("pay_mode") != "manual":
+        return ot.pay_for(cursor, emp_id, minutes), False
+    try:
+        pay = round(parse_finite_float(request.form.get("ot_pay")), 2)
+    except (TypeError, ValueError):
+        raise ValueError("Invalid OT pay: enter an amount in rupees, e.g. 450.") from None
+    if pay < 0 or pay > 1_000_000:
+        raise ValueError("Invalid OT pay: it must be between Rs.0 and Rs.10,00,000.")
+    return pay, True
+
+
+@leave_bp.route("/overtime/<int:oid>/edit", methods=["POST"])
+@admin_required
+@require_access("overtime", "edit")
+def overtime_edit(oid):
+    """Edit an overtime record by hand: its duration, pay (the rule's, or an
+    amount typed in), status and note. Check-out leaves an edited record
+    alone; an approved record's comp-off credit follows the change."""
+    status = request.form.get("status", "")
+    if status not in ("Pending", "Approved", "Rejected"):
+        flash("Overtime not saved. Invalid status: choose Pending, Approved or Rejected.", "error")
+        return _ot_back()
+    try:
+        minutes = ot.parse_duration(request.form.get("ot_hours"), request.form.get("ot_mins"))
+    except ValueError as exc:
+        flash(f"Overtime not saved. {exc}", "error")
+        return _ot_back()
+    notes = (request.form.get("notes") or "").strip()[:500] or None
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    try:
+        cursor.execute("SELECT employee_id, date, ot_minutes, status FROM overtime_records WHERE id=%s", (oid,))
+        row = cursor.fetchone()
+        if not row:
+            flash("Overtime not saved. Not found: that overtime record no longer exists.", "error")
+            return _ot_back()
+        emp_id, day, old_minutes, old_status = row
+        problem = _ot_not_allowed(emp_id)
+        if problem:
+            flash(f"Overtime not saved. {problem}", "error")
+            return _ot_back()
+        try:
+            pay, manual = _ot_pay_from_form(cursor, emp_id, minutes)
+        except ValueError as exc:
+            flash(f"Overtime not saved. {exc}", "error")
+            return _ot_back()
+        min_ot = _compoff_min_minutes(cursor)
+        cursor.execute(
+            "UPDATE overtime_records SET ot_minutes=%s, ot_pay=%s, status=%s, notes=%s, pay_manual=%s, "
+            "edited_by=%s, edited_at=NOW() WHERE id=%s",
+            (minutes, encrypt_amount(pay), status, notes, 1 if manual else 0, session.get("admin_username"), oid))
+        _adjust_compoff(cursor, emp_id,
+                        _compoff_credit(minutes, status, min_ot) - _compoff_credit(old_minutes, old_status, min_ot))
+        db.commit()
+    finally:
+        cursor.close()
+        db.close()
+    _audit("edit_overtime", "overtime_records", emp_id,
+           f"{day}: {ot.describe(old_minutes)} {old_status} -> {ot.describe(minutes)} {status}, Rs.{pay:,.2f}"
+           + (" (pay set by hand)" if manual else ""))
+    invalidate_pending_counts_cache()
+    flash(f"Overtime saved: {emp_id} on {day.strftime('%d %b %Y')}, {ot.describe(minutes)}, Rs.{pay:,.2f}, "
+          f"{status}.", "success")
+    return _ot_back()
+
+
+@leave_bp.route("/overtime/add", methods=["POST"])
+@admin_required
+@require_access("overtime", "edit")
+def overtime_add():
+    """Record overtime by hand -- a day the check-in system didn't see, or
+    work done off the clock. Approved unless set otherwise."""
+    emp_id = (request.form.get("employee_id") or "").strip()
+    status = request.form.get("status") or "Approved"
+    if status not in ("Pending", "Approved", "Rejected"):
+        status = "Approved"
+    try:
+        day = datetime.date.fromisoformat((request.form.get("date") or "").strip())
+    except ValueError:
+        flash("Overtime not added. Invalid date: choose the day the overtime was worked.", "error")
+        return _ot_back()
+    if day > company_today():
+        flash("Overtime not added. Future date: overtime can only be recorded once it's worked.", "error")
+        return _ot_back()
+    try:
+        minutes = ot.parse_duration(request.form.get("ot_hours"), request.form.get("ot_mins"))
+    except ValueError as exc:
+        flash(f"Overtime not added. {exc}", "error")
+        return _ot_back()
+    notes = (request.form.get("notes") or "").strip()[:500] or None
+    problem = _ot_not_allowed(emp_id) if emp_id else "Choose the employee: pick who worked the overtime."
+    if problem:
+        flash(f"Overtime not added. {problem}", "error")
+        return _ot_back()
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    try:
+        cursor.execute("SELECT 1 FROM employees WHERE employee_id=%s", (emp_id,))
+        if not cursor.fetchone():
+            flash("Overtime not added. Unknown employee: no employee has that ID.", "error")
+            return _ot_back()
+        cursor.execute("SELECT 1 FROM overtime_records WHERE employee_id=%s AND date=%s", (emp_id, day))
+        if cursor.fetchone():
+            flash(f"Overtime not added. Already recorded: {emp_id} has an overtime record on "
+                  f"{day.strftime('%d %b %Y')} -- edit that one instead.", "error")
+            return _ot_back()
+        try:
+            pay, manual = _ot_pay_from_form(cursor, emp_id, minutes)
+        except ValueError as exc:
+            flash(f"Overtime not added. {exc}", "error")
+            return _ot_back()
+        _start, shift_end = ot.employee_shift(cursor, emp_id)
+        cursor.execute("SELECT logout_time FROM attendance WHERE employee_id=%s AND date=%s", (emp_id, day))
+        att = cursor.fetchone()
+        logout = att[0] if att and att[0] is not None else ot.end_plus(shift_end, minutes)
+        cursor.execute(
+            "INSERT INTO overtime_records (employee_id, date, shift_end, actual_logout, ot_minutes, ot_pay, status, "
+            "notes, pay_manual, edited_by, edited_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,NOW())",
+            (emp_id, day, shift_end, logout, minutes, encrypt_amount(pay), status, notes, 1 if manual else 0,
+             session.get("admin_username")))
+        _adjust_compoff(cursor, emp_id, _compoff_credit(minutes, status, _compoff_min_minutes(cursor)))
+        db.commit()
+    finally:
+        cursor.close()
+        db.close()
+    _audit("add_overtime", "overtime_records", emp_id,
+           f"{day}: {ot.describe(minutes)} {status}, Rs.{pay:,.2f}" + (" (pay set by hand)" if manual else ""))
+    invalidate_pending_counts_cache()
+    flash(f"Overtime added: {emp_id} on {day.strftime('%d %b %Y')}, {ot.describe(minutes)}, Rs.{pay:,.2f}, "
+          f"{status}.", "success")
+    return _ot_back()
+
+
+@leave_bp.route("/overtime/<int:oid>/delete", methods=["POST"])
+@admin_required
+@require_access("overtime", "edit")
+def overtime_delete(oid):
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    try:
+        cursor.execute("SELECT employee_id, date, ot_minutes, status FROM overtime_records WHERE id=%s", (oid,))
+        row = cursor.fetchone()
+        if not row:
+            flash("Overtime not deleted. Not found: that overtime record no longer exists.", "error")
+            return _ot_back()
+        emp_id, day, minutes, status = row
+        problem = _ot_not_allowed(emp_id)
+        if problem:
+            flash(f"Overtime not deleted. {problem}", "error")
+            return _ot_back()
+        _adjust_compoff(cursor, emp_id, -_compoff_credit(minutes, status, _compoff_min_minutes(cursor)))
+        cursor.execute("DELETE FROM overtime_records WHERE id=%s", (oid,))
+        db.commit()
+    finally:
+        cursor.close()
+        db.close()
+    _audit("delete_overtime", "overtime_records", emp_id, f"{day}: {ot.describe(minutes)} {status} deleted")
+    invalidate_pending_counts_cache()
+    flash(f"Overtime deleted: {emp_id} on {day.strftime('%d %b %Y')}.", "success")
+    return _ot_back()
+
+
+@leave_bp.route("/overtime/scan", methods=["POST"])
+@admin_required
+@require_access("overtime", "edit")
+def overtime_scan():
+    """Find the overtime in a month's attendance already on file and record
+    it (check-outs from before these rules, offline punches, typed times)."""
+    month, year = int_param(request.form.get("month") or 0), int_param(request.form.get("year") or 0)
+    if not (1 <= month <= 12 and 2000 <= year <= 2100):
+        flash("Overtime not checked. Invalid month: choose the month to check.", "error")
+        return _ot_back()
+    team = None
+    _hr, _hr_args = hr_scope_column(alias="e")
+    if _hr:
+        db = get_db_connection()
+        cursor = db.cursor(buffered=True)
+        cursor.execute(f"SELECT e.employee_id FROM employees e WHERE 1=1 {_hr}", _hr_args)  # nosec B608
+        team = [r[0] for r in cursor.fetchall()]
+        cursor.close()
+        db.close()
+    found = scan_overtime(year, month, team)
+    _audit("scan_overtime", "overtime_records", f"{year}-{month:02d}", f"{found} day(s) with overtime found")
+    invalidate_pending_counts_cache()
+    label = datetime.date(year, month, 1).strftime("%B %Y")
+    flash(f"Overtime checked for {label}: {found} day(s) with overtime found in attendance. New ones are Pending "
+          "approval." if found else f"Overtime checked for {label}: no day in attendance reaches the overtime "
+          "minimum.", "success")
+    return _ot_back()
+
+
+@leave_bp.route("/overtime_settings", methods=["POST"])
+@role_required("admin")
+def overtime_settings():
+    """The overtime rules (utils/overtime.py): the minimum that counts, the
+    pay multiplier, and whether approved overtime is added to salary."""
+    try:
+        min_minutes = int(request.form.get("ot_min_minutes", ot.DEFAULT_MIN_MINUTES))
+        multiplier = round(parse_finite_float(request.form.get("ot_rate_multiplier", ot.DEFAULT_MULTIPLIER)), 2)
+    except (TypeError, ValueError):
+        flash("Overtime rules not saved. Invalid number: the minimum and the multiplier must be numbers.", "error")
+        return redirect(tpath("/overtime?tab=settings"))
+    low, high = ot.MULTIPLIER_RANGE
+    if not 15 <= min_minutes <= 480:
+        problem = "Invalid minimum: overtime must start after 15 minutes to 8 hours past the shift."
+    elif not low <= multiplier <= high:
+        problem = f"Invalid multiplier: use {low:g}x to {high:g}x the hourly rate."
+    else:
+        problem = None
+    if problem:
+        flash(f"Overtime rules not saved. {problem}", "error")
+        return redirect(tpath("/overtime?tab=settings"))
+    pay_in_salary = request.form.get("ot_pay_in_salary") == "1"
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    cursor.execute("UPDATE company_settings SET ot_min_minutes=%s, ot_rate_multiplier=%s, ot_pay_in_salary=%s",
+                   (min_minutes, multiplier, 1 if pay_in_salary else 0))
+    repriced = 0
+    if request.form.get("reprice_pending") == "1":
+        # Pending records the rule priced: priced again at the new rate.
+        rules = {"min_minutes": min_minutes, "multiplier": multiplier, "pay_in_salary": pay_in_salary}
+        cursor.execute("SELECT id, employee_id, ot_minutes FROM overtime_records "
+                       "WHERE status='Pending' AND COALESCE(pay_manual,0)=0")
+        for oid, emp_id, minutes in cursor.fetchall():
+            cursor.execute("UPDATE overtime_records SET ot_pay=%s WHERE id=%s",
+                           (encrypt_amount(ot.pay_for(cursor, emp_id, minutes, rules)), oid))
+            repriced += 1
+    db.commit()
+    cursor.close()
+    db.close()
+    invalidate_settings_cache()
+    _audit("overtime_settings", "company_settings", None,
+           f"OT from {ot.describe(min_minutes)} past the shift, {multiplier:g}x hourly, "
+           f"{'added to' if pay_in_salary else 'not added to'} salary; {repriced} pending record(s) repriced")
+    flash(f"Overtime rules saved: overtime counts from {ot.describe(min_minutes)} past the shift end, paid at "
+          f"{multiplier:g}x the hourly rate, {'added to' if pay_in_salary else 'not added to'} salary."
+          + (f" {repriced} pending record(s) priced again." if repriced else ""), "success")
+    return redirect(tpath("/overtime?tab=settings"))
 
 
 @leave_bp.route("/compoff")

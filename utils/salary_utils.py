@@ -120,7 +120,8 @@ def apply_statutory_deductions(entry, payroll_cfg=None, standard_days=26):
 
     attendance_earned = round(float(entry.get("full_earn") or 0) + float(entry.get("late_earn") or 0)
                               + float(entry.get("half_earn") or 0), 2)
-    earned = round(attendance_earned + float(entry.get("incentive") or 0), 2)
+    # Approved overtime pay (utils/overtime.py) counts like an incentive.
+    earned = round(attendance_earned + float(entry.get("incentive") or 0) + float(entry.get("overtime") or 0), 2)
 
     pf_base = min(basic, float(pc["pf_basic_cap"])) if pc.get("pf_enabled", True) else 0.0
     pf = round(pf_base * float(pc["pf_employee_pct"]) / 100, 2)
@@ -221,6 +222,10 @@ def build_salary_slip_html(emp_name, emp_id, emp_email, month_name, year, month,
     incentive_row = ""
     if e.get("incentive", 0) > 0:
         incentive_row = f'<tr><td>Incentive / Bonus</td><td class="green">+ Rs. {e["incentive"]:.2f}</td></tr>'
+    if float(e.get("overtime") or 0) > 0:
+        ot_h, ot_m = divmod(int(e.get("ot_minutes") or 0), 60)
+        incentive_row += (f'<tr><td>Overtime ({ot_h}h {ot_m}m approved)</td>'
+                          f'<td class="green">+ Rs. {float(e["overtime"]):,.2f}</td></tr>')
 
     return f"""<!DOCTYPE html>
 <html>

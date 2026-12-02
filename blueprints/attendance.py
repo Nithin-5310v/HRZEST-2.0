@@ -25,7 +25,7 @@ from utils.auth import (
 from utils.helpers import (
     tpath, get_auth_config, allowed_checkin_combos, get_company_settings, _safe_redirect, _safe_referrer_redirect,
     co_scope_column, hr_scope_column, hr_scope_denied, decrypt_pii, get_pending_action_counts,
-    company_today, company_now, invalidate_settings_cache, int_param, audit_read,
+    company_today, company_now, invalidate_settings_cache, int_param, audit_read, _audit,
 )
 from utils.email_utils import get_email_config, send_email_smtp
 from utils.attendance_utils import (
@@ -675,9 +675,97 @@ def correct_attendance():
     # utils/attendance_utils.py's failed-check-in lockout -- no separate
     # unlock UI needed.
     clear_attendance_lockout(emp_id, date_obj, session.get("admin_username"))
+    # A check-out time typed in by hand counts for overtime too.
+    if logout_time:
+        detect_overtime(emp_id, date_obj, logout_time)
 
     flash(f"Attendance updated for {date_obj.strftime('%d %b %Y')}.", "success")
     return redirect(tpath(f"/employee_attendance_detail/{emp_id}/{year}/{month}"))
+
+
+CORRECT_MANY_MAX_DAYS = 62
+
+
+@attendance_bp.route("/correct_attendance_bulk", methods=["POST"])
+@admin_required
+@require_access("attendance", "edit")
+def correct_attendance_bulk():
+    """Correct several of one employee's days at once (owner's request,
+    2026-12-02): the days ticked on their month page all get the same
+    attendance type, and the check-in / check-out times when given. A day
+    with no working hours (absent, leave, holiday, week off) has its times
+    cleared; a working day keeps the times on file unless new ones are
+    given. Same rules as correcting one day (correct_attendance)."""
+    emp_id = request.form.get("emp_id", "").strip()
+    att_type = request.form.get("attendance_type", "").strip()
+    year = int_param(request.form.get("year") or company_today().year)
+    month = int_param(request.form.get("month") or company_today().month)
+    back = redirect(tpath(f"/employee_attendance_detail/{emp_id}/{year}/{month}")) if emp_id else \
+        redirect(tpath("/monthly_report"))
+    if att_type not in MANUAL_ATTENDANCE_TYPES:
+        flash("Attendance not changed. Choose the type: pick what the selected days should be.", "error")
+        return back
+    if session.get("admin_role") not in ("admin", "superadmin") and emp_id == session.get("admin_username"):
+        log_security_event("access.denied", "Role-holder tried to correct their own attendance",
+                           level="WARNING", identifier=emp_id)
+        flash("Attendance not changed. Not allowed: you can't correct your own attendance. Ask the Administrator.",
+              "error")
+        return back
+    if not emp_id or hr_scope_denied(emp_id):
+        flash("Attendance not changed. Employee not found.", "error")
+        return back
+    today = company_today()
+    days = []
+    for raw in request.form.getlist("dates"):
+        try:
+            day = datetime.date.fromisoformat(raw.strip())
+        except ValueError:
+            continue
+        if day <= today and day not in days:
+            days.append(day)
+    if not days:
+        flash("Attendance not changed. No days selected: tick the days to change (today or earlier).", "error")
+        return back
+    if len(days) > CORRECT_MANY_MAX_DAYS:
+        flash(f"Attendance not changed. Too many days: change up to {CORRECT_MANY_MAX_DAYS} days at a time.", "error")
+        return back
+    login_t = _clean_hhmm(request.form.get("login_time"))
+    logout_t = _clean_hhmm(request.form.get("logout_time"))
+    if att_type in _NO_TIME_TYPES:
+        login_t = logout_t = None
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    try:
+        cursor.execute("SELECT 1 FROM employees WHERE employee_id=%s", (emp_id,))
+        if not cursor.fetchone():
+            flash("Attendance not changed. Employee not found.", "error")
+            return back
+        no_time = att_type in _NO_TIME_TYPES
+        for day in days:
+            cursor.execute(
+                "INSERT INTO attendance (employee_id, date, login_time, logout_time, attendance_type, status, "
+                "logout_status) VALUES (%s,%s,%s,%s,%s,'Manual','Manual') "
+                "ON CONFLICT (employee_id, date) DO UPDATE SET attendance_type=EXCLUDED.attendance_type, "
+                "status='Manual', logout_status='Manual', "
+                "login_time=CASE WHEN %s THEN NULL ELSE COALESCE(EXCLUDED.login_time, attendance.login_time) END, "
+                "logout_time=CASE WHEN %s THEN NULL ELSE COALESCE(EXCLUDED.logout_time, attendance.logout_time) END",
+                (emp_id, day, login_t, logout_t, att_type, no_time, no_time))
+        db.commit()
+    finally:
+        cursor.close()
+        db.close()
+    admin = session.get("admin_username")
+    for day in days:
+        clear_attendance_lockout(emp_id, day, admin)
+        if logout_t:
+            detect_overtime(emp_id, day, logout_t)   # a typed check-out time counts for overtime
+    _audit("correct_attendance_bulk", "attendance", emp_id,
+           f"{len(days)} day(s) set to {att_type}"
+           + (f" {login_t or '--'}-{logout_t or '--'}" if (login_t or logout_t) else "")
+           + ": " + ", ".join(d.isoformat() for d in sorted(days)))
+    flash(f"Attendance updated: {len(days)} day(s) set to {att_type}"
+          + (f", {login_t or '--'} to {logout_t or '--'}" if (login_t or logout_t) else "") + ".", "success")
+    return back
 
 
 @attendance_bp.route("/bulk_mark_attendance", methods=["GET", "POST"])
@@ -734,8 +822,10 @@ def bulk_mark_attendance():
 
         # Same unlock-on-manual-mark rule as correct_attendance() above.
         admin_username = session.get("admin_username")
-        for eid, day, _login, _logout, _att_type in rows:
+        for eid, day, _login, logout_t, _att_type in rows:
             clear_attendance_lockout(eid, day, admin_username)
+            if logout_t:
+                detect_overtime(eid, day, logout_t)   # a typed check-out time counts for overtime
 
         if len(dates) == 1:
             flash(f"Attendance saved for {saved} employee(s) on {date_obj.strftime('%d %b %Y')}.", "success")
