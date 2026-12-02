@@ -4,7 +4,7 @@ import datetime
 import calendar
 from database import get_db_connection
 from extensions import app_log
-from utils.helpers import company_today, encrypt_amount, amount, get_company_settings
+from utils.helpers import company_today, encrypt_amount, get_company_settings
 from utils.geo import haversine_km
 import utils.config as cfg
 
@@ -150,50 +150,110 @@ def infer_type_legacy(status, login_time, logout_time):
     return "Full Day"
 
 
+def _as_time(value):
+    """A logout time as stored or typed -- time, timedelta, 'HH:MM[:SS]' --
+    as a datetime.time, or None."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, str):
+        for fmt in ("%H:%M:%S", "%H:%M"):
+            try:
+                return datetime.datetime.strptime(value.strip(), fmt).time()
+            except ValueError:
+                continue
+        return None
+    return _td_to_time(value)
+
+
+def _record_overtime(cursor, employee_id, date, logout_time, rules):
+    """The day's overtime by the company's rules (utils/overtime.py), saved
+    on the caller's cursor (caller commits). A record an admin has edited,
+    or already approved or rejected, is left as it is. -> OT minutes (0 when
+    the day has none)."""
+    from utils import overtime as ot
+    logout_t = _as_time(logout_time)
+    if logout_t is None:
+        return 0
+    shift_start, shift_end = ot.employee_shift(cursor, employee_id)
+    if shift_end is None:
+        return 0
+    cursor.execute("SELECT worked_minutes, login_time FROM attendance WHERE employee_id=%s AND date=%s",
+                   (employee_id, date))
+    row = cursor.fetchone()
+    worked = row[0] if row and row[0] else None
+    if worked is None and row and row[1] is not None:
+        # No worked minutes kept (a time typed in by hand, an older row,
+        # stored as 0): the span from check-in to this check-out.
+        login_t = _as_time(row[1])
+        span = (logout_t.hour * 60 + logout_t.minute) - (login_t.hour * 60 + login_t.minute) if login_t else 0
+        worked = span if span > 0 else None
+    ot_mins = ot.overtime_minutes(logout_t, shift_start, shift_end, worked, rules["min_minutes"])
+    if not ot_mins:
+        return 0
+    ot_pay = ot.overtime_pay(ot.salary_per_day(cursor, employee_id), ot.shift_minutes(shift_start, shift_end),
+                             ot_mins, rules["multiplier"])
+    cursor.execute("""
+        INSERT INTO overtime_records
+            (employee_id, date, shift_end, actual_logout, ot_minutes, ot_pay, status)
+        VALUES (%s,%s,%s,%s,%s,%s,'Pending')
+        ON CONFLICT (employee_id, date) DO UPDATE SET
+            actual_logout=EXCLUDED.actual_logout,
+            ot_minutes=EXCLUDED.ot_minutes,
+            ot_pay=EXCLUDED.ot_pay
+        WHERE overtime_records.status='Pending' AND overtime_records.edited_by IS NULL
+    """, (employee_id, date, shift_end, logout_t, ot_mins, encrypt_amount(ot_pay)))
+    return ot_mins
+
+
 def detect_overtime(employee_id, date, logout_time):
+    """Record the day's overtime at check-out (or when a check-out time is
+    entered by hand): time past the shift end -- never more than the day's
+    work beyond the shift's length -- once it reaches the company's minimum
+    (1 hour by default), paid hourly. Never raises: a failure is logged and
+    the check-out itself goes on."""
     try:
+        from utils import overtime as ot
+        if _as_time(logout_time) is None:
+            return
         db = get_db_connection()
         cursor = db.cursor(buffered=True)
-        cursor.execute(
-            "SELECT s.end_time FROM employees e JOIN shifts s ON e.shift_id=s.id "
-            "WHERE e.employee_id=%s",
-            (employee_id,)
-        )
-        row = cursor.fetchone()
-        shift_end = _td_to_time(row[0]) if row else cfg.shift_rules().end
-        logout_t = _td_to_time(logout_time) if not isinstance(logout_time, datetime.time) else logout_time
-        if logout_t is None or shift_end is None:
+        try:
+            _record_overtime(cursor, employee_id, date, logout_time, ot.settings(cursor))
+            db.commit()
+        finally:
             cursor.close()
             db.close()
-            return
-        end_mins = shift_end.hour * 60 + shift_end.minute
-        out_mins = logout_t.hour * 60 + logout_t.minute
-        ot_mins = out_mins - end_mins
-        if ot_mins < 30:
-            cursor.close()
-            db.close()
-            return
-        cursor.execute(
-            "SELECT salary_per_day FROM salary_config WHERE employee_id=%s",
-            (employee_id,)
-        )
-        sc = cursor.fetchone()
-        spd = float(amount(sc[0])) if sc else 0.0
-        ot_pay = round((spd / 8 / 60) * ot_mins, 2)
-        cursor.execute("""
-            INSERT INTO overtime_records
-                (employee_id, date, shift_end, actual_logout, ot_minutes, ot_pay, status)
-            VALUES (%s,%s,%s,%s,%s,%s,'Pending')
-            ON CONFLICT (employee_id, date) DO UPDATE SET
-                actual_logout=EXCLUDED.actual_logout,
-                ot_minutes=EXCLUDED.ot_minutes,
-                ot_pay=EXCLUDED.ot_pay
-        """, (employee_id, date, shift_end, logout_t, ot_mins, encrypt_amount(ot_pay)))
-        db.commit()
-        cursor.close()
-        db.close()
     except Exception as exc:
         app_log.warning("Overtime record failed for %s on %s: %s", employee_id, date, exc, exc_info=True)
+
+
+def scan_overtime(year, month, employee_ids=None):
+    """Find the overtime in a month's attendance already on file -- check-outs
+    from before these rules, offline punches synced from the app, times
+    typed in by hand -- and record it (OT page -> Find overtime in
+    attendance). Edited, approved and rejected records are kept.
+    employee_ids: limit to these (a team-scoped session). -> days with
+    overtime found."""
+    from utils import overtime as ot
+    first = datetime.date(year, month, 1)
+    last = datetime.date(year, month, calendar.monthrange(year, month)[1])
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    try:
+        rules = ot.settings(cursor)
+        only = " AND employee_id = ANY(%s)" if employee_ids is not None else ""
+        cursor.execute("SELECT employee_id, date, logout_time FROM attendance "
+                       f"WHERE date BETWEEN %s AND %s AND logout_time IS NOT NULL{only}",  # nosec B608 -- fixed SQL
+                       (first, last) + ((list(employee_ids),) if employee_ids is not None else ()))
+        found = 0
+        for emp_id, day, logout in cursor.fetchall():
+            if _record_overtime(cursor, emp_id, day, logout, rules):
+                found += 1
+        db.commit()
+        return found
+    finally:
+        cursor.close()
+        db.close()
 
 
 _WEEKDAY_ABBR_TO_IDX = {"Mon": 0, "Tue": 1, "Wed": 2, "Thu": 3, "Fri": 4, "Sat": 5, "Sun": 6}

@@ -675,6 +675,9 @@ def correct_attendance():
     # utils/attendance_utils.py's failed-check-in lockout -- no separate
     # unlock UI needed.
     clear_attendance_lockout(emp_id, date_obj, session.get("admin_username"))
+    # A check-out time typed in by hand counts for overtime too.
+    if logout_time:
+        detect_overtime(emp_id, date_obj, logout_time)
 
     flash(f"Attendance updated for {date_obj.strftime('%d %b %Y')}.", "success")
     return redirect(tpath(f"/employee_attendance_detail/{emp_id}/{year}/{month}"))
@@ -734,8 +737,10 @@ def bulk_mark_attendance():
 
         # Same unlock-on-manual-mark rule as correct_attendance() above.
         admin_username = session.get("admin_username")
-        for eid, day, _login, _logout, _att_type in rows:
+        for eid, day, _login, logout_t, _att_type in rows:
             clear_attendance_lockout(eid, day, admin_username)
+            if logout_t:
+                detect_overtime(eid, day, logout_t)   # a typed check-out time counts for overtime
 
         if len(dates) == 1:
             flash(f"Attendance saved for {saved} employee(s) on {date_obj.strftime('%d %b %Y')}.", "success")
