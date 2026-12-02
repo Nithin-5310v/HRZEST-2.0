@@ -221,7 +221,9 @@
          menus, every feature / tab / setting inside them, and live employees /
          tickets / leave requests from /api/admin/search
          (engine: static/portal-search.js). #}
-    {% set _srch_role = 'hr' if session.admin_role == 'hr' else ('manager' if session.admin_role == 'manager' else 'admin') %}
+    {# Only the Administrator is offered Administrator-only pages; a custom
+       role used to count as "admin" here. #}
+    {% set _srch_role = 'admin' if is_administrator() else ('manager' if 'manager' in (session.admin_role, session.admin_base_type) else 'hr') %}
     <div class="admin-search-wrap dash-search" id="adminSearchWrap" role="search">
       <i class="ti ti-search admin-search-icon" aria-hidden="true"></i>
       <input type="text" id="adminSearchInput" class="admin-search-input"
