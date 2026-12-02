@@ -321,6 +321,8 @@ def api_employee_sync_punches():
                 (punch_time, out_status, att_type, total_m, emp_id, punch_date)
             )
             db2.commit()
+            # An offline check-out counts for overtime like a live one.
+            detect_overtime(emp_id, punch_date, punch_time)
             results.append({"id": punch.get("id"), "ok": True, "action": "logout", "status": out_status})
         else:
             results.append({"id": punch.get("id"), "ok": False, "msg": "Duplicate -- day already complete"})

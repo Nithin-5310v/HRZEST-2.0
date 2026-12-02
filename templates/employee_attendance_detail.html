@@ -225,10 +225,43 @@
       {# DAY-BY-DAY TABLE #}
       <div class="section">
         <div class="section-title"><i class="ti ti-calendar hz-ico" aria-hidden="true"></i> Day-by-Day Attendance — {{ month_name }}</div>
+        {# Change many days at once (attendance.correct_attendance_bulk). #}
+        <form method="POST" action="{{ tpath('/correct_attendance_bulk') }}" id="bulkDayForm" class="pick-bar">
+          <input type="hidden" name="emp_id" value="{{ emp[0] }}">
+          <input type="hidden" name="year" value="{{ year }}">
+          <input type="hidden" name="month" value="{{ month }}">
+          <div class="pick-quick">
+            <span class="pick-label">Select:</span>
+            <button type="button" class="pick-btn" data-on-click="pickDays('work')">Working days</button>
+            <button type="button" class="pick-btn" data-on-click="pickDays('absent')">Absent days</button>
+            <button type="button" class="pick-btn" data-on-click="pickDays('all')">All</button>
+            <button type="button" class="pick-btn" data-on-click="pickDays('none')">Clear</button>
+            <span class="pick-count" id="pickCount">No days selected</span>
+          </div>
+          <div class="pick-apply">
+            <select name="attendance_type" aria-label="Set the selected days to" required>
+              <option value="">Set selected days to…</option>
+              <option value="Full Day">Full Day</option>
+              <option value="Late - Full Day">Late - Full Day</option>
+              <option value="Half Day">Half Day</option>
+              <option value="Absent">Absent</option>
+              <option value="Approved Leave">Approved Leave</option>
+              <option value="Leave">Leave</option>
+              <option value="Holiday">Holiday</option>
+              <option value="Week Off">Week Off</option>
+              <option value="Work From Home">Work From Home</option>
+            </select>
+            <label class="pick-time">In <input type="time" name="login_time" aria-label="Check-in time for the selected days"></label>
+            <label class="pick-time">Out <input type="time" name="logout_time" aria-label="Check-out time for the selected days"></label>
+            <button type="submit" class="pick-go" id="pickGo" disabled><i class="ti ti-checks"></i> Apply to selected</button>
+          </div>
+          <div class="pick-hint">Times are optional: left blank, a working day keeps the times on file. Absent, leave, holiday and week off clear them.</div>
+        </form>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
+                <th class="pick-col"><input type="checkbox" id="pickAllBox" aria-label="Select every day" data-on-change="pickAllBox(this)"></th>
                 <th>#</th>
                 <th>Date</th>
                 <th>Day</th>
@@ -257,6 +290,10 @@
               {% else %}
                 <tr class="att-row">
               {% endif %}
+                <td class="pick-col">{% if not d.is_future %}<input type="checkbox" class="day-pick" name="dates" form="bulkDayForm"
+                    value="{{ d.date.isoformat() }}" data-off="{{ 1 if (d.is_sunday or d.is_holiday) else 0 }}"
+                    data-absent="{{ 1 if (d.status in ('Absent', '—') and not d.is_sunday and not d.is_holiday) else 0 }}"
+                    data-on-change="pickChanged()" aria-label="Select {{ d.date.strftime('%d %b') }}">{% endif %}</td>
                 <td>{{ loop.index }}</td>
                 <td><strong>{{ d.date.strftime("%d %b %Y") }}</strong></td>
                 <td>{{ d.day_name }}</td>
@@ -408,7 +445,45 @@
     </div>
   </div>
 
+  <style>
+    .pick-bar{background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:12px 14px;margin-bottom:12px}
+    .pick-quick,.pick-apply{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+    .pick-apply{margin-top:10px}
+    .pick-label{font-size:13px;font-weight:700;color:#475569}
+    .pick-btn{padding:5px 12px;border:1.5px solid #cbd5e1;border-radius:8px;background:#fff;font-size:13px;font-weight:600;color:#1e293b;cursor:pointer}
+    .pick-count{font-size:13px;font-weight:700;color:#1e3a8a;margin-left:auto}
+    .pick-apply select,.pick-apply input{padding:7px 10px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:14px;background:#fff}
+    .pick-time{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:#475569}
+    .pick-go{padding:8px 16px;border:none;border-radius:8px;background:#1e3a8a;color:#fff;font-size:14px;font-weight:700;cursor:pointer}
+    .pick-go[disabled]{opacity:.45;cursor:not-allowed}
+    .pick-hint{font-size:12px;color:#94a3b8;margin-top:6px}
+    .pick-col{width:34px;text-align:center}
+    .pick-col input{width:17px;height:17px;cursor:pointer}
+    tr.picked td{background:#eff6ff!important}
+    body.dark-mode .pick-bar{background:#161b22;border-color:#30363d}
+    body.dark-mode .pick-btn,body.dark-mode .pick-apply select,body.dark-mode .pick-apply input{background:#0d1117;border-color:#30363d;color:#cdd9e5}
+    body.dark-mode tr.picked td{background:#0f1f3d!important}
+  </style>
   <script>
+    // ── Pick several days, then set them all at once ──
+    function dayPicks() { return Array.prototype.slice.call(document.querySelectorAll('.day-pick')); }
+    function pickChanged() {
+      var picks = dayPicks(), n = 0;
+      picks.forEach(function (c) { c.closest('tr').classList.toggle('picked', c.checked); if (c.checked) n++; });
+      document.getElementById('pickCount').textContent = n ? n + ' day(s) selected' : 'No days selected';
+      document.getElementById('pickGo').disabled = !n;
+      var all = document.getElementById('pickAllBox');
+      all.checked = n > 0 && n === picks.length;
+      all.indeterminate = n > 0 && n < picks.length;
+    }
+    function pickDays(which) {
+      dayPicks().forEach(function (c) {
+        c.checked = which === 'all' || (which === 'work' && c.dataset.off === '0') ||
+                    (which === 'absent' && c.dataset.absent === '1');
+      });
+      pickChanged();
+    }
+    function pickAllBox(box) { pickDays(box.checked ? 'all' : 'none'); }
     function openEdit(dateIso, login, logout, attType) {
       var d = new Date(dateIso);
       var label = d.toLocaleDateString('en-GB', {day:'2-digit', month:'short', year:'numeric'});

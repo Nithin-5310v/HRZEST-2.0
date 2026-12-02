@@ -32,6 +32,27 @@ def _run_schema_migrations(cursor, db):
     _run_pt_slabs_migration(cursor, db)
     _run_pf_switch_and_state_pt_migration(cursor, db)
     _run_employee_id_cascade_migration(cursor, db)
+    _run_overtime_rules_migration(cursor, db)
+
+
+def _run_overtime_rules_migration(cursor, db):
+    """Overtime rules (owner's request, 2026-12-02; utils/overtime.py): the
+    minimum that counts (1 hour), the pay multiplier (1x) and whether
+    approved overtime is added to salary (on). edited_by / edited_at /
+    pay_manual record an admin's hand edit of an overtime record, which
+    check-out then leaves alone."""
+    try:
+        cursor.execute("ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS ot_min_minutes INT DEFAULT 60")
+        cursor.execute("ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS ot_rate_multiplier DECIMAL(4,2) "
+                       "DEFAULT 1.00")
+        cursor.execute("ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS ot_pay_in_salary SMALLINT DEFAULT 1")
+        cursor.execute("ALTER TABLE overtime_records ADD COLUMN IF NOT EXISTS edited_by VARCHAR(100)")
+        cursor.execute("ALTER TABLE overtime_records ADD COLUMN IF NOT EXISTS edited_at TIMESTAMP")
+        cursor.execute("ALTER TABLE overtime_records ADD COLUMN IF NOT EXISTS pay_manual SMALLINT DEFAULT 0")
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        app_log.warning("Migration 'overtime_rules' failed: %s", exc, exc_info=True)
 
 
 _FK_REFERENCES_RE = re.compile(r"(REFERENCES\s+\S+?\([^)]*\)(?:\s+MATCH\s+\w+)?)", re.I)

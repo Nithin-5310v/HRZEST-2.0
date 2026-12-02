@@ -214,6 +214,7 @@
         <div class="u-fs-13 u-fw-700 u-c-0f172a u-mb-2"><i class="ti ti-bolt u-c-1e3a8a"></i> Auto-Assign Default Template</div>
         <div class="u-fs-11 u-c-64748b">Automatically assigned to every new employee when they are added.</div>
       </div>
+      {% if is_administrator() %}
       <form class="u-d-flex u-gap-8 u-ai-center u-fxw-wrap" method="POST" action="{{ tpath('/save_default_onboarding_template') }}">
         <select class="u-p-8-12 u-bd-1-solid-e2e8f0 u-br-9 u-fs-13 u-minw-220" name="default_onboarding_template_id">
           <option value="0">— No default —</option>
@@ -223,6 +224,9 @@
         </select>
         <button class="u-bg-1e3a8a u-c-fff u-p-8-16 u-bd-none u-br-9 u-fs-13 u-fw-600 u-cur-pointer u-ws-nowrap" type="submit">Save</button>
       </form>
+      {% else %}
+      <div class="u-fs-11 u-c-64748b">Only the Administrator can change the default template.</div>
+      {% endif %}
     </div>
 
     {% if templates %}

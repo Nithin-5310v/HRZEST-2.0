@@ -189,6 +189,20 @@ from utils.email_utils import public_contact_mailto as _public_contact_mailto  #
 app.jinja_env.globals["contact_mailto"] = _public_contact_mailto
 
 
+def _is_administrator():
+    """True for a session role_required("admin") lets in: the company's
+    Administrator (or a custom role built on it) and the platform operator.
+    Pages HR and other roles also open use it to leave out buttons to
+    Administrator-only pages -- a button that only says "access denied" also
+    raised an ERROR security alert and counted against the user's session
+    risk (HR opening Payroll Settings from the salary report, 2026-12-02)."""
+    return (session.get("admin_role") in ("admin", "superadmin")
+            or session.get("admin_base_type") == "admin")
+
+
+app.jinja_env.globals["is_administrator"] = _is_administrator
+
+
 # A <script>/<style> tag in a template's own source, not yet carrying a nonce.
 _SOURCE_NONCE_TAG_RE = re.compile(r"<(script|style)(?![^>]*\bnonce\b)(?=[\s>])", re.IGNORECASE)
 

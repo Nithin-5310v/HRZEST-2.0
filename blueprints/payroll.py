@@ -45,6 +45,7 @@ from utils.salary_utils import (
 )
 import utils.config as cfg
 import utils.professional_tax as professional_tax
+from utils import overtime as ot
 from utils.data_cache import data_cache
 
 payroll_bp = Blueprint("payroll", __name__)
@@ -211,6 +212,26 @@ def compute_salary_data_for_month(year, month, active_cid=None, employee_ids=Non
     except Exception:
         incentive_map = {}
 
+    # Approved overtime pay for the month (utils/overtime.py), unless the
+    # company keeps overtime out of salary.
+    overtime_map = {}
+    try:
+        db3 = get_db_connection()
+        cursor3 = db3.cursor(buffered=True)
+        if ot.settings(cursor3)["pay_in_salary"]:
+            cursor3.execute(
+                "SELECT employee_id, ot_minutes, ot_pay FROM overtime_records "
+                f"WHERE status='Approved' AND date BETWEEN %s AND %s{_only}",  # nosec B608 -- fixed literal
+                (datetime.date(year, month, 1), datetime.date(year, month, last_day)) + _only_args)
+            for _eid, _mins, _pay in cursor3.fetchall():
+                total_m, total_pay = overtime_map.get(_eid, (0, 0.0))
+                overtime_map[_eid] = (total_m + int(_mins or 0), total_pay + float(amount(_pay)))
+        cursor3.close()
+        db3.close()
+    except Exception:
+        app_log.warning("Overtime pay couldn't be read for %s-%02d", year, month, exc_info=True)
+        overtime_map = {}
+
     salary_data = []
     for emp_id, name, email, spd, role, phone, monthly_ctc, basic_pct, dept, gender in employees:
         spd, monthly_ctc, basic_pct = amount(spd), amount(monthly_ctc), amount(basic_pct, 50)
@@ -218,6 +239,8 @@ def compute_salary_data_for_month(year, month, active_cid=None, employee_ids=Non
                                      holidays_set=holidays_set,
                                      leave_dates=leave_map.get(emp_id, set()))
         entry["incentive"] = incentive_map.get(emp_id, 0.0)
+        entry["ot_minutes"], entry["overtime"] = overtime_map.get(emp_id, (0, 0.0))
+        entry["overtime"] = round(entry["overtime"], 2)
         entry["monthly_ctc"] = float(monthly_ctc)
         entry["basic_pct"] = float(basic_pct)
         # Professional Tax: February's rate, and the women's slabs in a
@@ -301,7 +324,7 @@ def _build_salary_report_workbook(year, month, active_cid=None):
 
     headers = ["#", "Employee ID", "Name", "Role", "Department",
                "Salary/Day", "Billable Days", "Present", "Absent",
-               "Deduction", "Incentive", "PF/PT/TDS", "Net Salary"]
+               "Deduction", "Incentive", "OT Pay", "PF/PT/TDS", "Net Salary"]
     for col, h in enumerate(headers, 1):
         cell = ws.cell(row=1, column=col, value=h)
         cell.fill = hdr_fill
@@ -309,7 +332,7 @@ def _build_salary_report_workbook(year, month, active_cid=None):
         cell.alignment = center
         cell.border = thin_border
 
-    col_widths = [5, 16, 22, 16, 16, 12, 14, 10, 10, 12, 12, 12, 14]
+    col_widths = [5, 16, 22, 16, 16, 12, 14, 10, 10, 12, 12, 12, 12, 14]
     for i, w in enumerate(col_widths, 1):
         ws.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
 
@@ -318,7 +341,8 @@ def _build_salary_report_workbook(year, month, active_cid=None):
         row_data = [
             idx, entry["emp_id"], entry["name"], entry["role"], entry["department"],
             entry["spd"], entry["billable"], present_days,
-            entry["absent"], entry["attendance_ded"], entry["incentive"], entry["statutory"], entry["net"]
+            entry["absent"], entry["attendance_ded"], entry["incentive"], entry.get("overtime", 0.0),
+            entry["statutory"], entry["net"]
         ]
         fill = alt_fill if idx % 2 == 0 else None
         for col, val in enumerate(row_data, 1):
