@@ -55,7 +55,7 @@
         force: force === true,
         isMine: function(m) { return m.sender_kind === 'admin' || m.sender_kind === 'hr'; },
         seenByOther: function(m) { return m.read_by_platform; },
-        emptyText: 'No messages yet. Say hello 👋',
+        emptyText: 'No messages yet. Write to the platform team here and they will reply in this chat.',
       });
     }).catch(function() {});
   }

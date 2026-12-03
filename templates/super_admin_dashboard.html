@@ -952,7 +952,7 @@
             isMine: function(m) { return m.sender_kind === 'platform_admin'; },
             seenByOther: function(m) { return m.read_by_company; },
             notice: {text: 'Need it on record? Escalate by email · admin@magzest.tech', href: 'mailto:admin@magzest.tech'},
-            emptyText: 'No messages yet. Say hello 👋',
+            emptyText: 'No messages yet with this company.',
           });
         }).catch(function() {});
       }
