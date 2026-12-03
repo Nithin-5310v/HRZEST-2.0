@@ -297,3 +297,29 @@ def test_the_payslips_page_offers_preview_pdf_and_send(client, seed_admin, staff
     _admin_session(client, seed_admin["username"])
     html = client.get("/admin_payslips").get_data(as_text=True)
     assert "Download PDF" in html and "Preview" in html and 'data-on-click="sendSlip(this)"' in html
+
+
+# ── the mobile app's Download PDF ───────────────────────────────────────────
+
+def _employee_token(client, seed_employee):
+    return client.post("/api/employee/login", json={"employee_id": EMP, "password": seed_employee["password"]}
+                       ).get_json()["token"]
+
+
+def test_the_app_downloads_the_employees_own_pdf(client, seed_employee, staff):
+    import base64
+    token = _employee_token(client, seed_employee)
+    res = client.get(f"/api/employee/payslip_pdf?year={Y}&month={M}", headers={"Authorization": f"Bearer {token}"})
+    data = res.get_json()
+    assert res.status_code == 200 and data["ok"] is True
+    assert base64.b64decode(data["pdf_base64"]).startswith(b"%PDF-")
+    assert data["filename"] == f"HRZest_Payslip_Test_Employee_{LAST_MONTH.strftime('%B')}_{Y}.pdf"
+
+
+def test_the_app_download_needs_the_employees_token_and_a_real_month(client, seed_employee, staff):
+    assert client.get(f"/api/employee/payslip_pdf?year={Y}&month={M}").status_code == 401
+    token = _employee_token(client, seed_employee)
+    future = datetime.date.today().replace(day=28) + datetime.timedelta(days=10)
+    res = client.get(f"/api/employee/payslip_pdf?year={future.year}&month={future.month}",
+                     headers={"Authorization": f"Bearer {token}"})
+    assert res.status_code == 400 and res.get_json()["msg"].startswith("Invalid month:")
