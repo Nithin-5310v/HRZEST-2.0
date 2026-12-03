@@ -82,6 +82,11 @@
       .btn-slip-view     { background: #eff6ff; color: #1e3a8a; border-color: #bfdbfe; }
       .btn-slip-view:hover { background: #1e3a8a; color: #fff; border-color: #1e3a8a; }
       .btn-slip-dl       { background: #f0fdfa; color: #0f766e; border-color: #99f6e4; }
+      .btn-slip-send     { background: #1e3a8a; color: #fff; border-color: #1e3a8a; cursor: pointer; }
+      .btn-slip-send[disabled] { opacity: .6; cursor: wait; }
+      .mail-status { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+      .mail-sent   { background: #dcfce7; color: #15803d; }
+      .mail-failed { background: #fee2e2; color: #b91c1c; }
       .btn-slip-dl:hover   { background: #0f766e; color: #fff; border-color: #0f766e; }
 
       @media (max-width: 768px) {
@@ -147,7 +152,7 @@
             {% endif %}
           {% endfor %}
         </select>
-        <span class="u-fs-13 u-c-64748b">Click <strong>View Pay Slip</strong> next to any employee to open their slip in a new tab.</span>
+        <span class="u-fs-13 u-c-64748b"><strong>Preview</strong> opens the payslip; <strong>Download PDF</strong> saves it; <strong>Send</strong> emails it to the employee as a PDF attachment.</span>
       </div>
 
       {# EMPLOYEE TABLE #}
@@ -165,6 +170,7 @@
                 <th>Name</th>
                 <th>Role</th>
                 <th>Pay Slip</th>
+                {% if is_administrator() %}<th>Email</th>{% endif %}
               </tr>
             </thead>
             <tbody id="payslipTbody">
@@ -189,21 +195,35 @@
                   <div class="slip-actions">
                     <a class="btn-slip btn-slip-view slip-link"
                        data-emp="{{ emp_id }}"
-                       href="/view_payslip/{{ emp_id }}/{{ slip_months[0][0] }}/{{ slip_months[0][1] }}"
-                       target="_blank">
-                      <i class="ti ti-eye"></i> View
+                       href="{{ tpath('/view_payslip/' ~ emp_id ~ '/' ~ slip_months[0][0] ~ '/' ~ slip_months[0][1]) }}"
+                       target="_blank" title="Preview the payslip">
+                      <i class="ti ti-eye"></i> Preview
                     </a>
                     <a class="btn-slip btn-slip-dl dl-link"
                        data-emp="{{ emp_id }}"
-                       href="/download_payslip/{{ emp_id }}/{{ slip_months[0][0] }}/{{ slip_months[0][1] }}">
-                      <i class="ti ti-download"></i> Download
+                       href="{{ tpath('/download_payslip/' ~ emp_id ~ '/' ~ slip_months[0][0] ~ '/' ~ slip_months[0][1]) }}"
+                       title="Download the payslip as a PDF">
+                      <i class="ti ti-file-type-pdf"></i> Download PDF
                     </a>
                   </div>
                 </td>
+                {% if is_administrator() %}
+                <td>
+                  <div class="slip-actions">
+                    <span class="mail-status muted" data-emp="{{ emp_id }}">—</span>
+                    {% if emp_email %}
+                    <button type="button" class="btn-slip btn-slip-send" data-emp="{{ emp_id }}" data-name="{{ emp_name }}"
+                            data-on-click="sendSlip(this)" title="Email this payslip as a PDF"><i class="ti ti-send"></i> Send</button>
+                    {% else %}
+                    <span class="muted" title="Add an email address to this employee first">No email</span>
+                    {% endif %}
+                  </div>
+                </td>
+                {% endif %}
               </tr>
               {% else %}
               <tr>
-                <td colspan="5" class="empty-cell">No employees registered yet.</td>
+                <td colspan="6" class="empty-cell">No employees registered yet.</td>
               </tr>
               {% endfor %}
             </tbody>
@@ -217,21 +237,73 @@
 {% block scripts %}
 
     <script>
+      var SLIP_BASE = "{{ tpath('/') }}".replace(/\/$/, "");
+      function slipMonth() {
+        return {month: document.getElementById("selMonth").value, year: document.getElementById("selYear").value};
+      }
       function updateLinks() {
         const month = document.getElementById("selMonth").value;
         const year  = document.getElementById("selYear").value;
         document.querySelectorAll(".slip-link").forEach(function(a) {
-          a.href = "/view_payslip/" + a.dataset.emp + "/" + year + "/" + month;
+          a.href = SLIP_BASE + "/view_payslip/" + a.dataset.emp + "/" + year + "/" + month;
         });
         document.querySelectorAll(".dl-link").forEach(function(a) {
-          a.href = "/download_payslip/" + a.dataset.emp + "/" + year + "/" + month;
+          a.href = SLIP_BASE + "/download_payslip/" + a.dataset.emp + "/" + year + "/" + month;
         });
+        loadMailStatus();
         document.querySelectorAll(".att-detail-link").forEach(function(a) {
           a.href = "/employee_attendance_detail/" + a.dataset.emp + "/" + year + "/" + month;
         });
       }
     </script>
   <script>
+  // ── Email column: last status for the month, and Send ──
+  function loadMailStatus() {
+    var badges = document.querySelectorAll('.mail-status');
+    if (!badges.length) return;
+    var m = slipMonth();
+    fetch(SLIP_BASE + '/api/payslip_emails?year=' + m.year + '&month=' + m.month, {credentials: 'same-origin'})
+      .then(function (r) { return window.HZErrors ? HZErrors.readJson(r) : r.json(); })
+      .then(function (d) {
+        var emails = (d && d.emails) || {};
+        badges.forEach(function (b) {
+          var e = emails[b.dataset.emp];
+          b.className = 'mail-status ' + (e ? (e.status === 'sent' ? 'mail-sent' : 'mail-failed') : 'muted');
+          b.textContent = e ? (e.status === 'sent' ? 'Sent ' + e.at : 'Failed ' + e.at) : 'Not sent';
+          b.title = e && e.error ? e.error : '';
+        });
+      })
+      .catch(function () {});
+  }
+  function sendSlip(btn, force) {
+    if (btn.disabled) return;
+    var m = slipMonth(), label = btn.innerHTML;
+    var body = new FormData();
+    body.append('emp_id', btn.dataset.emp); body.append('year', m.year); body.append('month', m.month);
+    if (force) body.append('force', '1');
+    btn.disabled = true;
+    btn.innerHTML = '<i class="ti ti-loader-2"></i> Sending…';
+    fetch(SLIP_BASE + '/send_salary_email', {method: 'POST', body: body, credentials: 'same-origin'})
+      .then(function (r) { return window.HZErrors ? HZErrors.readJson(r) : r.json(); })
+      .then(function (d) {
+        btn.disabled = false; btn.innerHTML = label;
+        if (d && d.ok) {
+          showToast(d.msg, 'success');
+        } else if (d && /^Already sent:/.test(d.msg || '') && !force) {
+          Promise.resolve(hzConfirm(d.msg + ' Send it again anyway?')).then(function (yes) {
+            if (yes) sendSlip(btn, true);
+          });
+        } else {
+          showToast((d && d.msg) || 'Email not sent: please try again.', 'error');
+        }
+        loadMailStatus();
+      })
+      .catch(function (err) {
+        btn.disabled = false; btn.innerHTML = label;
+        showToast(window.HZErrors ? HZErrors.describe(err) : 'Email not sent: please try again.', 'error');
+      });
+  }
+  document.addEventListener('DOMContentLoaded', loadMailStatus);
   function filterEmpTable(q) {
     q = q.toLowerCase();
     document.querySelectorAll('#payslipTbody tr').forEach(function(r) {

@@ -259,7 +259,7 @@ def test_approved_overtime_is_added_to_salary_and_payslip(client, seed_admin, db
     assert after["earned"] == round(before["earned"] + 400, 2)
     _admin_session(client, seed_admin["username"])
     slip = client.get(f"/view_payslip/{emp}/{year}/{month}").get_data(as_text=True)
-    assert "Overtime (2h 0m approved)" in slip and "+ Rs. 400.00" in slip
+    assert "Overtime (2h 0m approved)</td><td class=\"num\">Rs. 400.00" in slip
     cur = db_engine.cursor()
     cur.execute("UPDATE company_settings SET ot_pay_in_salary=0")
     db_engine.commit()

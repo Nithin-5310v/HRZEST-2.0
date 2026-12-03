@@ -149,7 +149,7 @@ function and guards). About 800 URL rules in total.
 | Admin dashboard and settings | `admin_views` (package), `hr_dashboard`, `policies`, `email_blast`, `daily_report` |
 | Employees | `employees` (package), `employee_portal` (package; self-service and check-in APIs), `documents`, `onboarding`, `performance` |
 | Attendance and leave | `attendance` (plus `attendance_import`: a month from Excel), `leave` |
-| Payroll | `payroll`, `disbursement`; PF on/off and the state Professional Tax slabs are in `utils/professional_tax.py`; overtime rules and pay in `utils/overtime.py` (records in `leave.py`'s OT page, added to salary in `compute_salary_data_for_month`) |
+| Payroll | `payroll`, `disbursement`; PF on/off and the state Professional Tax slabs are in `utils/professional_tax.py`; overtime rules and pay in `utils/overtime.py`; payslips (page, A4 PDF via reportlab, the payment email with the PDF attached) in `utils/payslip.py` (records in `leave.py`'s OT page, added to salary in `compute_salary_data_for_month`) |
 | Support and AI | `tickets`, `notifications`, `ai_hrms` |
 | Operators and security | `platform_admin` (package, `/super_admin`), `soc` (`/socperson`), `firewall_ingest`, `privacy`, `honeypot_routes` |
 | Infrastructure | `core` (home page, CSP reports, token API), `health` (`/healthz`), `seo` (robots, sitemap, llms.txt, JSON-LD), `security_txt`, `legal` (`/privacy`, `/terms`) |

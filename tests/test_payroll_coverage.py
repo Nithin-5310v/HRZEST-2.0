@@ -226,7 +226,7 @@ class TestSendSalaryEmail:
         assert rv.status_code == 200
         data = rv.get_json()
         assert data["ok"] is False
-        assert "Email not configured" in data["msg"]
+        assert data["msg"].startswith("Email isn't set up:")
 
     def test_unknown_employee_returns_error_json(self, client, seed_admin, mocker):
         mocker.patch("blueprints.payroll.get_email_config", return_value={"host": "smtp.test"})

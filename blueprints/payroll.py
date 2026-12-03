@@ -19,7 +19,7 @@ from utils.csp import trusted_html
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from flask import (
     Blueprint, request, session, redirect, jsonify, render_template,
-    flash, current_app,
+    flash, current_app, g,
 )
 
 from database import get_db_connection
@@ -34,18 +34,21 @@ from utils.helpers import (
     hr_scope_column, int_param, parse_finite_float, encrypt_amount, amount, self_service_emp_id, csp_nonce, csp_nonce_attr,
     audit_changes, audit_read, hr_scope_denied,
 )
-from utils.email_utils import get_email_config, send_email_async, send_email_smtp, _mask_email
+from utils.email_utils import get_email_config, send_email_smtp, _mask_email
 from utils.attendance_utils import (
     get_working_days, fetch_holidays_set, get_billable_past_days, infer_type_legacy,
     standard_working_days_per_month,
 )
-from utils.salary_utils import (
-    build_salary_slip_html, compute_salary_entry, PAYROLL_CONFIG_SQL, payroll_config_from_row,
+# build_salary_slip_html stays importable from here for existing callers.
+from utils.salary_utils import (  # noqa: F401
+    build_salary_slip_html,
+    compute_salary_entry, PAYROLL_CONFIG_SQL, payroll_config_from_row,
     apply_statutory_deductions,
 )
 import utils.config as cfg
 import utils.professional_tax as professional_tax
 from utils import overtime as ot
+from utils import payslip as payslip_doc
 from utils.data_cache import data_cache
 
 payroll_bp = Blueprint("payroll", __name__)
@@ -456,44 +459,160 @@ def email_config():
 # ---------------- SEND SALARY EMAIL (single) ----------------
 
 
-def _payslip_email(emp_id, year, month):
-    """(error, None) or (None, (email, month_name, html)) for one employee's
-    payslip email -- shared by the web and mobile-API send routes so the
-    emailed payslip is the same document either way (QA BUG-34): the
-    month's holidays, approved leave, CTC and the company's PF/PT/TDS
-    settings, exactly like view_payslip()."""
+PAYSLIP_RESEND_MINUTES = 10
+_EMP_DETAIL_SQL = """
+    SELECT e.employee_id, e.name, e.email, COALESCE(e.role,''), COALESCE(e.department,''), e.date_of_joining,
+           COALESCE(e.pan_number,''), COALESCE(e.uan_number,''), COALESCE(e.bank_account,''),
+           COALESCE(e.bank_name,'')
+    FROM employees e WHERE e.employee_id = ANY(%s)
+"""
+
+
+def _employee_details(cursor, emp_ids):
+    """{employee_id: details for the payslip}, PII decrypted."""
+    cursor.execute(_EMP_DETAIL_SQL, (list(emp_ids),))
+    out = {}
+    for eid, name, email, role, dept, joined, pan, uan, acct, bank in cursor.fetchall():
+        out[eid] = {"employee_id": eid, "name": name, "email": (decrypt_pii(email) or "").strip(),
+                    "designation": role, "department": dept, "joined": joined, "pan": decrypt_pii(pan),
+                    "uan": decrypt_pii(uan), "bank_account": decrypt_pii(acct), "bank_name": decrypt_pii(bank)}
+    return out
+
+
+def _payments(cursor, year, month):
+    """{employee_id: payment details} from the month's salary disbursement:
+    Paid (with date, mode and reference) once the transfer went out,
+    Processing while the run is approved, else nothing (not paid yet)."""
+    try:
+        cursor.execute("""
+            SELECT i.employee_id, r.status, COALESCE(r.approved_at, r.prepared_at), i.status, i.payout_reference,
+                   i.bank_last4
+            FROM salary_disbursement_runs r JOIN salary_disbursement_items i ON i.run_id = r.id
+            WHERE r.year=%s AND r.month=%s
+        """, (year, month))
+        rows = cursor.fetchall()
+    except Exception:
+        app_log.warning("payslip: disbursement status unavailable", exc_info=True)
+        return {}
+    out = {}
+    for eid, run_status, when, item_status, reference, last4 in rows:
+        if item_status == "sent":
+            out[eid] = {"status": "Paid", "date": when.strftime("%d %b %Y") if when else "",
+                        "mode": "Bank transfer" + (f" (A/c ending {last4})" if last4 else ""),
+                        "reference": reference or ""}
+        elif run_status in ("approved", "processing", "completed"):
+            out[eid] = {"status": "Processing", "date": "", "mode": "Bank transfer", "reference": ""}
+    return out
+
+
+def _payslip_models(year, month, employee_ids=None):
+    """{employee_id: payslip model} -- the month's entries from the one
+    net-pay calculation (QA BUG-05), with the company's branding, each
+    employee's details and the payment status."""
+    entries = {e["emp_id"]: e for e in compute_salary_data_for_month(year, month, employee_ids=employee_ids)}
+    if not entries:
+        return {}
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
-
-    cursor.execute("""
-        SELECT e.name, e.email, s.salary_per_day,
-               s.monthly_ctc, s.basic_pct,
-               COALESCE(e.role,''), COALESCE(e.department,'')
-        FROM employees e LEFT JOIN salary_config s ON e.employee_id=s.employee_id
-        WHERE e.employee_id=%s
-    """, (emp_id,))
-    emp = cursor.fetchone()
-    if not emp:
+    try:
+        details = _employee_details(cursor, entries)
+        cursor.execute(PAYROLL_CONFIG_SQL)
+        payroll_cfg = payroll_config_from_row(cursor.fetchone())
+        payments = _payments(cursor, year, month)
+    finally:
         cursor.close()
         db.close()
-        return "Employee not found.", None
+    company = get_company_settings()
+    today = company_today()
+    from flask import has_app_context
+    app_root = current_app.root_path if has_app_context() else None   # no logo outside a request
+    return {eid: payslip_doc.build_model(entry, details.get(eid, {"employee_id": eid, "name": entry.get("name")}),
+                                         company, year, month, payroll_cfg=payroll_cfg, payment=payments.get(eid),
+                                         app_root=app_root, generated_on=today)
+            for eid, entry in entries.items()}
 
-    name, email, _spd, _ctc, _bpct, designation, dept = emp
-    cursor.execute(PAYROLL_CONFIG_SQL)
-    payroll_cfg = payroll_config_from_row(cursor.fetchone())
+
+def _payslip_model(emp_id, year, month):
+    """(error, model) for one employee's payslip."""
+    if not emp_id or not 1 <= int(month) <= 12 or not 2000 <= int(year) <= 2100:
+        return "Invalid payslip: choose an employee and a month.", None
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    cursor.execute("SELECT 1 FROM employees WHERE employee_id=%s", (emp_id,))
+    found = cursor.fetchone()
     cursor.close()
     db.close()
+    if not found:
+        return "Employee not found.", None
+    model = _payslip_models(year, month, employee_ids=[emp_id]).get(emp_id)
+    return (None, model) if model else ("Employee not found.", None)
+
+
+def _payslip_email(emp_id, year, month):
+    """(error, None) or (None, (email, subject, html body, PDF bytes, file
+    name, model)) for one employee's payslip email: the payment message,
+    with the payslip attached as a PDF. Shared by the web and mobile-API
+    send routes (QA BUG-34)."""
+    error, model = _payslip_model(emp_id, year, month)
+    if error:
+        return error, None
+    email = model["employee"]["email"]
     if not email:
-        return f"No email address set for {name}.", None
+        return f"No email address: {model['employee']['name']} has no email on file.", None
+    subject, html_body = payslip_doc.payment_email(model)
+    return None, (email, subject, html_body, payslip_doc.render_pdf(model), payslip_doc.filename(model), model)
 
-    # The one net-pay calculation, as paid (QA BUG-05).
-    entry = compute_salary_data_for_month(year, month, employee_ids=[emp_id])[0]
-    month_name = datetime.date(year, month, 1).strftime("%B %Y")
-    html_body = build_salary_slip_html(name, emp_id, email, month_name, year, month, entry,
-                                       emp_designation=designation, emp_dept=dept,
-                                       payroll_cfg=payroll_cfg)
 
-    return None, (email, month_name, html_body)
+def _log_payslip_email(cursor, emp_id, year, month, status, email="", error=None):
+    try:
+        cursor.execute("INSERT INTO payslip_emails (employee_id, year, month, status, sent_to, error, sent_by) "
+                       "VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                       (emp_id, year, month, status, _mask_email(email) if email else None, (error or "")[:300] or None,
+                        session.get("admin_username") or getattr(g, "api_user", None)))
+    except Exception:
+        app_log.warning("payslip: couldn't record the email status", exc_info=True)
+
+
+def _recently_sent(cursor, emp_id, year, month):
+    """When this payslip was emailed in the last few minutes, else None."""
+    cursor.execute("SELECT MAX(created_at) FROM payslip_emails WHERE employee_id=%s AND year=%s AND month=%s "
+                   "AND status='sent' AND created_at > NOW() - make_interval(mins => %s)",
+                   (emp_id, year, month, PAYSLIP_RESEND_MINUTES))
+    row = cursor.fetchone()
+    return row[0] if row else None
+
+
+def _send_payslip(emp_id, year, month, config, force=False):
+    """Email one payslip -- the payment message with the PDF attached -- and
+    record the outcome. Sent only when the mail server accepted it.
+    -> (ok, message as "Type: reason" on failure)."""
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    try:
+        if not force:
+            when = _recently_sent(cursor, emp_id, year, month)
+            if when:
+                return False, (f"Already sent: this payslip was emailed at {when.strftime('%H:%M')}. "
+                               f"Wait {PAYSLIP_RESEND_MINUTES} minutes to send it again.")
+        error, slip = _payslip_email(emp_id, year, month)
+        if error:
+            _log_payslip_email(cursor, emp_id, year, month, "failed", error=error)
+            db.commit()
+            return False, error
+        email, subject, html_body, pdf, name, _model = slip
+        try:
+            send_email_smtp(email, subject, html_body, config, attachment_bytes=pdf, attachment_filename=name)
+        except Exception:
+            app_log.error("Payslip email failed for %s (%s)", emp_id, _mask_email(email), exc_info=True)
+            _log_payslip_email(cursor, emp_id, year, month, "failed", email, "The mail server didn't accept it.")
+            db.commit()
+            return False, "Email not sent: the mail server didn't accept it. Check Settings -> Email and try again."
+        _log_payslip_email(cursor, emp_id, year, month, "sent", email)
+        db.commit()
+        return True, f"Payslip sent to {_mask_email(email)} as a PDF."
+    finally:
+        cursor.close()
+        db.close()
 
 
 @payroll_bp.route("/send_salary_email", methods=["POST"])
@@ -506,23 +625,16 @@ def send_salary_email():
 
     config = get_email_config()
     if not config:
-        return jsonify({"ok": False, "msg": "Email not configured. Go to Email Settings first."})
+        return jsonify({"ok": False, "msg": "Email isn't set up: go to Settings -> Email first."})
+    if hr_scope_denied(emp_id):
+        return jsonify({"ok": False, "msg": "Employee not found."}), 404
+    ok, msg = _send_payslip(emp_id, year, month, config, force=request.form.get("force") == "1")
+    if ok:
+        _audit("send_payslip", "payroll", emp_id, f"{year}-{month:02d} payslip emailed (PDF)")
+    return jsonify({"ok": ok, "msg": msg})
 
-    error, slip = _payslip_email(emp_id, year, month)
-    if error:
-        return jsonify({"ok": False, "msg": error})
-    email, month_name, html_body = slip
-
-    try:
-        send_email_smtp(email, f"Salary Slip - {month_name}", html_body, config)
-        return jsonify({"ok": True, "msg": f"Salary slip sent to {email}"})
-    except Exception:
-        app_log.error("Failed to send salary slip email for %s (%s)", emp_id, _mask_email(email), exc_info=True)
-        return jsonify({"ok": False, "msg": "Failed to send email. Check email settings."})
 
 # ---------------- SEND ALL SALARY EMAILS ----------------
-
-
 @payroll_bp.route("/send_all_salary_emails", methods=["POST"])
 @admin_required
 @require_access("payroll", "edit")
@@ -535,64 +647,38 @@ def send_all_salary_emails():
     if not config:
         return jsonify({"ok": False, "msg": "Email not configured. Go to Email Settings first."})
 
+    # Each employee's own payslip, from the one net-pay calculation (the
+    # same figures as the payslip page -- this used to work out its own,
+    # without incentives or overtime), attached as a PDF.
+    models = _payslip_models(year, month)
+    sent = skipped = failed = already = 0
+    errors = []
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
-
-    cursor.execute("""
-        SELECT e.employee_id, e.name, e.email, s.salary_per_day
-        FROM employees e
-        LEFT JOIN salary_config s ON e.employee_id = s.employee_id
-        ORDER BY e.name
-    """)
-    employees = [(r[0], r[1], r[2], amount(r[3])) for r in cursor.fetchall()]
-
-    _, last_day = calendar.monthrange(year, month)
-    cursor.execute("""
-        SELECT employee_id, date, login_time, logout_time, status, logout_status, attendance_type
-        FROM attendance WHERE date BETWEEN %s AND %s
-    """, (datetime.date(year, month, 1), datetime.date(year, month, last_day)))
-
-    att_map = {}
-    for row in cursor.fetchall():
-        att_map.setdefault(row[0], {})[row[1]] = row
-
-    _, last_day_all = calendar.monthrange(year, month)
-    cursor.execute(
-        "SELECT employee_id, leave_date FROM leave_requests "
-        "WHERE status='Approved' AND leave_date BETWEEN %s AND %s",
-        (datetime.date(year, month, 1), datetime.date(year, month, last_day_all))
-    )
-    leave_map_all = {}
-    for eid, ld in cursor.fetchall():
-        leave_map_all.setdefault(eid, set()).add(ld)
-
-    cursor.close()
-    db.close()
-
-    holidays_set = fetch_holidays_set(year, month)
-    billable_past = get_billable_past_days(year, month)
-    _standard_days = standard_working_days_per_month()
-    month_name = datetime.date(year, month, 1).strftime("%B %Y")
-
-    sent = skipped = failed = 0
-    errors = []
-
-    for emp_id, name, email, spd in employees:
-        if not email:
-            skipped += 1
-            continue
-        entry = compute_salary_entry(emp_id, name, spd, att_map, billable_past,
-                                     holidays_set=holidays_set,
-                                     leave_dates=leave_map_all.get(emp_id, set()))
-        html_body = build_salary_slip_html(name, emp_id, email, month_name, year, month, entry,
-                                           standard_days=_standard_days)
-        try:
-            send_email_smtp(email, f"Salary Slip - {month_name}", html_body, config)
-            sent += 1
-        except Exception:
-            app_log.error("Failed to send salary slip to %s", name, exc_info=True)
-            failed += 1
-            errors.append(f"{name}: email delivery failed")
+    try:
+        for emp_id, model in sorted(models.items(), key=lambda kv: kv[1]["employee"]["name"].lower()):
+            name, email = model["employee"]["name"], model["employee"]["email"]
+            if not email:
+                skipped += 1
+                continue
+            if _recently_sent(cursor, emp_id, year, month):
+                already += 1
+                continue
+            subject, html_body = payslip_doc.payment_email(model)
+            try:
+                send_email_smtp(email, subject, html_body, config, attachment_bytes=payslip_doc.render_pdf(model),
+                                attachment_filename=payslip_doc.filename(model))
+                _log_payslip_email(cursor, emp_id, year, month, "sent", email)
+                sent += 1
+            except Exception:
+                app_log.error("Payslip email failed for %s", emp_id, exc_info=True)
+                _log_payslip_email(cursor, emp_id, year, month, "failed", email, "The mail server didn't accept it.")
+                failed += 1
+                errors.append(f"{name}: the mail server didn't accept it")
+            db.commit()
+    finally:
+        cursor.close()
+        db.close()
 
     if sent > 0:
         try:
@@ -612,7 +698,8 @@ def send_all_salary_emails():
         except Exception as _le:
             app_log.warning("Could not record payroll lock for %d-%02d: %s", year, month, _le)
 
-    msg = f"Sent: {sent}, Skipped (no email): {skipped}, Failed: {failed}"
+    msg = f"Sent: {sent}, Skipped (no email): {skipped}, Failed: {failed}" + (
+        f", Already sent in the last {PAYSLIP_RESEND_MINUTES} minutes: {already}" if already else "")
     if errors:
         msg += " | " + "; ".join(errors[:3])
     return jsonify({"ok": failed == 0, "msg": msg, "locked": sent > 0})
@@ -1261,13 +1348,11 @@ def api_send_salary_email():
     month = int_param(data.get("month", company_today().month))
     config = get_email_config()
     if not config:
-        return jsonify({"ok": False, "msg": "Email not configured."})
-    error, slip = _payslip_email(emp_id, year, month)
-    if error:
-        return jsonify({"ok": False, "msg": error})
-    email, month_name, html_body = slip
-    send_email_async(email, f"Salary Slip - {month_name}", html_body, config)
-    return jsonify({"ok": True, "msg": f"Queued for {email}"})
+        return jsonify({"ok": False, "msg": "Email isn't set up: go to Settings -> Email first."})
+    ok, msg = _send_payslip(emp_id, year, month, config, force=bool(data.get("force")))
+    if ok:
+        _audit("send_payslip", "payroll", emp_id, f"{year}-{month:02d} payslip emailed (PDF, app)")
+    return jsonify({"ok": ok, "msg": msg})
 
 
 @payroll_bp.route("/view_payslip/<emp_id>/<int:year>/<int:month>")
@@ -1300,58 +1385,29 @@ def view_payslip(emp_id, year, month):
     return trusted_html(html) if isinstance(html, str) else html
 
 
-def _render_payslip_html(emp_id, year, month):
-    """The actual payslip-building logic behind view_payslip() above --
-    split out so blueprints/hr_dashboard.py's own HR-only payslip route
-    (guarded by hr_scope_denied() instead of the admin-only check above,
-    per this session's payroll-access decision: HR gets full unmasked
-    access for employees assigned to them) can reuse it without duplicating
-    this query/formatting glue. Callers are responsible for their own
-    ownership/role guard before calling this -- it does none itself."""
-    db = get_db_connection()
-    cursor = db.cursor(buffered=True)
-    cursor.execute("""
-        SELECT e.name, e.email, s.salary_per_day,
-               s.monthly_ctc, s.basic_pct,
-               COALESCE(e.role,''), COALESCE(e.department,''),
-               COALESCE(e.pan_number,''), COALESCE(e.uan_number,''),
-               COALESCE(e.bank_account,''), COALESCE(e.bank_name,'')
-        FROM employees e
-        LEFT JOIN salary_config s ON e.employee_id = s.employee_id
-        WHERE e.employee_id = %s
-    """, (emp_id,))
-    row = cursor.fetchone()
-    if not row:
-        cursor.close()
-        db.close()
-        return "Employee not found", 404
-    name, email, _spd, _ctc, _bpct, designation, dept, pan, uan, bank_acct, bank_nm = row
-    pan = decrypt_pii(pan)
-    uan = decrypt_pii(uan)
-    bank_acct = decrypt_pii(bank_acct)
-    bank_nm = decrypt_pii(bank_nm)
+def _render_payslip_html(emp_id, year, month, download_url=None):
+    """The payslip page (utils/payslip.py's layout) -- shared with
+    blueprints/hr_dashboard.py's HR-only payslip route. Callers are
+    responsible for their own ownership/role guard before calling this --
+    it does none itself."""
+    error, model = _payslip_model(emp_id, year, month)
+    if error:
+        return error, 404
+    if download_url is None:
+        download_url = tpath(f"/download_payslip/{emp_id}/{year}/{month}")
+    return payslip_doc.render_html(model, style_nonce=csp_nonce(), download_url=download_url)
 
-    # Payroll config
-    cursor.execute(PAYROLL_CONFIG_SQL)
-    payroll_cfg = payroll_config_from_row(cursor.fetchone())
 
-    cursor.execute("SELECT COALESCE(company_name,'') FROM company_settings LIMIT 1")
-    co_row = cursor.fetchone()
-    company_name = co_row[0] if co_row else ""
-    cursor.close()
-    db.close()
-
-    # The one net-pay calculation, as paid (QA BUG-05).
-    entry = compute_salary_data_for_month(year, month, employee_ids=[emp_id])[0]
-
-    month_name = calendar.month_name[month] + f" {year}"
-    return build_salary_slip_html(
-        name, emp_id, email, month_name, year, month, entry,
-        company_name=company_name,
-        emp_designation=designation, emp_dept=dept,
-        pan=pan, uan=uan, bank_account=bank_acct, bank_name=bank_nm,
-        payroll_cfg=payroll_cfg, style_nonce=csp_nonce(),
-    )
+def payslip_pdf_response(emp_id, year, month):
+    """The payslip as a PDF download (application/pdf, never cached)."""
+    from flask import Response
+    error, model = _payslip_model(emp_id, year, month)
+    if error:
+        return error, 404
+    return Response(payslip_doc.render_pdf(model), mimetype="application/pdf", headers={
+        "Content-Disposition": f'attachment; filename="{payslip_doc.filename(model)}"',
+        "Cache-Control": "no-store, private",
+    })
 
 
 @payroll_bp.route("/download_payslip/<emp_id>/<int:year>/<int:month>")
@@ -1368,18 +1424,36 @@ def download_payslip(emp_id, year, month):
             resource_type="payslip", resource_id=f"{emp_id}:{year}-{month:02d}",
         )
         return redirect(tpath("/login"))
-    html = _render_payslip_html(emp_id, year, month)
-    if not isinstance(html, str):
-        return html  # redirect or error response
-    if session.get("admin_logged_in"):
+    resp = payslip_pdf_response(emp_id, year, month)
+    if session.get("admin_logged_in") and not isinstance(resp, tuple):
         audit_read("download_payslip", "payroll", f"{emp_id}:{year}-{month:02d}")
-    from flask import Response
-    filename = f"payslip_{emp_id}_{year}_{month:02d}.html"
-    return Response(
-        html,
-        mimetype="text/html",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'}
-    )
+    return resp
+
+
+@payroll_bp.route("/api/payslip_emails")
+@admin_required
+@require_access("payroll")
+def api_payslip_emails():
+    """Each employee's last payslip email for a month: sent or failed, and
+    when -- for the Payslips page's Email column."""
+    year, month = int_param(request.args.get("year") or 0), int_param(request.args.get("month") or 0)
+    if not (1 <= month <= 12 and 2000 <= year <= 2100):
+        return jsonify({"ok": False, "msg": "Invalid month: choose a month and year."}), 400
+    _hr, _hr_args = hr_scope_column(alias="e")
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    cursor.execute(f"""
+        SELECT DISTINCT ON (p.employee_id) p.employee_id, p.status, p.created_at, p.error
+        FROM payslip_emails p JOIN employees e ON e.employee_id = p.employee_id
+        WHERE p.year=%s AND p.month=%s {_hr}
+        ORDER BY p.employee_id, p.id DESC
+    """, (year, month) + _hr_args)  # nosec B608 -- fixed SQL fragments from hr_scope_column
+    rows = cursor.fetchall()
+    cursor.close()
+    db.close()
+    return jsonify({"ok": True, "emails": {
+        eid: {"status": status, "at": when.strftime("%d %b, %H:%M") if when else "", "error": error or ""}
+        for eid, status, when, error in rows}})
 
 
 @payroll_bp.route("/admin_payslips")

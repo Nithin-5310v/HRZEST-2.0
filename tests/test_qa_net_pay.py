@@ -28,6 +28,7 @@ import openpyxl
 import pytest
 
 import blueprints.payroll as payroll
+from utils import payslip as payslip_doc
 from utils.salary_utils import apply_statutory_deductions
 
 PF_CFG = {"pf_employee_pct": 12.0, "pf_employer_pct": 12.0, "professional_tax": 200.0,
@@ -132,8 +133,13 @@ class TestEveryViewShowsThatNet:
     def test_payslip_email(self, pay_month):
         emp, year, month = pay_month
         err, slip = payroll._payslip_email(emp, year, month)
+        # (email, subject, message, PDF, file name, payslip): the PDF is the
+        # payslip; the message states the same net pay.
+        email, _subject, message, pdf, name, model = slip
+        assert pdf.startswith(b"%PDF-") and name.endswith(".pdf")
+        assert model["net"] == _entry(emp, year, month)["net"]
+        assert payslip_doc.inr(model["net"]) in message
         assert err is None
-        assert _slip_net(slip[2]) == _entry(emp, year, month)["net"]
 
     def test_excel_export(self, pay_month):
         emp, year, month = pay_month
