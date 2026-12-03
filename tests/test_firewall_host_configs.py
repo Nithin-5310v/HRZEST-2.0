@@ -242,6 +242,9 @@ class TestCloudflareEdge:
         assert "cloudflare-token[cfzone=" in f2b
         assert 'install -D -m 0600 "$TMP/cf" "$CF_JAIL"' in f2b    # the file holds the API token
         assert "umask 077" in f2b
+        assert 'notes="fail2ban-%s"' in f2b        # the stock label "Fail2Ban <name>" breaks its unban URL
+        assert "systemctl restart fail2ban" in f2b and "systemctl reload fail2ban" not in f2b
+        assert "curl -s -m 20 -H @-" in f2b         # the token is checked first, and never on a command line
 
     def test_security_group_script_refuses_to_apply_before_dns_moves(self):
         text = _text(CF / "aws_sg_cloudflare.sh")

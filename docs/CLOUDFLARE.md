@@ -63,8 +63,12 @@ directly. The firewall and the security group close **after** the move, or the s
   `/cdn-cgi/challenge-platform/`, turn off **JavaScript detections** on the same page.
 * **Security → WAF → Custom rules** (the old AWS WAF's country rule, carried over):
   `(ip.geoip.country in {"CU" "IR" "KP" "RU" "SY" "VE"})` → **Block**.
-* **Security → WAF → Rate limiting rules**: URI path contains `login`, more than 20 requests in
-  10 seconds from one IP → **Block** for 10 seconds. nginx's own login limits stay underneath.
+* **Security → WAF → Rate limiting rules**: expression
+  `(http.request.uri.path contains "login" and not http.request.uri.path contains "login-loader")`,
+  more than 20 requests in 10 seconds from one IP → **Block** for 10 seconds. Every admin and
+  employee page loads `static/login-loader.css` and `login-loader.js`, and a whole office shares one
+  address, so a plain "contains login" would block busy offices. nginx's own login limits stay
+  underneath.
 * **Caching**: leave the default (static files by extension only, never HTML or `/api/`).
 * **DNS → DNSSEC → Enable** after the nameservers have moved, then add the DS record at Hostinger.
 
@@ -76,12 +80,31 @@ cd /home/ubuntu/apps/HRZEST
 sudo bash scripts/host-hardening/install_nginx_waf.sh --domain hrzest.com --cloudflare
 # fail2ban bans also go to Cloudflare. API token: My Profile → API Tokens → Create →
 # "Zone > Firewall Services > Edit" for hrzest.com only. read -s keeps it out of the shell history.
-read -rs CF_API_TOKEN; export CF_API_TOKEN; export CF_ZONE_ID=<zone id>
-sudo --preserve-env=CF_API_TOKEN,CF_ZONE_ID bash scripts/host-hardening/install_fail2ban_web.sh --cloudflare
+read -rsp 'Cloudflare token: ' CF_API_TOKEN; echo; echo "length ${#CF_API_TOKEN}"; export CF_API_TOKEN
+export CF_ZONE_ID=<zone id>
+sudo --preserve-env=CF_API_TOKEN,CF_ZONE_ID bash scripts/host-hardening/install_fail2ban_web.sh --cloudflare --ignore <office CIDRs>
 unset CF_API_TOKEN
 ```
 
-If you used `--ignore` with `install_fail2ban_web.sh` before, pass it again.
+Run the `read` line on its own. At `Cloudflare token:` paste the token **once** and press Enter;
+nothing shows. A pasted line often ends with its own Enter, so if the prompt returns at once the
+token was empty: run the line again. Never paste the token at the normal prompt, where it lands in
+the shell history. `length` is the token's size (40 or 53 characters; double that means it was
+pasted twice). The script asks Cloudflare whether the token works before it saves anything, and it
+ends with `bans also go to Cloudflare` for each web jail.
+
+Pass the same `--ignore` list as before (the office and admin addresses).
+
+Check a ban end to end with a documentation address that never sends real traffic:
+
+```bash
+sudo fail2ban-client set hrzest-nginx-auth banip 203.0.113.99    # Cloudflare: IP Access Rule "fail2ban-hrzest-nginx-auth"
+sudo fail2ban-client set hrzest-nginx-auth unbanip 203.0.113.99  # the rule disappears again
+```
+
+The script labels the rules `fail2ban-<jail>`. fail2ban's own default label, `Fail2Ban <jail>`,
+has a space that breaks its unban (the rule stayed at Cloudflare for good), so delete any rule with
+that old label by hand.
 
 ### 4. Switch the nameservers
 
@@ -142,4 +165,5 @@ The SSH rule is not touched.
    options).
 3. `install_nginx_waf.sh --domain hrzest.com` (without `--cloudflare`) and
    `install_fail2ban_web.sh` (without `--cloudflare`); delete
-   `/etc/fail2ban/jail.d/hrzest-web-cloudflare.local` and reload fail2ban.
+   `/etc/fail2ban/jail.d/hrzest-web-cloudflare.local`, restart fail2ban, and delete the
+   `fail2ban-*` IP Access Rules in Cloudflare.
