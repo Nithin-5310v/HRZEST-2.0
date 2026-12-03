@@ -170,12 +170,13 @@ class TestBuildSalarySlipHtml:
             "Jane Doe", "EMP001", "jane@test.local", "January", 2026, 1,
             self._base_salary_data(), company_name="Acme Inc",
         )
-        assert "<html>" in html
+        assert "<html" in html and "</html>" in html
         assert "Jane Doe" in html
         assert "EMP001" in html
         assert "Acme Inc" in html
-        # basic = 50000 * 50% = 25000.00
-        assert "Rs. 25,000.00" in html
+        # The payslip (utils/payslip.py, 2026-12-02) shows the monthly CTC, and
+        # Basic etc. as earned in the month; this sample earned nothing.
+        assert "Monthly CTC" in html and "Rs. 50,000.00" in html
 
     def test_xss_in_employee_name_is_escaped(self):
         """emp_name is interpolated via _html.escape(str(emp_name)) — a
@@ -255,4 +256,4 @@ class TestBuildSalarySlipHtml:
         )
         assert "Incentive / Bonus" not in html_no_incentive
         assert "Incentive / Bonus" in html_with_incentive
-        assert "5000.00" in html_with_incentive
+        assert "5,000.00" in html_with_incentive   # Indian grouping (utils/payslip.inr)

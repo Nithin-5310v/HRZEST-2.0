@@ -273,7 +273,11 @@ def send_email_smtp(to_email, subject, html_body, config,
     alt.attach(MIMEText(html_body, "html", "utf-8"))
     msg.attach(alt)
     if attachment_bytes and attachment_filename:
-        part = MIMEBase("application", "octet-stream")
+        # The attachment's real type (a payslip is application/pdf), so mail
+        # apps open it as a document rather than an unknown file.
+        import mimetypes
+        maintype, subtype = (mimetypes.guess_type(attachment_filename)[0] or "application/octet-stream").split("/", 1)
+        part = MIMEBase(maintype, subtype, name=attachment_filename)
         part.set_payload(attachment_bytes)
         encoders.encode_base64(part)
         part.add_header("Content-Disposition", f'attachment; filename="{attachment_filename}"')

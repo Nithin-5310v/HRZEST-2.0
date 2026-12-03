@@ -69,5 +69,5 @@ def _row_amount(html, label):
 def test_payslip_deducts_no_pf_or_pt_when_both_are_set_to_zero(client, seed_admin, seed_employee, zero_statutory):
     _admin_session(client, seed_admin["username"])
     html = client.get(f"/view_payslip/{seed_employee['employee_id']}/2026/9").get_data(as_text=True)
-    assert _row_amount(html, "PF -- Employee Contribution") == 0.0
+    assert _row_amount(html, "Provident Fund") == 0.0
     assert _row_amount(html, "Professional Tax") == 0.0

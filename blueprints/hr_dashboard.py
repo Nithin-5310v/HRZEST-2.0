@@ -255,8 +255,14 @@ def api_hr_dashboard_payslip(emp_id, year, month):
     payroll.py's _render_payslip_html()."""
     if hr_scope_denied(emp_id):
         return "Employee not found", 404
-    from blueprints.payroll import _render_payslip_html
-    html = _render_payslip_html(emp_id, year, month)
+    from blueprints.payroll import _render_payslip_html, payslip_pdf_response
+    if request.args.get("pdf") == "1":
+        resp = payslip_pdf_response(emp_id, year, month)
+        if not isinstance(resp, tuple):
+            audit_read("download_payslip", "payroll", f"{emp_id}:{year}-{month:02d}", via="hr_dashboard")
+        return resp
+    html = _render_payslip_html(emp_id, year, month,
+                                download_url=tpath(f"/api/hr_dashboard/payroll/payslip/{emp_id}/{year}/{month}?pdf=1"))
     if isinstance(html, str):
         audit_read("view_payslip", "payroll", f"{emp_id}:{year}-{month:02d}", via="hr_dashboard")
     return html
