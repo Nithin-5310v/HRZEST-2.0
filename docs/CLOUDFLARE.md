@@ -32,17 +32,24 @@ The ranges are pinned in `scripts/host-hardening/cloudflare/ips-v4.txt` and `ips
 
 ## Runbook
 
-Order matters: the server changes come **after** DNS has moved, or the site goes dark.
+Order matters. nginx and fail2ban learn about Cloudflare **before** the nameservers move: once
+Cloudflare forwards the traffic, an nginx that does not know about it sees Cloudflare's addresses,
+and a ban (fail2ban's or the app's) would then hit a Cloudflare address and every visitor behind it.
+Trusting `CF-Connecting-IP` from Cloudflare's ranges changes nothing for visitors who still connect
+directly. The firewall and the security group close **after** the move, or the site goes dark.
 
 ### 1. Cloudflare account and zone
 
 1. Sign up at cloudflare.com, **Add a site** → `hrzest.com` → **Free** plan.
 2. Check the DNS records it imported against Hostinger's list, one by one:
-   * `A hrzest.com` → the server's address, **Proxied** (orange cloud); `www` likewise.
-   * **Mail records stay DNS only** (grey cloud): MX, the SPF and DMARC TXT records, both DKIM CNAMEs.
-     A missing mail record stops mail; copy anything the import missed.
-   * Keep the CAA records (`letsencrypt.org`). Cloudflare adds its own certificate authorities for the
-     edge certificate by itself.
+   * `A hrzest.com` and `A www` → the server's address, **Proxied** (orange cloud).
+   * **Mail records stay DNS only** (grey cloud). Mail is Microsoft 365: the MX record
+     (`…mail.protection.outlook.com`), the SPF TXT record (`include:spf.protection.outlook.com`), the
+     `selector1._domainkey` and `selector2._domainkey` CNAMEs (DKIM), `autodiscover` and, once added,
+     the `_dmarc` TXT record. A missing mail record stops mail; copy anything the import missed, and
+     compare with the full zone on Hostinger's DNS page (records on other names are not guessable).
+   * CAA records, if any, stay. Cloudflare adds its own certificate authorities for the edge
+     certificate by itself.
 3. Note the **Zone ID** (Overview page, right side).
 
 ### 2. Cloudflare settings (before switching nameservers)
@@ -61,31 +68,37 @@ Order matters: the server changes come **after** DNS has moved, or the site goes
 * **Caching**: leave the default (static files by extension only, never HTML or `/api/`).
 * **DNS → DNSSEC → Enable** after the nameservers have moved, then add the DS record at Hostinger.
 
-### 3. Switch the nameservers
-
-At Hostinger, replace the nameservers with the two Cloudflare shows. Wait until Cloudflare says the
-site is **Active**, then check: `curl -sI https://hrzest.com | grep -i cf-ray` prints a line.
-
-### 4. Server (over SSH, from the repository on the server)
+### 3. Server, before the switch (over SSH, from the repository on the server)
 
 ```bash
 cd /home/ubuntu/apps/HRZEST
 # nginx: real visitor address from Cloudflare (re-runs the usual install, with backups and self-tests)
 sudo bash scripts/host-hardening/install_nginx_waf.sh --domain hrzest.com --cloudflare
-# host firewall: 80/443 only from Cloudflare. Add the options you normally use (--ssh-from, --egress ...).
-sudo bash scripts/harden_host_firewall.sh --mode cloudflare --dry-run   # read it, then without --dry-run
 # fail2ban bans also go to Cloudflare. API token: My Profile → API Tokens → Create →
 # "Zone > Firewall Services > Edit" for hrzest.com only. read -s keeps it out of the shell history.
 read -rs CF_API_TOKEN; export CF_API_TOKEN; export CF_ZONE_ID=<zone id>
 sudo --preserve-env=CF_API_TOKEN,CF_ZONE_ID bash scripts/host-hardening/install_fail2ban_web.sh --cloudflare
 unset CF_API_TOKEN
-# weekly refresh of Cloudflare's ranges
-sudo bash scripts/host-hardening/cloudflare/update_cloudflare_ips.sh --install-timer
 ```
 
 If you used `--ignore` with `install_fail2ban_web.sh` before, pass it again.
 
-### 5. AWS security group (from a PC where the AWS CLI is signed in)
+### 4. Switch the nameservers
+
+At Hostinger, replace the nameservers with the two Cloudflare shows. Wait until Cloudflare says the
+site is **Active**, then check: `curl -sI https://hrzest.com | grep -i cf-ray` prints a line.
+
+### 5. Server, after the switch
+
+```bash
+cd /home/ubuntu/apps/HRZEST
+# host firewall: 80/443 only from Cloudflare. Add the options you normally use (--ssh-from, --egress ...).
+sudo bash scripts/harden_host_firewall.sh --mode cloudflare --dry-run   # read it, then without --dry-run
+# weekly refresh of Cloudflare's ranges
+sudo bash scripts/host-hardening/cloudflare/update_cloudflare_ips.sh --install-timer
+```
+
+### 6. AWS security group (from a PC where the AWS CLI is signed in)
 
 ```bash
 bash scripts/host-hardening/cloudflare/aws_sg_cloudflare.sh --group-id <sg-id> \
@@ -96,7 +109,7 @@ bash scripts/host-hardening/cloudflare/aws_sg_cloudflare.sh --group-id <sg-id> \
 
 The SSH rule is not touched.
 
-### 6. Check
+### 7. Check
 
 * `curl -sI https://hrzest.com` shows `cf-ray` and `server: cloudflare`.
 * `curl -m 10 -kI https://<server-ip>/` from outside now times out.
