@@ -33,6 +33,35 @@ def _run_schema_migrations(cursor, db):
     _run_pf_switch_and_state_pt_migration(cursor, db)
     _run_employee_id_cascade_migration(cursor, db)
     _run_overtime_rules_migration(cursor, db)
+    _run_payslip_emails_migration(cursor, db)
+
+
+def _run_payslip_emails_migration(cursor, db):
+    """Payslip emails sent and failed (2026-12-02): the Payslips page shows
+    each employee's last one, and a payslip emailed minutes ago isn't sent
+    twice by a double click. The employee ID follows a renamed employee
+    (utils/employee_ids.py) through ON UPDATE CASCADE."""
+    try:
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS payslip_emails (
+                id          SERIAL PRIMARY KEY,
+                employee_id VARCHAR(50) NOT NULL
+                            REFERENCES employees(employee_id) ON UPDATE CASCADE ON DELETE CASCADE,
+                year        INT NOT NULL,
+                month       INT NOT NULL,
+                status      VARCHAR(20) NOT NULL,
+                sent_to     VARCHAR(255),
+                error       VARCHAR(300),
+                sent_by     VARCHAR(100),
+                created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_payslip_emails_emp_month "
+                       "ON payslip_emails (employee_id, year, month, id DESC)")
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        app_log.warning("Migration 'payslip_emails' failed: %s", exc, exc_info=True)
 
 
 def _run_overtime_rules_migration(cursor, db):

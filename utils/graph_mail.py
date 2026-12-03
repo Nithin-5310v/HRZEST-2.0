@@ -19,6 +19,7 @@ send_email_smtp() here, so every existing caller -- the email queue, OTPs,
 payslips -- sends through Microsoft 365 unchanged.
 """
 import base64
+import mimetypes
 import json
 import os
 import threading
@@ -147,7 +148,8 @@ def send_mail(cfg, to_email, subject, html_body, attachment_bytes=None, attachme
         message["attachments"] = [{
             "@odata.type": "#microsoft.graph.fileAttachment",
             "name": attachment_filename,
-            "contentType": "application/octet-stream",
+            # The attachment's real type, e.g. application/pdf for a payslip.
+            "contentType": mimetypes.guess_type(attachment_filename)[0] or "application/octet-stream",
             "contentBytes": base64.b64encode(attachment_bytes).decode(),
         }]
     payload = json.dumps({"message": message, "saveToSentItems": False}).encode()

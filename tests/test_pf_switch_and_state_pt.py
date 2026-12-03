@@ -121,8 +121,8 @@ def test_payslip_has_no_pf_lines_when_pf_is_off():
                                 payroll_cfg=payroll_config_from_row(ROW + (1,)), generated_on=datetime.date(2026, 7, 1))
     off = build_salary_slip_html("A", "E1", "a@x.in", "June", 2026, 6, dict(entry),
                                  payroll_cfg=payroll_config_from_row(ROW + (0,)), generated_on=datetime.date(2026, 7, 1))
-    assert "PF -- Employee Contribution" in on and "PF -- Employer Contribution" in on
-    assert "PF --" not in off and "Professional Tax" in off
+    assert "Provident Fund (" in on and "Employer PF contribution" in on
+    assert "Provident Fund" not in off and "Employer PF" not in off and "Professional Tax" in off
 
 
 def test_migration_switches_pf_off_only_where_both_rates_were_zero(db_engine):
