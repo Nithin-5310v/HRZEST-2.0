@@ -135,6 +135,11 @@ and adds monthly cost, so applying it is a decision, with a runbook. Notably the
 can't point at a load balancer from Hostinger DNS (no alias records): DNS has to move to Route 53,
 which also solves DNSSEC (OBS-03).
 
+**Low-cost alternative:** Cloudflare's Free plan in front of the same host, with no load balancer and
+no monthly cost: [CLOUDFLARE.md](CLOUDFLARE.md). The host scripts support it with
+`install_nginx_waf.sh --cloudflare`, `harden_host_firewall.sh --mode cloudflare` and
+`install_fail2ban_web.sh --cloudflare`.
+
 ### 2. Host firewall (`scripts/harden_host_firewall.sh`)
 
 ufw with deny-incoming / deny-routed defaults; HTTP, HTTPS and SSH as configured

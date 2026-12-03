@@ -38,6 +38,7 @@ performance, billing) built as one Flask application on PostgreSQL, with an Expo
 | [SECURITY_HARDENING.md](../SECURITY_HARDENING.md) | Server hardening, audit anchors, liveness rollout, what each control does and doesn't cover |
 | [ENCRYPTION_AT_REST.md](../ENCRYPTION_AT_REST.md) | Personal-data encryption and key rotation |
 | [FIREWALL.md](../FIREWALL.md) | Host firewall agent and the app firewall |
+| [CLOUDFLARE.md](../CLOUDFLARE.md) | Cloudflare Free in front of the site: what changes on the server and in AWS, runbook, rollback |
 | [SOC.md](../SOC.md) | The security operations console |
 | [RESTORE.md](../RESTORE.md) | Restoring from backup |
 | [TESTING_DATABASE.md](../TESTING_DATABASE.md) | Test database details |

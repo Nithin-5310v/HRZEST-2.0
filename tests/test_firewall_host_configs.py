@@ -9,8 +9,12 @@ libmodsecurity 3.0.12, OWASP CRS 4.30.0, fail2ban 1.0.2, ufw 0.36) and with
 `terraform validate` (AWS provider 6.x); see the PR description.
 """
 import importlib.util
+import ipaddress
+import os
 import pathlib
 import re
+import shutil
+import subprocess
 
 import pytest
 
@@ -182,7 +186,8 @@ class TestNginx:
 
 class TestScripts:
     SCRIPTS = [ROOT / "scripts" / "harden_host_firewall.sh", HH / "install_nginx_waf.sh",
-               HH / "install_fail2ban_web.sh", ROOT / "scripts" / "firewall_agent" / "install_firewall_agent.sh"]
+               HH / "install_fail2ban_web.sh", ROOT / "scripts" / "firewall_agent" / "install_firewall_agent.sh",
+               HH / "cloudflare" / "update_cloudflare_ips.sh", HH / "cloudflare" / "aws_sg_cloudflare.sh"]
 
     @pytest.mark.parametrize("path", SCRIPTS, ids=lambda p: p.name)
     def test_strict_mode_and_lf_endings(self, path):
@@ -202,3 +207,50 @@ class TestScripts:
         agent = _text(ROOT / "scripts" / "firewall_agent" / "hrzest_fw_agent.py")
         layers = set(re.findall(r'"layer": "(\w+)"', agent))
         assert layers and layers <= set(firewall_events.REPORTER_LAYERS)
+
+
+CF = HH / "cloudflare"
+
+
+def _cf_ranges(name):
+    lines = (CF / name).read_text(encoding="utf-8").splitlines()
+    return [ipaddress.ip_network(x.strip()) for x in lines if x.strip() and not x.startswith("#")]
+
+
+class TestCloudflareEdge:
+    """docs/CLOUDFLARE.md: the pinned ranges and the --cloudflare wiring."""
+
+    @pytest.mark.parametrize("name,family,least", [("ips-v4.txt", 4, 10), ("ips-v6.txt", 6, 3)])
+    def test_pinned_ranges_are_public_networks_of_one_family(self, name, family, least):
+        nets = _cf_ranges(name)
+        assert len(nets) >= least and len(set(nets)) == len(nets)
+        assert all(n.version == family and n.is_global and n.prefixlen >= 8 for n in nets)
+        assert b"\r\n" not in (CF / name).read_bytes()
+
+    def test_nginx_trusts_cf_connecting_ip_only_in_cloudflare_mode(self):
+        text = _text(HH / "install_nginx_waf.sh")
+        assert "--cloudflare) CLOUDFLARE=1" in text
+        assert "--cloudflare and --real-ip-from exclude each other" in text
+        updater = _text(CF / "update_cloudflare_ips.sh")
+        assert 'echo "real_ip_header CF-Connecting-IP;"' in updater
+        assert "real_ip_recursive" not in updater       # one hop: Cloudflare's peer address decides
+
+    def test_firewall_and_fail2ban_have_a_cloudflare_mode(self):
+        fw = _text(ROOT / "scripts" / "harden_host_firewall.sh")
+        assert "direct|edge|cloudflare)" in fw and 'WEB_LABEL="web from cloudflare"' in fw
+        f2b = _text(HH / "install_fail2ban_web.sh")
+        assert "cloudflare-token[cfzone=" in f2b
+        assert 'install -D -m 0600 "$TMP/cf" "$CF_JAIL"' in f2b    # the file holds the API token
+        assert "umask 077" in f2b
+
+    def test_security_group_script_refuses_to_apply_before_dns_moves(self):
+        text = _text(CF / "aws_sg_cloudflare.sh")
+        assert "cf-ray" in text and 'DRY="${DRY:-1}"' in text
+
+    @pytest.mark.skipif(os.name == "nt" or not shutil.which("bash"), reason="needs a POSIX bash")
+    def test_printed_realip_snippet_lists_every_range(self):
+        out = subprocess.run(["bash", str(CF / "update_cloudflare_ips.sh"), "--print-realip", str(CF)],
+                             capture_output=True, text=True, check=True).stdout
+        trusted = re.findall(r"^set_real_ip_from (\S+);$", out, re.M)
+        assert trusted == [str(n) for n in _cf_ranges("ips-v4.txt") + _cf_ranges("ips-v6.txt")]
+        assert out.rstrip().endswith("real_ip_header CF-Connecting-IP;")
