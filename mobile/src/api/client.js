@@ -500,6 +500,11 @@ export const unlockPayroll = (year, month) => client.post('/api/payroll/unlock',
 // React Native has no reliable blob/arraybuffer download path, but a plain
 // JSON response decodes cleanly with expo-file-system's base64 file write
 // (see src/utils/fileShare.js's shareBase64File).
+// The signed-in employee's own payslip as a PDF (base64 JSON, same reason as
+// fetchSalaryReportExport below); saved with shareBase64File.
+export const fetchMyPayslipPdf = (year, month) =>
+  client.get('/api/employee/payslip_pdf', { params: { year, month } });
+
 export const fetchSalaryReportExport = (year, month) =>
   client.get('/api/payroll/salary_report_export', { params: { year, month } });
 

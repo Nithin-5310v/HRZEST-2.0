@@ -27,7 +27,7 @@ from utils.csv_export import spreadsheet_safe
 from extensions import app_log, limiter, log_security_event
 from utils.auth import (
     admin_required, employee_required, api_required, enforce_ownership, role_required, api_role_required, require_access,
-    email_settings_step_up_valid, any_user_required, api_require_access,
+    email_settings_step_up_valid, any_user_required, api_require_access, employee_api_required,
 )
 from utils.helpers import (
     tpath, _audit, decrypt_pii, encrypt_pii, get_pending_counts, get_company_settings, company_today, coerce_datetime,
@@ -1428,6 +1428,30 @@ def download_payslip(emp_id, year, month):
     if session.get("admin_logged_in") and not isinstance(resp, tuple):
         audit_read("download_payslip", "payroll", f"{emp_id}:{year}-{month:02d}")
     return resp
+
+
+@payroll_bp.route("/api/employee/payslip_pdf")
+@employee_api_required
+@limiter.limit("20 per minute")
+def api_employee_payslip_pdf():
+    """The signed-in employee's own payslip PDF, for the mobile app's
+    Download PDF button. Always the token's own employee -- there's no
+    employee parameter to change. Base64 JSON, like the app's other
+    downloads: axios in React Native has no reliable binary download."""
+    import base64
+    emp_id = g.api_emp_id
+    today = company_today()
+    year = int_param(request.args.get("year") or today.year)
+    month = int_param(request.args.get("month") or today.month)
+    if not (1 <= month <= 12 and 2000 <= year <= 2100) or (year, month) > (today.year, today.month):
+        return jsonify({"ok": False, "msg": "Invalid month: choose this month or an earlier one."}), 400
+    error, model = _payslip_model(emp_id, year, month)
+    if error:
+        return jsonify({"ok": False, "msg": "Payslip not found: there's no payslip for that month."}), 404
+    pdf = payslip_doc.render_pdf(model)
+    audit_read("download_payslip", "payroll", f"{emp_id}:{year}-{month:02d}", via="app")
+    return jsonify({"ok": True, "filename": payslip_doc.filename(model),
+                    "pdf_base64": base64.b64encode(pdf).decode("ascii")})
 
 
 @payroll_bp.route("/api/payslip_emails")
