@@ -16,6 +16,11 @@
 #                          then logs, limits and bans the real client instead
 #                          of the load balancer. Never set it without the edge:
 #                          anyone could then pick their own address.
+#   --cloudflare           behind Cloudflare (docs/CLOUDFLARE.md): trust
+#                          CF-Connecting-IP from Cloudflare's ranges only
+#                          (cloudflare/ips-v4.txt, ips-v6.txt; refreshed weekly by
+#                          cloudflare/update_cloudflare_ips.sh). Only once DNS
+#                          points at Cloudflare.
 #   --no-site              leave the site file alone; install ModSecurity, the
 #                          snippets and the http-level file only, and print
 #                          the lines to add to your own site file
@@ -46,6 +51,8 @@ DOMAIN=""
 UPSTREAM="127.0.0.1:8000"
 ENGINE="On"
 REAL_IP_FROM=""
+CLOUDFLARE=0
+CF_STATE=/etc/hrzest/cloudflare
 INSTALL_SITE=1
 CRS_TARBALL=""
 SELFTEST=1
@@ -57,11 +64,12 @@ while [ $# -gt 0 ]; do
     --upstream) UPSTREAM="$2"; shift 2 ;;
     --engine) ENGINE="$2"; shift 2 ;;
     --real-ip-from) REAL_IP_FROM="$2"; shift 2 ;;
+    --cloudflare) CLOUDFLARE=1; shift ;;
     --no-site) INSTALL_SITE=0; shift ;;
     --crs-tarball) CRS_TARBALL="$2"; shift 2 ;;
     --no-selftest) SELFTEST=0; shift ;;
     --dry-run) DRY=1; shift ;;
-    -h|--help) sed -n '2,32p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,33p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -79,6 +87,7 @@ if [ -n "$REAL_IP_FROM" ]; then
     [[ "$c" =~ ^[0-9a-fA-F:.]+/[0-9]{1,3}$ ]] || die "--real-ip-from: not a CIDR: $c"
   done
 fi
+[ "$CLOUDFLARE" = 0 ] || [ -z "$REAL_IP_FROM" ] || die "--cloudflare and --real-ip-from exclude each other"
 [ "$DRY" = 1 ] || [ "$(id -u)" = 0 ] || die "run as root (or with --dry-run)"
 
 CERT_DIR="/etc/letsencrypt/live/$DOMAIN"
@@ -190,6 +199,16 @@ put "$SRC/nginx/hrzest-waf-http.conf" /etc/nginx/conf.d/hrzest-waf-http.conf
 put "$SRC/nginx/hrzest-tls.conf"      /etc/nginx/snippets/hrzest-tls.conf
 put "$SRC/nginx/hrzest-proxy.conf"    /etc/nginx/snippets/hrzest-proxy.conf
 
+if [ "$CLOUDFLARE" = 1 ]; then
+  # The server keeps its own copy of the ranges, which the weekly timer refreshes;
+  # the first run seeds it from the copy pinned in the repository.
+  if [ "$DRY" = 0 ] && [ ! -s "$CF_STATE/ips-v4.txt" ]; then
+    install -d -m 0755 "$CF_STATE"
+    install -m 0644 "$SRC/cloudflare/ips-v4.txt" "$SRC/cloudflare/ips-v6.txt" "$CF_STATE/"
+  fi
+  CF_DIR="$CF_STATE"; [ -s "$CF_DIR/ips-v4.txt" ] || CF_DIR="$SRC/cloudflare"
+  bash "$SRC/cloudflare/update_cloudflare_ips.sh" --print-realip "$CF_DIR" > "$TMP/hrzest-realip.conf"
+else
 {
   echo "# Written by install_nginx_waf.sh. Real client address behind the AWS edge."
   if [ -n "$REAL_IP_FROM" ]; then
@@ -201,6 +220,7 @@ put "$SRC/nginx/hrzest-proxy.conf"    /etc/nginx/snippets/hrzest-proxy.conf
     echo "# Direct mode (no load balancer): nothing to trust, the TCP peer is the client."
   fi
 } > "$TMP/hrzest-realip.conf"
+fi
 put "$TMP/hrzest-realip.conf" /etc/nginx/snippets/hrzest-realip.conf
 
 # OCSP stapling only when the certificate names a responder (Let's Encrypt

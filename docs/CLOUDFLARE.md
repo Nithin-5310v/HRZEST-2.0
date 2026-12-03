@@ -1,0 +1,145 @@
+# Cloudflare in front of hrzest.com (low-cost edge)
+
+Cloudflare's **Free** plan as the outer firewall layer, in place of the AWS load balancer + WAF in
+`infra/terraform/edge/` (about US$35-50 a month). It costs nothing and adds:
+
+* DDoS protection at Cloudflare's edge, with no traffic limit
+* Cloudflare's free managed WAF rules, Bot Fight Mode, a few custom rules and a rate-limit rule
+* the server's own address is no longer the way in: 80/443 accept only Cloudflare
+* one-click DNSSEC (OBS-03)
+
+The layers behind it stay as they are ([FIREWALL.md](FIREWALL.md)): the EC2 security group, ufw +
+nftables, nginx + ModSecurity (OWASP CRS) + rate limits, fail2ban and the app's own checks. Cloudflare
+only removes the floods and the obvious bots before they reach AWS.
+
+```text
+visitor ─▶ Cloudflare (DDoS, managed rules, bots, rate limit) ─▶ security group (Cloudflare only)
+        ─▶ ufw (Cloudflare only) ─▶ nginx + ModSecurity (real visitor IP from CF-Connecting-IP) ─▶ gunicorn
+```
+
+## What changes, and why each piece is needed
+
+| Piece | Why |
+|---|---|
+| `install_nginx_waf.sh --cloudflare` | nginx takes the visitor's address from `CF-Connecting-IP`, but only when the connection comes from a Cloudflare range. Without it ModSecurity, the rate limits, fail2ban, the app's bans and the SOC console would all see Cloudflare's addresses |
+| `harden_host_firewall.sh --mode cloudflare` | ufw lets 80/443 in only from Cloudflare's ranges |
+| `cloudflare/aws_sg_cloudflare.sh --apply` | the same in the EC2 security group. Refuses to run until the site answers through Cloudflare |
+| `install_fail2ban_web.sh --cloudflare` | a host-level ban cannot stop traffic that arrives from Cloudflare, so each ban is also sent to Cloudflare as an IP Access Rule |
+| `cloudflare/update_cloudflare_ips.sh --install-timer` | refreshes the ranges weekly; if Cloudflare adds one, the unit fails and says what to re-run |
+
+The ranges are pinned in `scripts/host-hardening/cloudflare/ips-v4.txt` and `ips-v6.txt`
+(from <https://www.cloudflare.com/ips/>).
+
+## Runbook
+
+Order matters. nginx and fail2ban learn about Cloudflare **before** the nameservers move: once
+Cloudflare forwards the traffic, an nginx that does not know about it sees Cloudflare's addresses,
+and a ban (fail2ban's or the app's) would then hit a Cloudflare address and every visitor behind it.
+Trusting `CF-Connecting-IP` from Cloudflare's ranges changes nothing for visitors who still connect
+directly. The firewall and the security group close **after** the move, or the site goes dark.
+
+### 1. Cloudflare account and zone
+
+1. Sign up at cloudflare.com, **Add a site** → `hrzest.com` → **Free** plan.
+2. Check the DNS records it imported against Hostinger's list, one by one:
+   * `A hrzest.com` and `A www` → the server's address, **Proxied** (orange cloud).
+   * **Mail records stay DNS only** (grey cloud). Mail is Microsoft 365: the MX record
+     (`…mail.protection.outlook.com`), the SPF TXT record (`include:spf.protection.outlook.com`), the
+     `selector1._domainkey` and `selector2._domainkey` CNAMEs (DKIM), `autodiscover` and, once added,
+     the `_dmarc` TXT record. A missing mail record stops mail; copy anything the import missed, and
+     compare with the full zone on Hostinger's DNS page (records on other names are not guessable).
+   * CAA records, if any, stay. Cloudflare adds its own certificate authorities for the edge
+     certificate by itself.
+3. Note the **Zone ID** (Overview page, right side).
+
+### 2. Cloudflare settings (before switching nameservers)
+
+* **SSL/TLS** → **Full (strict)**; Edge Certificates → Minimum TLS **1.2**, **Always Use HTTPS** on.
+  Leave Cloudflare's HSTS off: nginx already sends HSTS.
+* **Turn off anything that rewrites pages**, because the site's Content-Security-Policy blocks injected
+  scripts (and every blocked script is a CSP report): Scrape Shield → **Email Address Obfuscation off**;
+  Speed → **Rocket Loader off**.
+* **Security → Bots → Bot Fight Mode on.** Then watch the CSP reports for a day: if they show
+  `/cdn-cgi/challenge-platform/`, turn off **JavaScript detections** on the same page.
+* **Security → WAF → Custom rules** (the old AWS WAF's country rule, carried over):
+  `(ip.geoip.country in {"CU" "IR" "KP" "RU" "SY" "VE"})` → **Block**.
+* **Security → WAF → Rate limiting rules**: URI path contains `login`, more than 20 requests in
+  10 seconds from one IP → **Block** for 10 seconds. nginx's own login limits stay underneath.
+* **Caching**: leave the default (static files by extension only, never HTML or `/api/`).
+* **DNS → DNSSEC → Enable** after the nameservers have moved, then add the DS record at Hostinger.
+
+### 3. Server, before the switch (over SSH, from the repository on the server)
+
+```bash
+cd /home/ubuntu/apps/HRZEST
+# nginx: real visitor address from Cloudflare (re-runs the usual install, with backups and self-tests)
+sudo bash scripts/host-hardening/install_nginx_waf.sh --domain hrzest.com --cloudflare
+# fail2ban bans also go to Cloudflare. API token: My Profile → API Tokens → Create →
+# "Zone > Firewall Services > Edit" for hrzest.com only. read -s keeps it out of the shell history.
+read -rs CF_API_TOKEN; export CF_API_TOKEN; export CF_ZONE_ID=<zone id>
+sudo --preserve-env=CF_API_TOKEN,CF_ZONE_ID bash scripts/host-hardening/install_fail2ban_web.sh --cloudflare
+unset CF_API_TOKEN
+```
+
+If you used `--ignore` with `install_fail2ban_web.sh` before, pass it again.
+
+### 4. Switch the nameservers
+
+At Hostinger, replace the nameservers with the two Cloudflare shows. Wait until Cloudflare says the
+site is **Active**, then check: `curl -sI https://hrzest.com | grep -i cf-ray` prints a line.
+
+### 5. Server, after the switch
+
+```bash
+cd /home/ubuntu/apps/HRZEST
+# host firewall: 80/443 only from Cloudflare. Add the options you normally use (--ssh-from, --egress ...).
+sudo bash scripts/harden_host_firewall.sh --mode cloudflare --dry-run   # read it, then without --dry-run
+# weekly refresh of Cloudflare's ranges
+sudo bash scripts/host-hardening/cloudflare/update_cloudflare_ips.sh --install-timer
+```
+
+### 6. AWS security group (from a PC where the AWS CLI is signed in)
+
+```bash
+bash scripts/host-hardening/cloudflare/aws_sg_cloudflare.sh --group-id <sg-id> \
+     --region ap-south-2 --profile <profile>            # preview
+bash scripts/host-hardening/cloudflare/aws_sg_cloudflare.sh --group-id <sg-id> \
+     --region ap-south-2 --profile <profile> --apply
+```
+
+The SSH rule is not touched.
+
+### 7. Check
+
+* `curl -sI https://hrzest.com` shows `cf-ray` and `server: cloudflare`.
+* `curl -m 10 -kI https://<server-ip>/` from outside now times out.
+* The SOC console and `/var/log/nginx/hrzest-access.json` show real visitor addresses, not
+  Cloudflare's (`104.16.x`, `172.64.x`, `162.158.x` ...).
+* `curl "https://hrzest.com/?q=<script>alert(1)</script>"` → 403 from ModSecurity.
+* `sudo fail2ban-client status hrzest-modsec` lists the jail; after a test ban, Cloudflare →
+  Security → WAF → Tools shows the IP Access Rule.
+* The mobile app signs in and checks in (it calls `https://hrzest.com`; there is no certificate pinning).
+
+## Limits to know about
+
+* Cloudflare ends a request after **100 seconds** (error 524). Reports or exports that take longer
+  must run in the background.
+* Free-plan uploads are capped at **100 MB** per request (the app's limits are far lower).
+* Cloudflare decrypts the traffic to inspect it: list Cloudflare among the service providers on the
+  `/privacy` page.
+* Let's Encrypt renewals keep working through Cloudflare (HTTP-01 on port 80 is allowed from
+  Cloudflare's ranges). A Cloudflare Origin CA certificate would also do, but is trusted only by
+  Cloudflare.
+* A stop/start of the EC2 instance changes its public address unless it has an Elastic IP. Behind
+  Cloudflare that is only a DNS edit in Cloudflare (no visitor-side TTL), but SSH and scripts that use
+  the address change too.
+
+## Rollback
+
+1. Cloudflare → DNS: set the `A` and `www` records to **DNS only** (grey cloud). Traffic goes straight
+   to the server again within minutes.
+2. `aws_sg_cloudflare.sh ... --revert`, then `harden_host_firewall.sh --mode direct` (with your usual
+   options).
+3. `install_nginx_waf.sh --domain hrzest.com` (without `--cloudflare`) and
+   `install_fail2ban_web.sh` (without `--cloudflare`); delete
+   `/etc/fail2ban/jail.d/hrzest-web-cloudflare.local` and reload fail2ban.

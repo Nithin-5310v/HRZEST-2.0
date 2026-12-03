@@ -5,9 +5,13 @@
 #
 #   sudo bash scripts/harden_host_firewall.sh [options]
 #
-#   --mode direct|edge     direct (default): 80/443 open to the internet, as now.
+#   --mode direct|edge|cloudflare
+#                          direct (default): 80/443 open to the internet, as now.
 #                          edge: the AWS load balancer is in front
 #                          (infra/terraform/edge); 80/443 only from --web-from.
+#                          cloudflare: Cloudflare is in front (docs/CLOUDFLARE.md);
+#                          80/443 only from Cloudflare's ranges (the server's copy
+#                          in /etc/hrzest/cloudflare, else the one in the repository).
 #   --web-from CIDRS       edge mode: the VPC range(s) the load balancer uses
 #   --ssh-from CIDRS       allow SSH only from these ranges. Default: SSH stays
 #                          reachable (rate-limited) and the EC2 security group,
@@ -71,7 +75,7 @@ while [ $# -gt 0 ]; do
     --log-rate) LOG_RATE="$2"; shift 2 ;;
     --docker-guard) DOCKER_GUARD=1; shift ;;
     --dry-run) DRY=1; shift ;;
-    -h|--help) sed -n '2,49p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,51p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -83,11 +87,20 @@ run() { if [ "$DRY" = 1 ]; then echo "[dry-run] $*"; else "$@"; fi; }
 cidr_ok() { [[ "$1" =~ ^[0-9a-fA-F:.]+/[0-9]{1,3}$ ]]; }
 split_csv() { local IFS=','; read -r -a _out <<< "$1"; printf '%s\n' "${_out[@]}"; }
 
-case "$MODE" in direct|edge) ;; *) die "--mode must be direct or edge" ;; esac
+case "$MODE" in direct|edge|cloudflare) ;; *) die "--mode must be direct, edge or cloudflare" ;; esac
 case "$EGRESS" in open|restricted) ;; *) die "--egress must be open or restricted" ;; esac
 [[ "$LOG_RATE" =~ ^[0-9]+$ ]] && [ "$LOG_RATE" -ge 1 ] || die "--log-rate must be a positive number"
 if [ "$MODE" = edge ]; then
   [ -n "$WEB_FROM" ] || die "--mode edge needs --web-from (the VPC CIDR the load balancer connects from)"
+fi
+WEB_LABEL="web from load balancer"
+if [ "$MODE" = cloudflare ]; then
+  [ -z "$WEB_FROM" ] || die "--mode cloudflare takes its ranges from Cloudflare's lists, not --web-from"
+  CF_DIR=/etc/hrzest/cloudflare
+  [ -s "$CF_DIR/ips-v4.txt" ] || CF_DIR="$(cd "$(dirname "$0")" && pwd)/host-hardening/cloudflare"
+  WEB_FROM="$(cat "$CF_DIR/ips-v4.txt" "$CF_DIR/ips-v6.txt" | tr -d '\r' | sed -e 's/#.*//' -e 's/[[:space:]]//g' -e '/^$/d' | paste -sd, -)"
+  [ "$(split_csv "$WEB_FROM" | wc -l)" -ge 10 ] || die "too few Cloudflare ranges in $CF_DIR"
+  WEB_LABEL="web from cloudflare"
 fi
 for c in $(split_csv "$WEB_FROM") $(split_csv "$SSH_FROM"); do cidr_ok "$c" || die "not a CIDR: $c"; done
 for p in $(split_csv "$EGRESS_ALLOW"); do [[ "$p" =~ ^[0-9]{1,5}/(tcp|udp)$ ]] || die "--egress-allow entries look like 3100/tcp: $p"; done
@@ -139,7 +152,7 @@ if [ "$MODE" = direct ]; then
   desired+=("allow 443/tcp|https")
 else
   for c in $(split_csv "$WEB_FROM"); do
-    desired+=("allow from $c to any port 80,443 proto tcp|web from load balancer")
+    desired+=("allow from $c to any port 80,443 proto tcp|$WEB_LABEL")
   done
 fi
 if [ "$NO_SSH" = 0 ]; then

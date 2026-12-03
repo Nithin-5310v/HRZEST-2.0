@@ -7,6 +7,12 @@
 #
 #   --ignore CIDRS   comma-separated addresses never to ban (office egress IPs,
 #                    uptime monitors); the same list as WAF_NEVER_BAN_CIDRS
+#   --cloudflare     behind Cloudflare (docs/CLOUDFLARE.md): also send every
+#                    ban to Cloudflare as an IP Access Rule, because a
+#                    host-level ban cannot stop traffic that arrives from
+#                    Cloudflare. Needs CF_API_TOKEN (Zone > Firewall Services >
+#                    Edit) and CF_ZONE_ID in the environment; they go into a
+#                    root-only file, never onto the command line.
 #   --dry-run        print what would change, change nothing
 #
 # Each filter is checked against a sample log line before anything is
@@ -17,12 +23,14 @@ set -euo pipefail
 
 SRC="$(cd "$(dirname "$0")" && pwd)/fail2ban"
 IGNORE=""
+CLOUDFLARE=0
 DRY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --ignore) IGNORE="$2"; shift 2 ;;
+    --cloudflare) CLOUDFLARE=1; shift ;;
     --dry-run) DRY=1; shift ;;
-    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -37,6 +45,12 @@ if [ -n "$IGNORE" ]; then
   done
 fi
 [ "$DRY" = 1 ] || [ "$(id -u)" = 0 ] || die "run as root (or with --dry-run)"
+if [ "$CLOUDFLARE" = 1 ]; then
+  [[ "${CF_ZONE_ID:-}" =~ ^[0-9a-f]{32}$ ]] || die "--cloudflare needs CF_ZONE_ID (32 hex characters, the zone's Overview page)"
+  [[ "${CF_API_TOKEN:-}" =~ ^[A-Za-z0-9_-]{30,}$ ]] || die "--cloudflare needs CF_API_TOKEN (an API token with Zone > Firewall Services > Edit)"
+  [ "$DRY" = 1 ] || [ -f /etc/fail2ban/action.d/cloudflare-token.conf ] \
+    || die "this fail2ban has no cloudflare-token action (fail2ban 1.0 or later has it)"
+fi
 
 if ! command -v fail2ban-client >/dev/null 2>&1; then
   if [ "$DRY" = 1 ]; then echo "[dry-run] apt-get install -y fail2ban"
@@ -84,6 +98,25 @@ put "$SRC/filter-hrzest-modsec.conf"      /etc/fail2ban/filter.d/hrzest-modsec.c
 put "$SRC/filter-hrzest-nginx-limit.conf" /etc/fail2ban/filter.d/hrzest-nginx-limit.conf
 put "$SRC/filter-hrzest-nginx-auth.conf"  /etc/fail2ban/filter.d/hrzest-nginx-auth.conf
 put "$TMP/jail"                           /etc/fail2ban/jail.d/hrzest-web.local
+CF_JAIL=/etc/fail2ban/jail.d/hrzest-web-cloudflare.local
+if [ "$CLOUDFLARE" = 1 ]; then
+  if [ "$DRY" = 1 ]; then echo "[dry-run] write $CF_JAIL (root-only: it holds the API token)"
+  else
+    TOUCHED+=("$CF_JAIL")
+    if [ -e "$CF_JAIL" ]; then mkdir -p "$BACKUP$(dirname "$CF_JAIL")"; cp -a "$CF_JAIL" "$BACKUP$CF_JAIL"; fi
+    (
+      umask 077
+      echo "# Written by install_fail2ban_web.sh --cloudflare. Root-only: it holds an API token."
+      echo "# Behind Cloudflare a host-level ban cannot stop web traffic, so each ban"
+      echo "# also becomes a Cloudflare IP Access Rule (removed again at unban)."
+      for j in hrzest-modsec hrzest-nginx-limit hrzest-nginx-auth; do
+        printf '\n[%s]\naction = %%(action_)s\n         cloudflare-token[cfzone="%s", cftoken="%s"]\n' \
+          "$j" "$CF_ZONE_ID" "$CF_API_TOKEN"
+      done
+    ) > "$TMP/cf"
+    install -D -m 0600 "$TMP/cf" "$CF_JAIL"
+  fi
+fi
 [ "$DRY" = 1 ] && { echo "dry run: nothing changed."; exit 0; }
 
 # The jails read these files; fail2ban refuses to start a jail whose log is missing.
