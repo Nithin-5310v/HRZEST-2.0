@@ -87,7 +87,7 @@
       if (opts.notice.href) n.href = opts.notice.href;
       frag.appendChild(n);
     }
-    if (!messages.length && opts.emptyText) frag.appendChild(el('div', 'hz-system', opts.emptyText));
+    if (!messages.length && opts.emptyText) frag.appendChild(el('div', 'hz-empty', opts.emptyText));
 
     var prev = null;
     var lastDay = null;
@@ -149,9 +149,12 @@
     box.textContent = '';
   }
 
+  // The box grows with the text up to 120 px; only past that does it scroll
+  // (a one-line message showed a scrollbar otherwise).
   function autosize(input) {
     input.style.height = 'auto';
     input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+    input.classList.toggle('hz-scroll', input.scrollHeight > 120);
   }
 
   // Enter sends, Shift+Enter starts a new line; the box grows with the text.
