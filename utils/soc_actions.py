@@ -219,6 +219,89 @@ def unlock_account(tenant_id, identifier, reason, actor, actor_ip):
     return True, "Unlocked. They can sign in again now."
 
 
+# ── alert triage ─────────────────────────────────────────────────────
+TRIAGE_STATUSES = ("new", "acknowledged", "closed")
+MAX_TRIAGE_IDS = 200
+
+
+def triage_alerts(ids, status, note, actor, actor_ip):
+    """Set where alerts stand: new (undo), acknowledged (someone is on it) or
+    closed (handled). Only alerts can be triaged -- events matching the console's
+    alert rule. -> (ok, message, {"changed": n, "alerts_new": badge count})."""
+    from utils.soc_queries import ALERT_SQL, new_alert_count
+    if status not in TRIAGE_STATUSES:
+        return False, "Choose new, acknowledged or closed.", {}
+    if not isinstance(ids, list) or not ids or len(ids) > MAX_TRIAGE_IDS:
+        return False, f"Give 1-{MAX_TRIAGE_IDS} alert ids.", {}
+    if not all(isinstance(i, int) and not isinstance(i, bool) and 0 < i < 2 ** 62 for i in ids):
+        return False, "Alert ids must be whole numbers.", {}
+    clean = sorted(set(ids))
+    note = _text(note)[:240] or None
+    from utils.soc_db import read_cursor
+    with read_cursor("public") as cur:
+        cur.execute("SELECT id FROM public.security_events WHERE id = ANY(%s) AND " + ALERT_SQL, (clean,))  # nosec B608
+        alerts = [i for (i,) in cur.fetchall()]
+    if len(alerts) != len(clean):
+        return False, "Only alerts can be acknowledged or closed, and every id must exist.", {}
+    with write_cursor("att_master") as cur:
+        if status == "new":
+            cur.execute("DELETE FROM soc_alert_states WHERE event_id = ANY(%s)", (alerts,))
+        else:
+            cur.execute(
+                "INSERT INTO soc_alert_states (event_id, status, actor, note) SELECT unnest(%s::bigint[]), %s, %s, %s "
+                "ON CONFLICT (event_id) DO UPDATE SET status=EXCLUDED.status, actor=EXCLUDED.actor, "
+                "note=COALESCE(EXCLUDED.note, soc_alert_states.note), updated_at=CURRENT_TIMESTAMP",
+                (alerts, status, actor[:60], note))
+    action = {"new": "alert_reopened", "acknowledged": "alert_acknowledged", "closed": "alert_closed"}[status]
+    target = f"event:{alerts[0]}" if len(alerts) == 1 else f"{len(alerts)} alerts"
+    soc_auth.audit(actor, action, target=target,
+                   detail=((note + " | ") if note else "") + "ids " + ",".join(map(str, alerts[:40])), ip=actor_ip)
+    _invalidate()
+    return True, f"{len(alerts)} alert(s) {status if status != 'new' else 'reopened'}", \
+        {"changed": len(alerts), "alerts_new": new_alert_count()}
+
+
+# ERROR-level detections open a case; a rule that fires again while its case is
+# open adds a note there, at most once per AUTO_CASE_NOTE_MINUTES.
+AUTO_CASE_ACTOR = "system:detections"
+AUTO_CASE_NOTE_MINUTES = 10
+
+
+def cases_for_detections(findings):
+    """One open case per ERROR-level rule, so what pages on-call is also worked
+    and closed in Cases rather than only seen. -> number of cases opened."""
+    from utils import soc_taxonomy as tax
+    opened = 0
+    for f in findings or []:
+        if f.get("level") != "ERROR":
+            continue
+        label = tax.DETECTIONS.get(f["rule"], (f["rule"],))[0]
+        title = f"Detection: {label}"[:200]
+        detail = f"{f['description']} (key {f['key']})"[:5000]
+        with write_cursor("att_master") as cur:
+            # Workers run detections at the same time: one of them decides per rule.
+            cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("soc-auto-case:" + title,))
+            cur.execute("SELECT id, updated_at < NOW() - (%s * INTERVAL '1 minute') FROM soc_cases "
+                        "WHERE source_type='detection' AND created_by=%s AND title=%s "
+                        "AND status IN ('open','investigating','contained') ORDER BY id DESC LIMIT 1",
+                        (AUTO_CASE_NOTE_MINUTES, AUTO_CASE_ACTOR, title))
+            row = cur.fetchone()
+            if row:
+                if row[1]:
+                    cur.execute("INSERT INTO soc_case_notes (case_id, author, body) VALUES (%s,%s,%s)",
+                                (row[0], AUTO_CASE_ACTOR, "Fired again: " + detail))
+                    cur.execute("UPDATE soc_cases SET updated_at=NOW() WHERE id=%s", (row[0],))
+                continue
+            cur.execute("INSERT INTO soc_cases (title, severity, source_type, summary, created_by) "
+                        "VALUES (%s,'high','detection',%s,%s) RETURNING id", (title, detail, AUTO_CASE_ACTOR))
+            cid = cur.fetchone()[0]
+        opened += 1
+        soc_auth.audit(AUTO_CASE_ACTOR, "case_created", target=f"case:{cid}", detail=title)
+    if opened:
+        _invalidate()
+    return opened
+
+
 # ── cases ────────────────────────────────────────────────────────────
 def create_case(title, severity, source_type, source_event_id, summary, actor, actor_ip):
     title = _text(title)

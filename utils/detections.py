@@ -372,7 +372,7 @@ def evaluate(cursor, rule: Rule, scope_label: Optional[str] = None, emit=None):
         # rule supplied, falling back to the correlation key.
         extra.setdefault("identifier", str(key))
         emit(f"detection.{rule.name}", description, level=rule.level, **extra)
-        fired.append({"rule": rule.name, "key": full_key, "description": description})
+        fired.append({"rule": rule.name, "key": full_key, "description": description, "level": rule.level})
     return fired
 
 
@@ -439,6 +439,11 @@ def run_detections(emit=None):
                 tcur.close()
                 tdb.close()
         findings.extend(_guard(schema, _one))
+    # An ERROR-level detection pages on-call; it also opens a case, so it is worked
+    # and closed rather than just seen (utils/soc_actions.cases_for_detections).
+    if findings:
+        from utils import soc_actions
+        _guard("cases for detections", lambda: soc_actions.cases_for_detections(findings))
     return findings
 
 

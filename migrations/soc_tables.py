@@ -17,6 +17,9 @@ able to read or write these rows.
                   analyst session) cannot quietly rewrite their own trail.
   soc_ban_reviews addresses automated detections want banned, awaiting an
                   analyst's ban / dismiss / trust decision
+  soc_alert_states where each alert stands: acknowledged or closed, by whom and
+                  when. An alert with no row is new. Kept apart from
+                  security_events, which is append-only and hash-chained
 
 The trigger is a speed bump against the application role, not a defence
 against a database owner; for that, ship these rows off-box with the rest of
@@ -146,6 +149,17 @@ STATEMENTS = [
     )
     """,
     "CREATE INDEX IF NOT EXISTS idx_soc_ban_reviews_status ON soc_ban_reviews (status, last_seen DESC)",
+    # Alert triage (utils/soc_actions.triage_alerts): one row per alert someone has
+    # acknowledged or closed. No row = new.
+    """
+    CREATE TABLE IF NOT EXISTS soc_alert_states (
+        event_id    BIGINT       PRIMARY KEY,
+        status      VARCHAR(16)  NOT NULL CHECK (status IN ('acknowledged','closed')),
+        actor       VARCHAR(60)  NOT NULL,
+        note        VARCHAR(240),
+        updated_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
     # Block / allow decisions from every firewall layer (utils/firewall_events.py,
     # docs/FIREWALL.md): the AWS edge WAF, VPC flow logs, the host firewall,
     # nginx + ModSecurity, fail2ban and the app's own guards. One row per

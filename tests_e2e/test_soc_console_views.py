@@ -125,6 +125,7 @@ def soc(monkeypatch, db_conn, base_url):
         cur.execute("DELETE FROM att_master.soc_users WHERE email=%s", (EMAIL,))
         cur.execute("DELETE FROM att_master.tenants WHERE subdomain='e2e-co'")
         cur.execute("DELETE FROM att_master.soc_cases WHERE created_by='e2e'")
+        cur.execute("DELETE FROM att_master.soc_alert_states WHERE actor=%s", (EMAIL,))
         cur.execute("DELETE FROM att_master.soc_ban_reviews WHERE ip IN ('185.220.101.1', '45.33.32.156')")
         cur.execute("DELETE FROM public.banned_ips WHERE ip='45.33.32.156'")
         cur.execute("DELETE FROM att_master.http_minute_stats WHERE tenant='e2e-co'")
@@ -657,5 +658,37 @@ def test_a_view_whose_refresh_fails_stops_saying_live(browser, soc):
         expect(page.locator("#view")).to_contain_text("Right now")          # last good data stays on screen
         page.unroute(overview)
         expect(page.locator("#liveText")).to_contain_text("Live", timeout=25_000)
+    finally:
+        ctx.close()
+
+
+def test_an_alert_is_acknowledged_then_closed(browser, soc):
+    """Alerts -> New: Acknowledge takes the alert off the badge's count and shows
+    who has it; Close moves it out of "Not closed"."""
+    ctx = browser.new_context(viewport=VIEWPORTS["desktop"])
+    page = ctx.new_page()
+    try:
+        problems, _ = _watch(page, {"view": "alert-triage"})
+        _sign_in(page, soc)
+        badge = page.locator("#badge-alerts")
+        expect(badge).to_be_visible(timeout=10_000)
+        before = badge.inner_text()          # "99+" past 99: then only the list is checked
+        page.goto(soc["url"] + "/socperson#/alerts?triage=new")
+        row = page.locator("#view tbody tr").first
+        expect(row).to_contain_text("new", timeout=10_000)
+        label = row.locator("td").nth(3).inner_text().split("\n")[0]
+        row.get_by_role("button", name="Acknowledge").click()
+        expect(page.locator("#toasts")).to_contain_text("1 alert(s) acknowledged")
+        if before.isdigit():
+            expect(badge).to_have_text(str(int(before) - 1) if int(before) > 1 else "")
+        page.goto(soc["url"] + "/socperson#/alerts?triage=acknowledged")
+        mine = page.locator("#view tbody tr", has_text=label).first
+        expect(mine).to_contain_text("acknowledged")
+        expect(mine).to_contain_text(EMAIL)
+        mine.get_by_role("button", name="Close").click()
+        expect(page.locator("#toasts")).to_contain_text("closed")
+        page.goto(soc["url"] + "/socperson#/alerts?triage=closed")
+        expect(page.locator("#view tbody tr", has_text=label).first).to_contain_text("closed")
+        assert problems == [], "\n".join(problems)
     finally:
         ctx.close()
