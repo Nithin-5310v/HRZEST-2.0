@@ -14,7 +14,7 @@ import os
 import re
 import threading
 import urllib.parse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -23,6 +23,7 @@ from playwright.sync_api import expect
 from utils import ip_geo, soc_auth
 
 EMAIL = "e2e-soc-admin@example.invalid"
+LOCKED = "e2e_locked"           # a company admin the sign-in lockout is holding
 GEOIP_FIXTURES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests", "fixtures", "geoip")
 SHOTS = os.environ.get("SOC_AUDIT_SHOTS", "")
 
@@ -46,6 +47,7 @@ ROUTES = [
     ("cases", "#/cases"),
     ("response", "#/response"),
     ("response-signed-in", "#/response?tab=signedin"),
+    ("response-locked", "#/response?tab=locked"),
     ("banreview", "#/banreview"),
     ("tenants", "#/tenants"),
     ("fraud", "#/fraud"),
@@ -130,7 +132,15 @@ def soc(monkeypatch, db_conn, base_url):
         cur.execute("DELETE FROM att_master.health_snapshots WHERE host='e2e-seed'")
         cur.execute("DELETE FROM att_master.firewall_events WHERE source='e2e-host'")
         cur.execute("DELETE FROM att_master.firewall_sources WHERE source IN ('e2e-host', 'e2e-quiet-host')")
+        cur.execute("DELETE FROM public.login_attempts WHERE identifier=%s", (LOCKED,))
+        cur.execute("DELETE FROM public.known_login_ips WHERE identifier=%s", (LOCKED,))
+        cur.execute("DELETE FROM public.admin_users WHERE username=%s", (LOCKED,))
     clean()
+    # A company admin locked by wrong passwords (Response -> Locked accounts).
+    # locked_until is on the app's clock, as utils/auth.py writes it.
+    cur.execute("INSERT INTO public.admin_users (username, password, email) VALUES (%s, '!e2e', 'locked@e2e.invalid')", (LOCKED,))
+    cur.execute("INSERT INTO public.login_attempts (identifier, attempt_type, failed_count, last_attempt, locked_until) "
+                "VALUES (%s, 'admin', 4, NOW(), %s)", (LOCKED, datetime.now() + timedelta(minutes=12)))
     cur.execute("INSERT INTO att_master.tenants (company_name, subdomain, db_name, status) "
                 "VALUES ('E2E Co', 'e2e-co', %s, 'active')", (os.environ["DB_NAME"],))
     for et, level, ip, ident, path, tenant, ago, msg in SEED_EVENTS:
@@ -574,3 +584,56 @@ def test_filters_and_repeated_clicks_respond(browser, soc):
         assert problems == [], "\n".join(problems)
     finally:
         ctx.close()
+
+
+def test_a_locked_account_is_investigated_and_unlocked(browser, soc, db_conn):
+    """Response -> Locked accounts: the drawer shows where the failed sign-ins came
+    from and whether the account has signed in from there before; Unlock needs a
+    reason, asks once more, and takes the account off the list."""
+    from utils.auth import _mask_identifier
+    cur = db_conn.cursor()
+    for ip, times in (("45.33.32.156", 3), ("198.51.100.23", 1)):
+        for i in range(times):
+            cur.execute("INSERT INTO public.security_events (event_type, level, message, identifier, ip, path, method, "
+                        "tenant, extra_json, created_at) VALUES ('auth.failure', 'WARNING', 'Failed login attempt', %s, %s, "
+                        "'/api/login', 'POST', 'e2e-co', %s, NOW() - (%s * INTERVAL '1 minute'))",
+                        (_mask_identifier(LOCKED), ip, json.dumps({"attempt_type": "admin", "tenant": "e2e-co"}), 5 + i))
+    cur.execute("INSERT INTO public.known_login_ips (identifier, attempt_type, ip_address) VALUES (%s, 'admin', '198.51.100.23')",
+                (LOCKED,))
+    ctx = browser.new_context(viewport=VIEWPORTS["desktop"])
+    page = ctx.new_page()
+    try:
+        problems, _ = _watch(page, {"view": "locked-accounts"})
+        _sign_in(page, soc)
+        page.goto(soc["url"] + "/socperson#/response?tab=locked")
+        row = page.locator("#view tbody tr", has_text=LOCKED)
+        expect(row).to_contain_text("min left")
+        row.get_by_role("button", name="Investigate & unlock").click()
+
+        drawer = page.locator("#drawer")
+        expect(drawer).to_contain_text("Failed sign-ins in the last 7 days")
+        expect(drawer.locator("tbody tr").first).to_contain_text("45.33.32.156")       # most failures first
+        expect(drawer.locator("tbody tr", has_text="45.33.32.156")).to_contain_text("never")
+        expect(drawer.locator("tbody tr", has_text="198.51.100.23")).to_contain_text("yes")
+        if SHOTS:
+            page.screenshot(path=os.path.join(SHOTS, "desktop-locked-account-drawer.png"), full_page=True)
+
+        # No reason, no unlock: the form will not submit.
+        drawer.get_by_role("button", name="Unlock account").click()
+        assert drawer.locator("#unlockReason").evaluate("e => !e.validity.valid")
+        drawer.locator("#unlockReason").fill("Called them; failures from their usual office")
+        drawer.get_by_role("button", name="Unlock account").click()
+        page.locator(".soc-dialog").get_by_role("button", name="Unlock", exact=True).click()
+
+        expect(page.locator("#toasts")).to_contain_text(LOCKED + " unlocked")
+        expect(drawer).to_be_hidden()
+        expect(page.locator("#view")).not_to_contain_text(LOCKED)
+        cur.execute("SELECT COUNT(*) FROM public.login_attempts WHERE identifier=%s", (LOCKED,))
+        assert cur.fetchone()[0] == 0
+        cur.execute("SELECT target, detail FROM att_master.soc_audit_log WHERE action='unlock_account' ORDER BY id DESC LIMIT 1")
+        target, detail = cur.fetchone()
+        assert target == "e2e-co:" + LOCKED and detail.startswith("Called them; failures from their usual office | ")
+        assert problems == [], "\n".join(problems)
+    finally:
+        ctx.close()
+        cur.close()

@@ -50,6 +50,17 @@ if [ "$CLOUDFLARE" = 1 ]; then
   [[ "${CF_API_TOKEN:-}" =~ ^[A-Za-z0-9_-]{30,}$ ]] || die "--cloudflare needs CF_API_TOKEN (an API token with Zone > Firewall Services > Edit)"
   [ "$DRY" = 1 ] || [ -f /etc/fail2ban/action.d/cloudflare-token.conf ] \
     || die "this fail2ban has no cloudflare-token action (fail2ban 1.0 or later has it)"
+  command -v curl >/dev/null 2>&1 || die "--cloudflare needs curl (fail2ban's cloudflare-token action calls it)"
+  # Ask Cloudflare before saving the token. The stock action runs `curl -s` and
+  # ignores the answer, so a mistyped or doubly pasted token would sit in the
+  # jail file and every ban would fail without a trace. The header goes in on
+  # stdin, so the token never shows in the process list.
+  if [ "$DRY" = 0 ]; then
+    cf_reply="$(printf 'Authorization: Bearer %s\n' "$CF_API_TOKEN" \
+      | curl -s -m 20 -H @- "https://api.cloudflare.com/client/v4/zones/$CF_ZONE_ID/firewall/access_rules/rules?per_page=1" || true)"
+    grep -qE '"success": ?true' <<<"$cf_reply" \
+      || die "Cloudflare refused CF_API_TOKEN for zone $CF_ZONE_ID: it needs Zone > Firewall Services > Edit on this zone, and its IP filter must allow this server (paste it once: ${#CF_API_TOKEN} characters now)"
+  fi
 fi
 
 if ! command -v fail2ban-client >/dev/null 2>&1; then
@@ -109,9 +120,12 @@ if [ "$CLOUDFLARE" = 1 ]; then
       echo "# Written by install_fail2ban_web.sh --cloudflare. Root-only: it holds an API token."
       echo "# Behind Cloudflare a host-level ban cannot stop web traffic, so each ban"
       echo "# also becomes a Cloudflare IP Access Rule (removed again at unban)."
+      echo "# notes: the action's default label \"Fail2Ban <name>\" has a space, and its"
+      echo "# unban puts the label unencoded into a URL that curl refuses, so the rule"
+      echo "# would never be removed. A label without spaces keeps unban working."
       for j in hrzest-modsec hrzest-nginx-limit hrzest-nginx-auth; do
-        printf '\n[%s]\naction = %%(action_)s\n         cloudflare-token[cfzone="%s", cftoken="%s"]\n' \
-          "$j" "$CF_ZONE_ID" "$CF_API_TOKEN"
+        printf '\n[%s]\naction = %%(action_)s\n         cloudflare-token[cfzone="%s", cftoken="%s", notes="fail2ban-%s"]\n' \
+          "$j" "$CF_ZONE_ID" "$CF_API_TOKEN" "$j"
       done
     ) > "$TMP/cf"
     install -D -m 0600 "$TMP/cf" "$CF_JAIL"
@@ -129,15 +143,23 @@ if ! fail2ban-client -t >"$TMP/t.log" 2>&1; then
   restore
   die "fail2ban rejected the configuration; the previous files were put back"
 fi
-if [ -d /run/systemd/system ] && systemctl is-active --quiet fail2ban; then
-  systemctl reload fail2ban
-elif [ -d /run/systemd/system ]; then
-  systemctl enable --now fail2ban
+# Restart, not reload: a reload kept the running jails' old action list, so a
+# newly added cloudflare-token action never ran (seen 2026-12-03). Current bans
+# come back from fail2ban's database when it starts.
+if [ -d /run/systemd/system ]; then
+  systemctl enable --quiet fail2ban
+  systemctl restart fail2ban
 else
-  fail2ban-client reload >/dev/null 2>&1 || fail2ban-client start >/dev/null
+  fail2ban-client reload --restart >/dev/null 2>&1 || fail2ban-client start >/dev/null
 fi
+for _ in $(seq 15); do fail2ban-client ping >/dev/null 2>&1 && break; sleep 1; done
 sleep 2
 for j in hrzest-modsec hrzest-nginx-limit hrzest-nginx-auth; do
   fail2ban-client status "$j" >/dev/null 2>&1 && echo "jail $j: running" || echo "WARNING: jail $j is not running (fail2ban-client status $j)" >&2
+  if [ -f "$CF_JAIL" ]; then
+    fail2ban-client get "$j" actions 2>/dev/null | grep -q cloudflare-token \
+      && echo "jail $j: bans also go to Cloudflare" \
+      || echo "WARNING: jail $j does not run the cloudflare-token action" >&2
+  fi
 done
 echo "done."
