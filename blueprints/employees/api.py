@@ -3,8 +3,9 @@
 import os
 from database import get_db_connection, transaction
 from extensions import app_log, limiter
-from flask import jsonify, request
+from flask import g, jsonify, request
 from qr_generator import generate_qr
+from utils import employee_delete
 from utils.auth import (
     api_required, api_require_access, api_role_required, generate_password_hash, validate_new_password,
 )
@@ -287,34 +288,23 @@ def api_delete_employee(emp_id):
     of a silent, unaudited, non-atomic one."""
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
-    cursor.execute("SELECT face_image, qr_code FROM employees WHERE employee_id=%s", (emp_id,))
-    row = cursor.fetchone()
-    if not row:
-        cursor.close()
-        db.close()
-        return jsonify({"ok": False, "msg": "Employee not found"}), 404
     try:
         with transaction(db):
-            cursor.execute("DELETE FROM attendance WHERE employee_id=%s", (emp_id,))
-            cursor.execute("DELETE FROM salary_config WHERE employee_id=%s", (emp_id,))
-            cursor.execute("DELETE FROM leave_requests WHERE employee_id=%s", (emp_id,))
-            cursor.execute("DELETE FROM resignation_requests WHERE employee_id=%s", (emp_id,))
-            cursor.execute("DELETE FROM tickets WHERE employee_id=%s", (emp_id,))
-            cursor.execute("DELETE FROM employees WHERE employee_id=%s", (emp_id,))
+            result = employee_delete.delete_employee(cursor, emp_id, actor=getattr(g, "api_user", "") or "")
+    except employee_delete.HasAdministratorLogin:
+        return jsonify({"ok": False, "msg": f"'{emp_id}' has an Administrator login. Remove their "
+                                            "Administrator access first, then delete the employee."}), 409
     except Exception:
+        app_log.warning("api_delete_employee failed mid-transaction for %s, rolled back", emp_id, exc_info=True)
+        return jsonify({"ok": False, "msg": f"Failed to delete employee '{emp_id}'; no changes were made."}), 500
+    finally:
         cursor.close()
         db.close()
-        app_log.warning("api_delete_employee failed mid-transaction for %s, rolled back", emp_id)
-        return jsonify({"ok": False, "msg": f"Failed to delete employee '{emp_id}'; no changes were made."}), 500
-    for path in row:
-        if path and os.path.exists(path):
-            try:
-                os.remove(path)
-            except Exception as _e:
-                app_log.warning("Could not delete file %s: %s", path, _e)
-    cursor.close()
-    db.close()
-    _audit("delete_employee", "employees", emp_id, f"Employee {emp_id} permanently deleted (via API)")
+    if result is None:
+        return jsonify({"ok": False, "msg": "Employee not found"}), 404
+    files = employee_delete.remove_files(result["files"])
+    _audit("delete_employee", "employees", emp_id,
+           f"Employee {emp_id} permanently deleted via API ({result['rows']} rows, {files} files)")
     return jsonify({"ok": True, "msg": f"Employee '{emp_id}' deleted."})
 
 
