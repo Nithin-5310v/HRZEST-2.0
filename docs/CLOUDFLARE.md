@@ -56,11 +56,19 @@ directly. The firewall and the security group close **after** the move, or the s
 
 * **SSL/TLS** → **Full (strict)**; Edge Certificates → Minimum TLS **1.2**, **Always Use HTTPS** on.
   Leave Cloudflare's HSTS off: nginx already sends HSTS.
+* **SSL/TLS → Origin connection & post-quantum encryption**: leave both **Compliance requirements**
+  unticked. "Post-quantum hybrid" makes Cloudflare offer the server only post-quantum key exchange,
+  which the server's OpenSSL 3.0 does not have, so every request fails with **525** (seen 2026-12-04).
+  The page said "Failed to save settings" and still saved, so reload it and check the boxes.
 * **Turn off anything that rewrites pages**, because the site's Content-Security-Policy blocks injected
   scripts (and every blocked script is a CSP report): Scrape Shield → **Email Address Obfuscation off**;
-  Speed → **Rocket Loader off**.
-* **Security → Bots → Bot Fight Mode on.** Then watch the CSP reports for a day: if they show
-  `/cdn-cgi/challenge-platform/`, turn off **JavaScript detections** on the same page.
+  Speed → **Rocket Loader**, **Speed Brain** and **Cloudflare Fonts off**.
+* **Speed → Settings → Protocol Optimization: HTTP/3 (with QUIC) off**, 0-RTT off. Some networks
+  break QUIC (an office laptop got `ERR_QUIC_PROTOCOL_ERROR`); HTTP/2 is as fast for this site.
+* **Bot Fight Mode: left off.** On the Free plan nothing can be exempted from it, so it may challenge
+  the mobile app and Jenkins' `/healthz` deploy check. If you turn it on, test the app, a kiosk
+  check-in and a Jenkins deploy straight away, and watch the CSP reports for
+  `/cdn-cgi/challenge-platform/` (then turn off **JavaScript detections**).
 * **Security → WAF → Custom rules** (the old AWS WAF's country rule, carried over):
   `(ip.geoip.country in {"CU" "IR" "KP" "RU" "SY" "VE"})` → **Block**.
 * **Security → WAF → Rate limiting rules**: expression
@@ -70,7 +78,9 @@ directly. The firewall and the security group close **after** the move, or the s
   address, so a plain "contains login" would block busy offices. nginx's own login limits stay
   underneath.
 * **Caching**: leave the default (static files by extension only, never HTML or `/api/`).
-* **DNS → DNSSEC → Enable** after the nameservers have moved, then add the DS record at Hostinger.
+* **DNS → DNSSEC → Enable** two days after the nameservers have moved, then add the DS record at
+  Hostinger. Resolvers may keep the old nameservers for up to 48 hours; a DS record while some of them
+  still ask Hostinger (unsigned) makes the domain fail for their users.
 
 ### 3. Server, before the switch (over SSH, from the repository on the server)
 
@@ -108,10 +118,25 @@ that old label by hand.
 
 ### 4. Switch the nameservers
 
-At Hostinger, replace the nameservers with the two Cloudflare shows. Wait until Cloudflare says the
-site is **Active**, then check: `curl -sI https://hrzest.com | grep -i cf-ray` prints a line.
+At Hostinger, replace the nameservers with the two Cloudflare shows, and **clear the old ones**:
+Hostinger's form keeps them in its extra fields. Check the registry, which must list only Cloudflare's:
+`nslookup -type=ns hrzest.com a.gtld-servers.net`.
+
+The zone turns **Active** a few minutes **before** its edge certificate exists, and until then
+proxied names fail with a TLS handshake error (2026-12-04: Active 05:29 UTC, certificate 05:32). To
+skip that gap, just before the switch set `A hrzest.com` and `A www` to **DNS only** and add a
+proxied test record `A cf-check` → the server's address. Once `https://cf-check.hrzest.com` gets a
+Cloudflare certificate (a 526 there is fine: the server's certificate does not name it) and
+**SSL/TLS → Edge Certificates** shows the certificate Active, proxy `A`/`www` again and delete
+`cf-check`. Then check: `curl -sI https://hrzest.com | grep -i cf-ray` prints a line.
 
 ### 5. Server, after the switch
+
+First make sure nobody still reaches the server directly (old DNS caches): on the server,
+`ss -Htn state established '( sport = :443 )'` should show only Cloudflare addresses and
+127.0.0.1, and `https://hrzest.com/cdn-cgi/trace` in a customer office's browser shows Cloudflare's
+trace lines (`fl=`, `colo=`). An HRZEST "not found" page there means their DNS still points at the
+server: wait.
 
 ```bash
 cd /home/ubuntu/apps/HRZEST
@@ -136,6 +161,8 @@ The SSH rule is not touched.
 
 * `curl -sI https://hrzest.com` shows `cf-ray` and `server: cloudflare`.
 * `curl -m 10 -kI https://<server-ip>/` from outside now times out.
+* `sudo certbot renew --dry-run --cert-name hrzest.com` succeeds: Cloudflare passes
+  `http://…/.well-known/acme-challenge/` through to the server without redirecting it.
 * The SOC console and `/var/log/nginx/hrzest-access.json` show real visitor addresses, not
   Cloudflare's (`104.16.x`, `172.64.x`, `162.158.x` ...).
 * `curl "https://hrzest.com/?q=<script>alert(1)</script>"` → 403 from ModSecurity.
