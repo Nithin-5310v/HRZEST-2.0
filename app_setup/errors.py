@@ -14,7 +14,7 @@ import traceback as _traceback
 import utils.waf as waf
 from database import DatabaseUnavailable
 from extensions import app, app_log, log_security_event
-from flask import flash, jsonify, make_response, redirect, request
+from flask import flash, jsonify, make_response, redirect, request, session
 from utils.email_utils import get_admin_emails, get_email_config, send_email_async
 from utils.helpers import _error_page, _safe_referrer_redirect, wants_json_response
 from werkzeug.exceptions import HTTPException
@@ -78,7 +78,12 @@ def rate_limit_exceeded(e):
     rate ceiling. Logs every breach (feeds the same auto-ban counter WAF
     blocks use -- see utils/waf.py) instead of letting it pass through as a
     silent, unlogged 429."""
-    waf.record_breach_and_maybe_ban(request.remote_addr, "Repeated rate-limit breaches")
+    # A signed-in SOC analyst hitting the console's own limits (exports, Loki
+    # queries, log analysis) is not an attack: counting those toward a ban put the
+    # analyst's address in Ban review -- or, with SOC_AUTO_BAN, banned it and shut
+    # them out of the console. Same exemption as the WAF's (app_setup/security.py).
+    if not (request.path.startswith("/socperson/api/") and session.get("soc_uid")):
+        waf.record_breach_and_maybe_ban(request.remote_addr, "Repeated rate-limit breaches")
     log_security_event("ratelimit.exceeded", f"Rate limit exceeded: {getattr(e, 'description', '')}",
                        level="WARNING")
     from utils.firewall_events import record_app_block

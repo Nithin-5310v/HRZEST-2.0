@@ -109,6 +109,15 @@
       var d = new Date(t), p = function (n) { return (n < 10 ? '0' : '') + n; };
       return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
     },
+    // Hover text for a time: the same local time, to the second, with the zone it
+    // is in -- never the server's raw clock, which disagreed with the cell.
+    full: function (s) {
+      var t = fmt.time(s);
+      return t === '–' || isNaN(fmt.instant(s)) ? t : t + (fmt.zone ? ' ' + fmt.zone : '');
+    },
+    zone: (function () {
+      try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { return ''; }
+    }()),
     ago: function (s) {
       var t = fmt.instant(s);
       if (isNaN(t)) return '';
@@ -131,26 +140,35 @@
     return parts.length ? '?' + parts.join('&') : '';
   }
   function csrf() { var m = document.querySelector('meta[name="csrf-token"]'); return m ? m.content : ''; }
-  function request(method, url, payload, poll) {
+  // poll: a background refresh, which must not count as activity for the idle
+  // sign-out (X-SOC-Poll). shell: data for the page frame (pulse, badges, places,
+  // the session check), not for the view on screen -- its success must not make a
+  // view whose own refresh keeps failing look up to date.
+  function request(method, url, payload, poll, shell) {
     var init = { method: method, credentials: 'same-origin', headers: { 'Accept': 'application/json' } };
     if (payload instanceof FormData) init.body = payload;
     else if (payload !== undefined) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(payload); }
     if (method !== 'GET') init.headers['X-CSRF-Token'] = csrf();
     if (poll) init.headers['X-SOC-Poll'] = '1';
+    var view = current, track = method === 'GET' && !shell;
     return fetch(url, init).then(function (res) {
-      if (res.status === 401) { window.location.href = '/socperson/login'; throw new Error('Signed out'); }
+      if (res.status === 401) { window.location.href = '/socperson/login'; var out = new Error('Signed out'); out.signedOut = true; throw out; }
       var json = (res.headers.get('content-type') || '').indexOf('json') >= 0;
       return (json ? res.json() : Promise.resolve(null)).then(function (data) {
         if (!res.ok || (data && data.ok === false)) {
           var e = new Error((data && data.msg) || ('Request failed (' + res.status + ')')); e.status = res.status; throw e;
         }
         if (method === 'GET') SOC.lastSync = Date.now();
+        if (track) markView(view, url, true);
         return data;
       });
+    }).catch(function (err) {
+      if (track && !err.signedOut) markView(view, url, false);
+      throw err;
     });
   }
   SOC.api = {
-    get: function (u, q, poll) { return request('GET', u + qs(q), undefined, poll); },
+    get: function (u, q, poll, shell) { return request('GET', u + qs(q), undefined, poll, shell); },
     post: function (u, b) { return request('POST', u, b === undefined ? {} : b); },
     form: function (u, fd) { return request('POST', u, fd); },
     qs: qs
@@ -208,7 +226,7 @@
         });
       };
       // Sent as a poll: filling in locations is not the analyst doing something.
-      SOC.api.get('/socperson/api/geo', { ips: chunk.join(',') }, true).then(function (d) {
+      SOC.api.get('/socperson/api/geo', { ips: chunk.join(',') }, true, true).then(function (d) {
         if (!d.available) geo.off = true;
         settle(d.results);
       }, function () {
@@ -390,15 +408,50 @@
     window.Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
     config.options = config.options || {};
     config.options.maintainAspectRatio = false;
+    // A view that redraws itself (Overview every 15 s, a wall screen all day) left
+    // every earlier chart alive until the next navigation. Every view attaches its
+    // canvas before drawing on it, so a chart whose canvas has left the page is
+    // one an earlier redraw replaced.
+    SOC.charts = SOC.charts.filter(function (old) {
+      if (old.canvas && old.canvas.isConnected) return true;
+      try { old.destroy(); } catch (e) { /* already gone */ }
+      return false;
+    });
     var c = new window.Chart(canvas, config);
     SOC.charts.push(c);
     return c;
+  };
+  // Wraps a view's redraw so a slow one is never overlapped: a refresh asked for
+  // while one is running waits for it, then runs once. Overlapping requests each
+  // held a worker and a database connection, and an older answer that finished
+  // last painted over a newer one.
+  SOC.serial = function (fn) {
+    var running = false, again = false;
+    function run() {
+      if (running) { again = true; return; }
+      running = true; again = false;
+      Promise.resolve().then(fn).catch(function () { /* shown by the live tag */ }).then(function () {
+        running = false;
+        if (again) run();
+      });
+    }
+    return run;
   };
   function destroyCharts() { SOC.charts.forEach(function (c) { try { c.destroy(); } catch (e) { /* already gone */ } }); SOC.charts = []; }
 
   /* ---------- router ---------- */
   var current = null, viewRoot = document.getElementById('view');
   var liveSubs = { events: [], pulse: [] };
+  // The view on screen: when its own data last loaded, and which of its requests
+  // failed last time. The live tag reads this, not the pulse, so a view whose
+  // refresh keeps failing is never labelled live.
+  var viewHealth = { ok: 0, failing: {} };
+  function markView(view, url, ok) {
+    if (view !== current || !view) return;     // a late answer for a view already left
+    var key = url.split('?')[0];
+    if (ok) { viewHealth.ok = Date.now(); delete viewHealth.failing[key]; }
+    else viewHealth.failing[key] = true;
+  }
   function parseHash() {
     var raw = (location.hash || '#/overview').replace(/^#\/?/, '');
     var parts = raw.split('?'), params = {};
@@ -435,6 +488,7 @@
     // its polls and live-feed handlers onto it. Now its late writes land in a
     // detached box nobody sees, and its timers/subscriptions are refused.
     var me = current = { view: view, params: r.params };
+    viewHealth = { ok: 0, failing: {} };
     var alive = function () { return current === me; };
     var root = document.createElement('div');
     root.appendChild(SOC.skeleton());
@@ -499,7 +553,7 @@
     SOC.pulse = p;
   }
   SOC.refreshPulse = function (poll) {
-    return SOC.api.get('/socperson/api/pulse', null, poll).then(applyPulse).catch(function () { /* transient */ });
+    return SOC.api.get('/socperson/api/pulse', null, poll, true).then(applyPulse).catch(function () { /* transient */ });
   };
 
   /* ---------- live feed: Server-Sent Events from /socperson/api/stream ----------
@@ -546,7 +600,7 @@
       if (!stream || stream.readyState !== 2) return;          // 2 = CLOSED; otherwise it is reconnecting by itself
       stopStream();
       streamFailures += 1;
-      SOC.api.get('/socperson/api/me').then(function () {
+      SOC.api.get('/socperson/api/me', null, true, true).then(function () {
         setTimeout(startStream, Math.min(60000, 5000 * streamFailures));
       }).catch(function () { setTimeout(startStream, 60000); });
     };
@@ -559,13 +613,24 @@
       document.addEventListener(ev, function () { if (!warned) last = Date.now(); }, { passive: true });
     });
     document.getElementById('idleStay').addEventListener('click', function () {
-      SOC.api.get('/socperson/api/me').then(function () { warned = false; last = Date.now(); bar.hidden = true; });
+      SOC.api.get('/socperson/api/me', null, false, true).then(function () { warned = false; last = Date.now(); bar.hidden = true; });
     });
+    var leaving = false;
     setInterval(function () {
       var idle = (Date.now() - last) / 1000;
-      if (idle >= SOC.idle) { window.location.href = '/socperson/login'; }
+      if (idle >= SOC.idle) idleSignOut();
       else if (idle >= SOC.idle - 60) { warned = true; bar.hidden = false; }
     }, 5000);
+    // End the session on the server, then show the sign-in page. Only opening
+    // that page let a session the server still counted as fresh (its own clock
+    // started a moment later) bounce straight back into the console.
+    function idleSignOut() {
+      if (leaving) return;
+      leaving = true;
+      var done = function () { window.location.href = '/socperson/login'; };
+      fetch('/socperson/logout', { method: 'POST', credentials: 'same-origin', redirect: 'manual',
+        headers: { 'X-CSRF-Token': csrf(), 'X-SOC-Poll': '1' } }).then(done, done);
+    }
   }
 
   /* ---------- live indicator: how fresh is what is on screen ---------- */
@@ -573,15 +638,26 @@
   function liveWatch() {
     var tag = document.getElementById('liveTag'), txt = document.getElementById('liveText');
     if (!tag || !txt) return;
-    var zone = '';
-    try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { /* old browser */ }
-    tag.title = 'Updates on its own while this tab is open. Times are in your time zone' + (zone ? ' (' + zone + ')' : '') + '.';
+    var zone = fmt.zone;
+    var about = 'Updates on its own while this tab is open. Times are in your time zone' + (zone ? ' (' + zone + ')' : '') + '.';
+    var age = function (s) { return s < 5 ? 'just now' : s < 60 ? s + 's ago' : s < 3600 ? Math.floor(s / 60) + 'm ago' : Math.floor(s / 3600) + 'h ago'; };
     function tick() {
       if (!SOC.lastSync) return;
+      // A view whose own refresh failed is not live, however fresh the pulse is:
+      // its numbers are from its last good load (or never loaded).
+      var failing = Object.keys(viewHealth.failing).length > 0;
+      if (failing) {
+        tag.className = 'live stale';
+        txt.textContent = viewHealth.ok ? 'Refresh failed · data from ' + age(Math.round((Date.now() - viewHealth.ok) / 1000)) : 'Refresh failed';
+        tag.title = 'The latest refresh of this view failed; what is on screen is from its last successful load. ' +
+          'It keeps retrying. ' + about;
+        return;
+      }
       var s = Math.round((Date.now() - SOC.lastSync) / 1000);
       var stale = s > 90 || document.hidden;
       tag.className = 'live' + (stale ? ' stale' : '');
-      txt.textContent = (stale ? 'Updated ' : 'Live · updated ') + (s < 5 ? 'just now' : s < 60 ? s + 's ago' : Math.floor(s / 60) + 'm ago');
+      tag.title = about;
+      txt.textContent = (stale ? 'Updated ' : 'Live · updated ') + age(s);
     }
     setInterval(tick, 1000);
   }

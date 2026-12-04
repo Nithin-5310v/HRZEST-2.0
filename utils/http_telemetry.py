@@ -73,9 +73,16 @@ def _minute(ts):
     return datetime.datetime.fromtimestamp(int(ts // 60) * 60, tz=datetime.timezone.utc)
 
 
+# Any other method is stored as OTHER: the method is part of the row key, and a
+# client sending made-up methods (requests no route matches are counted too)
+# could otherwise add thousands of rows a minute, kept for weeks.
+_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
+
+
 def record(endpoint, method, status, tenant, duration_ms, now=None):
+    method = (method or "").upper()
     key = (_minute(time.time() if now is None else now), (endpoint or _NO_ROUTE)[:160],
-           (method or "")[:8], int(status), (tenant or "")[:63])
+           method if method in _METHODS else "OTHER", int(status), (tenant or "")[:63])
     ms = max(0.0, float(duration_ms))
     with _lock:
         entry = _pending.get(key)
@@ -115,19 +122,25 @@ def flush():
         batch, _pending = _pending, {}
     try:
         from psycopg2.extras import execute_values
-        from database import get_master_db
+        from database import get_master_db, transaction
         db = get_master_db()
-        cur = db.cursor()
         try:
-            if batch:
-                execute_values(cur, _UPSERT, [k + (v[0], v[1], v[2], v[3]) for k, v in batch.items()])
-            cur.execute(
-                "INSERT INTO http_telemetry_flushes (host, pid, flushed_at) VALUES (%s, %s, NOW()) "
-                "ON CONFLICT (host, pid) DO UPDATE SET flushed_at = EXCLUDED.flushed_at",
-                (socket.gethostname()[:64], os.getpid()))
-            db.commit()
+            # One transaction for the whole batch. Pooled connections autocommit and
+            # execute_values sends 100 rows per statement, so a failure part-way left
+            # the first pages saved -- and the except below put the WHOLE batch back,
+            # so those pages were counted a second time by the next flush.
+            with transaction(db):
+                cur = db.cursor()
+                try:
+                    if batch:
+                        execute_values(cur, _UPSERT, [k + (v[0], v[1], v[2], v[3]) for k, v in batch.items()])
+                    cur.execute(
+                        "INSERT INTO http_telemetry_flushes (host, pid, flushed_at) VALUES (%s, %s, NOW()) "
+                        "ON CONFLICT (host, pid) DO UPDATE SET flushed_at = EXCLUDED.flushed_at",
+                        (socket.gethostname()[:64], os.getpid()))
+                finally:
+                    cur.close()
         finally:
-            cur.close()
             db.close()
         return len(batch)
     except Exception as exc:
@@ -290,11 +303,14 @@ def traffic(hours=None):
             "ORDER BY SUM(hits) DESC, endpoint LIMIT 60",
             (hours,))
         endpoint_rows = cur.fetchall()
+        # Percentiles only for the routes listed above: unpacking every route's
+        # histogram over the whole window grew with the table, not with the page.
         cur.execute(
             "SELECT s.endpoint, s.method, u.i, SUM(u.n) "
             "FROM http_minute_stats s, unnest(s.buckets) WITH ORDINALITY AS u(n, i) "
-            "WHERE s." + window + " GROUP BY s.endpoint, s.method, u.i",
-            (hours,))
+            "WHERE s." + window + " AND (s.endpoint, s.method) IN (SELECT * FROM unnest(%s::text[], %s::text[])) "
+            "GROUP BY s.endpoint, s.method, u.i",
+            (hours, [r[0] for r in endpoint_rows], [r[1] for r in endpoint_rows]))
         endpoint_hist = cur.fetchall()
 
         cur.execute("SELECT status, SUM(hits) FROM http_minute_stats WHERE " + window +

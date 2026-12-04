@@ -1853,3 +1853,64 @@ class TestBrief:
         add_event(db_engine, "access.denied", ip=PUBLIC_IP)
         ev = c.get("/socperson/api/events", query_string={"event_type": "auth.failure,auth.mfa_failure"}).get_json()["events"]
         assert sorted(e["event_type"] for e in ev) == ["auth.failure", "auth.mfa_failure"]
+
+
+# ── review 2026-12-04 ──
+RANGE = "203.0.113.0/24"
+IN_RANGE = "203.0.113.77"
+
+
+@pytest.fixture
+def range_ban(db_engine):
+    cur = db_engine.cursor()
+    cur.execute("DELETE FROM public.banned_cidrs WHERE cidr = %s::cidr", (RANGE,))
+    cur.execute("INSERT INTO public.banned_cidrs (cidr, reason, banned_by) VALUES (%s::cidr, 'scanner range', 'soc:ann')",
+                (RANGE,))
+    db_engine.commit()
+    soc_queries.clear_cache()
+    yield
+    cur.execute("DELETE FROM public.banned_cidrs WHERE cidr = %s::cidr", (RANGE,))
+    db_engine.commit()
+    cur.close()
+
+
+class TestReviewFixes:
+    def test_range_bans_count_everywhere_the_response_view_counts_them(self, soc, db_engine, range_ban):
+        from utils import live_feed
+        c, _ = soc("ann", "analyst")
+        add_event(db_engine, "waf.sqli_blocked", "ERROR", ip=IN_RANGE)
+        total = c.get("/socperson/api/bans").get_json()["active_total"]
+        ov = c.get("/socperson/api/overview").get_json()
+        live_feed._kpi_cache.update(at=0.0, value=None)
+        assert ov["active_bans"] == total == live_feed.kpis()["blocked_ips"] >= 1
+        assert next(t for t in ov["top_ips"] if t["ip"] == IN_RANGE)["banned"] is True
+        # Lookup: banned through the range, and "Lift ban" lifts the range.
+        ban = c.get(f"/socperson/api/entity/ip/{IN_RANGE}").get_json()["entity"]["ban"]
+        assert (ban["range"], ban["reason"]) == (RANGE, "scanner range")
+        assert c.post("/socperson/api/bans/remove", json={"ip": ban["range"]}).status_code == 200
+        assert c.get(f"/socperson/api/entity/ip/{IN_RANGE}").get_json()["entity"]["ban"] is None
+
+    def test_a_company_list_that_cannot_be_read_is_reported_not_counted_as_zero(self, monkeypatch):
+        monkeypatch.setattr(soc_queries, "each_tenant", lambda fn: ([], [{"tenant": "slow-co", "error": "QueryCanceled"}]))
+        soc_queries.clear_cache()
+        assert soc_queries.overview(24)["active_bans_unread"] == 1
+
+    def test_platform_admin_mfa_failures_are_failed_logins(self, db_engine):
+        before = soc_queries.overview(24)["kpi"]["failed_logins"]
+        add_event(db_engine, "auth.platform_admin_mfa_failure", ip=PUBLIC_IP, identifier="ops@hrzest.example")
+        assert soc_queries.overview(24)["kpi"]["failed_logins"] == before + 1
+
+    def test_a_typed_address_is_banned_in_the_form_the_app_compares(self, soc, db_engine):
+        c, _ = soc("ann", "analyst")
+        r = c.post("/socperson/api/bans", json={"ip": "2001:DB8:0:0::A1", "reason": "spelling test", "minutes": 60})
+        assert r.status_code == 200
+        cur = db_engine.cursor()
+        cur.execute("SELECT ip FROM public.banned_ips WHERE ip ILIKE '2001:db8%%'")
+        assert [x for (x,) in cur.fetchall()] == ["2001:db8::a1"]
+        assert c.post("/socperson/api/bans/remove", json={"ip": "2001:db8:0:0:0:0:0:a1"}).status_code == 200
+        cur.close()
+
+    def test_your_own_address_in_another_spelling_is_still_yours(self, soc):
+        from utils import soc_actions
+        ok, msg = soc_actions.ban_ip("::ffff:45.33.32.200", "self test", 60, "ann", "45.33.32.200")
+        assert not ok and "connected from" in msg

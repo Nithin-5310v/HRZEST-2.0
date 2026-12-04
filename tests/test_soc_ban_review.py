@@ -195,3 +195,34 @@ class TestOverviewAccounts:
         names = [r["identifier"] for r in soc_queries.overview(24)["top_identifiers"]]
         assert "hr_alice" in names and "a.b@example.com" in names
         assert IP not in names and "2001:db8::7" not in names
+
+
+# ── review 2026-12-04: a decision on a banned address changes the ban too ──
+class TestDecisionsOnABannedAddress:
+    def _banned_review(self, soc):
+        c, _ = soc("ann", "analyst")
+        soc_ban_review.raise_review(IP, "honeypot", "Honeypot (/.env)", suggested_minutes=60)
+        r = c.post("/socperson/api/ban-reviews/decide", json={"ip": IP, "action": "ban", "minutes": 60})
+        assert r.status_code == 200
+        return c
+
+    @pytest.mark.parametrize("action, status", [("dismiss", "dismissed"), ("trust", "trusted")])
+    def test_dismiss_or_trust_lifts_the_ban(self, soc, db_engine, action, status):
+        c = self._banned_review(soc)
+        assert _banned(db_engine, IP) is not None
+        r = c.post("/socperson/api/ban-reviews/decide", json={"ip": IP, "action": action, "days": 0})
+        assert r.status_code == 200 and "ban lifted" in r.get_json()["message"]
+        assert _banned(db_engine, IP) is None
+        assert _row(db_engine, IP)[0] == status
+
+    def test_lifting_the_ban_elsewhere_settles_the_review(self, soc, db_engine):
+        c = self._banned_review(soc)
+        assert c.post("/socperson/api/bans/remove", json={"ip": IP}).status_code == 200
+        status, _, _, _, decided_by, _ = _row(db_engine, IP)
+        assert (status, decided_by) == ("dismissed", "ann")
+
+    def test_dismissing_an_unbanned_address_does_not_touch_bans(self, soc, db_engine):
+        c, _ = soc("ann", "analyst")
+        soc_ban_review.raise_review(IP, "waf", "WAF")
+        r = c.post("/socperson/api/ban-reviews/decide", json={"ip": IP, "action": "dismiss"})
+        assert r.status_code == 200 and r.get_json()["message"] == "dismissed"

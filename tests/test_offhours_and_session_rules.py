@@ -214,3 +214,33 @@ class TestPayrollOffHours:
         self._access(db_engine, "leave_approver", "approve_leave")
         fired, _ = _fire(db_engine, "payroll_off_hours", "public")
         assert "public:leave_approver" not in [f["key"] for f in fired]
+
+
+# ── review 2026-12-04: per company, and the newest address ──
+class TestSessionRulesPerCompany:
+    def _event(self, db_engine, event_type, identifier, ip, tenant, minutes_ago=0):
+        cur = db_engine.cursor()
+        cur.execute("INSERT INTO security_events (event_type, level, message, identifier, ip, tenant, created_at) "
+                    "VALUES (%s,'WARNING','t',%s,%s,%s, NOW() - (%s * INTERVAL '1 minute'))",
+                    (event_type, identifier, ip, tenant, minutes_ago))
+        cur.close()
+
+    def test_the_same_employee_id_in_four_companies_is_four_people(self, db_engine):
+        for i, company in enumerate(("acme", "globex", "initech", "umbrella")):
+            self._event(db_engine, "session.network_changed", "EMP_SHARED", f"198.51.100.{110 + i}", company)
+        fired, _ = _fire(db_engine, "session_network_hopping")
+        assert not [f for f in fired if "EMP_SHARED" in f["key"]]
+
+    def test_one_person_hopping_networks_is_keyed_by_company(self, db_engine):
+        for i in range(4):
+            self._event(db_engine, "session.network_changed", "EMP_HOP", f"198.51.100.{120 + i}", "acme")
+        fired, events = _fire(db_engine, "session_network_hopping")
+        assert "acme:EMP_HOP" in [f["key"] for f in fired]
+        assert any("EMP_HOP' at acme" in msg for _, msg, _ in events)
+
+    def test_browser_switch_reports_the_newest_address(self, db_engine):
+        self._event(db_engine, "session.browser_changed", "EMP_SWITCH", "198.51.100.99", "acme", minutes_ago=5)
+        self._event(db_engine, "session.browser_changed", "EMP_SWITCH", "198.51.100.100", "acme", minutes_ago=1)
+        fired, events = _fire(db_engine, "session_browser_switch")
+        [(_, msg, fields)] = [e for e in events if "EMP_SWITCH" in e[1]]
+        assert fields["ip"] == "198.51.100.100" and "latest from 198.51.100.100" in msg

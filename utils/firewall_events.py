@@ -454,6 +454,39 @@ def _hidden_networks():
 _GENUINE = "(src_ip IS NULL OR NOT (src_ip::inet <<= ANY(%s::inet[])))"
 
 
+def layer_coverage(layer, reporters, counts):
+    """Whether anything is reporting `layer`, so the console can tell "nothing was
+    blocked" from "nothing is watching". -> {"state", "detail"}, state one of:
+      ok     the app itself, a reporter that read the layer successfully, or
+             decisions from it in the window
+      error  a reporting agent tried the layer and failed (its error in detail)
+      stale  only agents that have stopped reporting cover it
+      none   nothing reports it (no agent, or an agent without that source)
+    A zero on a layer in any state but ok is not a reassuring zero."""
+    if layer == "app":
+        return {"state": "ok", "detail": None}
+    failed, stale = [], []
+    for r in reporters:
+        seen = ((r.get("status") or {}).get("layers") or {})
+        state = seen.get(layer) if isinstance(seen, dict) else None
+        if not isinstance(state, dict):
+            continue
+        if r["stale"]:
+            stale.append(r["source"])
+        elif state.get("ok"):
+            return {"state": "ok", "detail": None}
+        else:
+            failed.append(f"{r['source']}: {str(state.get('error') or 'failed')[:160]}")
+    # A count from earlier in the window doesn't make a failing or silent layer fine.
+    if failed:
+        return {"state": "error", "detail": "; ".join(failed)[:400]}
+    if stale:
+        return {"state": "stale", "detail": ", ".join(stale)[:200]}
+    if any(counts.values()):
+        return {"state": "ok", "detail": None}
+    return {"state": "none", "detail": None}
+
+
 def overview(hours=24):
     """Per-layer counts, the busiest blocked sources and rules, an hourly
     timeline and each reporter's heartbeat, over the last `hours`."""
@@ -503,7 +536,8 @@ def overview(hours=24):
                               "status": status if isinstance(status, dict) else None})
     return {
         "hours": hours,
-        "layers": [{"layer": name, **counts} for name, counts in layers.items()],
+        "layers": [{"layer": name, **counts, "coverage": layer_coverage(name, reporters, counts)}
+                   for name, counts in layers.items()],
         "timeline": timeline,
         "top_sources": top_sources,
         "top_rules": top_rules,

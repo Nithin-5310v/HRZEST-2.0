@@ -21,7 +21,7 @@
     return s;
   };
   const field = (label, control, id) => h('div', { class: 'field' }, h('label', { for: id }, label), control);
-  const when = (ts) => ts ? h('span', { title: ts }, fmt.time(ts), h('div', { class: 'note' }, fmt.ago(ts))) : null;
+  const when = (ts) => ts ? h('span', { title: fmt.full(ts) }, fmt.time(ts), h('div', { class: 'note' }, fmt.ago(ts))) : null;
   const minutesLabel = (m) => {
     if (m == null) return 'Until lifted';
     const hit = BAN_DURATIONS.find(([v]) => Number(v) === Number(m));
@@ -37,7 +37,7 @@
 
   /* pending count on the nav item; the shared pulse doesn't carry it */
   function updateBadge() {
-    return api.get('/socperson/api/ban-reviews', { status: 'pending' }, true).then((d) => {
+    return api.get('/socperson/api/ban-reviews', { status: 'pending' }, true, true).then((d) => {
       const b = document.getElementById('badge-banreview');
       if (!b) return;
       const n = (d.counts && d.counts.pending) || 0;
@@ -57,8 +57,8 @@
     const submit = h('button', { class: 'btn danger', type: 'submit' }, 'Ban address');
     const HELP = {
       ban: 'Every visitor from this address is refused until the ban ends. If this is a shared office or mobile-network address, real users behind it are blocked too.',
-      dismiss: 'False positive: nothing is blocked. A later detection from this address opens a new review.',
-      trust: 'Known-good address (customer office, authorised scanner). Later detections only add to its hit count until the trust ends. Attack requests themselves are still rejected by the WAF.'
+      dismiss: 'False positive: nothing is blocked, and a ban on this address is lifted. A later detection from this address opens a new review.',
+      trust: 'Known-good address (customer office, authorised scanner). A ban on it is lifted, and later detections only add to its hit count until the trust ends. Attack requests themselves are still rejected by the WAF.'
     };
     const LABEL = { ban: 'Ban address', dismiss: 'Dismiss', trust: 'Trust address' };
     const setAction = (a) => {
@@ -76,7 +76,7 @@
           : 'Dismiss the review for ' + r.ip + '?';
       if (!(await SOC.confirm(q, { okText: LABEL[action], danger: action === 'ban' }))) return;
       api.post('/socperson/api/ban-reviews/decide', { ip: r.ip, action, minutes: Number(dur.value), days: Number(days.value), note: note.value })
-        .then(() => { SOC.toast(r.ip + ': ' + LABEL[action].toLowerCase() + ' done', 'good'); SOC.drawer.close(); updateBadge(); SOC.refreshPulse(); if (done) done(); })
+        .then((res) => { SOC.toast(r.ip + ': ' + ((res && res.message) || LABEL[action].toLowerCase() + ' done'), 'good'); SOC.drawer.close(); updateBadge(); SOC.refreshPulse(); if (done) done(); })
         .catch((err) => SOC.toast(err.message, 'bad'));
     } },
       SOC.kv([

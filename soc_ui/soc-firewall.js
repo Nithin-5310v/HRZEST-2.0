@@ -18,6 +18,9 @@
     ['fail2ban', 'fail2ban', 'Host-level bans from repeated offences'],
     ['app', 'App', 'IP/range bans, WAF signatures, scanners, rate limits']
   ];
+  // With Cloudflare in front (docs/CLOUDFLARE.md) the edge is Cloudflare, whose
+  // blocks never reach this console: only the AWS WAF is read by the agent.
+  const EDGE_NOTE = '. Cloudflare\'s blocks are not fed in';
   const LAYER_LABEL = Object.fromEntries(LAYERS.map(([k, l]) => [k, l]));
   const LAYER_COLOR = { edge: '--critical', network: '--info', host: '--medium', proxy: '--high', fail2ban: '--low', app: '--accent' };
   const ACTION_CLS = { block: 'bad', ban: 'bad', challenge: 'sev-medium', count: 'plain', allow: 'ok', unban: 'plain' };
@@ -28,7 +31,7 @@
     options.forEach(([v, l]) => s.appendChild(h('option', { value: v, selected: String(v) === String(value) }, l)));
     return s;
   };
-  const whenShort = (ts) => ts ? h('span', { class: 'when', title: fmt.time(ts) }, fmt.ago(ts)) : null;
+  const whenShort = (ts) => ts ? h('span', { class: 'when', title: fmt.full(ts) }, fmt.ago(ts)) : null;
   const blocked = (c) => (c.block || 0) + (c.ban || 0) + (c.challenge || 0);
 
   function reporterStatus(r) {
@@ -94,10 +97,12 @@
       const action = ['block', 'allow', 'count', 'challenge', 'ban', 'unban'].includes(p.action) ? p.action : '';
       const ip = typeof p.ip === 'string' ? p.ip : '';
 
-      const draw = async () => {
+      const draw = async (initial) => {
+        // Refreshes are background requests (X-SOC-Poll): without the flag this
+        // view's 30 s refresh counted as activity and the idle sign-out never came.
         const [o, ev] = await Promise.all([
-          api.get('/socperson/api/firewall', { hours }),
-          api.get('/socperson/api/firewall/events', { hours, layer, action, ip })
+          api.get('/socperson/api/firewall', { hours }, !initial),
+          api.get('/socperson/api/firewall/events', { hours, layer, action, ip }, !initial)
         ]);
         const frag = h('div');
 
@@ -114,10 +119,23 @@
           frag.appendChild(h('p', { class: 'note' }, 'Left out: ' + fmt.n(o.excluded.internal) + ' decisions about the server’s own or private addresses, ' + fmt.n(o.excluded.test) + ' about your test addresses (SOC_TEST_CIDRS).'));
         }
 
+        // Green only when something is actually watching the layer: a layer nothing
+        // reports showed "0" in green, like a layer that blocked nothing.
         frag.appendChild(h('div', { class: 'grid kpis' }, LAYERS.map(([k, label, desc]) => {
           const c = o.layers.find((x) => x.layer === k) || {};
-          const sub = (c.allow ? fmt.n(c.allow) + ' allowed · ' : '') + (c.count ? fmt.n(c.count) + ' counted · ' : '') + desc;
-          return SOC.kpi(label, fmt.n(blocked(c)), sub, blocked(c) ? 'medium' : 'ok', '#/firewall' + SOC.api.qs({ hours, layer: k }), 'response');
+          const cov = c.coverage || { state: 'ok' };
+          const href = '#/firewall' + SOC.api.qs({ hours, layer: k });
+          if (cov.state === 'none') {
+            return SOC.kpi(label, '–', 'Not reported: nothing sends this layer to the console' + (k === 'edge' ? EDGE_NOTE : '') + ' · ' + desc, 'info', href, 'response');
+          }
+          const counts = (c.allow ? fmt.n(c.allow) + ' allowed · ' : '') + (c.count ? fmt.n(c.count) + ' counted · ' : '');
+          if (cov.state === 'error') {
+            return SOC.kpi(label, fmt.n(blocked(c)), 'Reading failed: ' + (cov.detail || 'unknown error') + ' · ' + counts + desc, 'high', href, 'response');
+          }
+          if (cov.state === 'stale') {
+            return SOC.kpi(label, fmt.n(blocked(c)), 'Not reporting (' + (cov.detail || 'agent') + ' stopped) · ' + counts + desc, 'medium', href, 'response');
+          }
+          return SOC.kpi(label, fmt.n(blocked(c)), counts + desc, blocked(c) ? 'medium' : 'ok', href, 'response');
         })));
 
         const canvas = h('canvas', { role: 'img', 'aria-label': 'Blocked requests over time by layer' });
@@ -176,8 +194,9 @@
           });
         }
       };
-      await draw();
-      ctl.poll(() => { if (!SOC.drawer.isOpen()) draw().catch(() => {}); }, 30000);
+      await draw(true);
+      const refresh = SOC.serial(() => draw(false));
+      ctl.poll(() => { if (!SOC.drawer.isOpen()) refresh(); }, 30000);
     }
   });
 })();

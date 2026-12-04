@@ -4,6 +4,8 @@ Each test seeds exactly the telemetry that should (or should not) trip a
 rule, runs the real SQL against the real tables, and inspects what would be
 emitted. `emit` is injected so no alert is actually dispatched.
 """
+import json
+
 import pytest
 
 from utils import detections as det
@@ -233,3 +235,54 @@ class TestEngine:
         monkeypatch.setenv("DETECT_SHARED_DEVICE_EMPLOYEES", "2")
         rules = {r.name: r for r in det._rules()}
         assert rules["shared_device"].params() == (2,)
+
+
+# ── review 2026-12-04 ──
+def _failure(cur, masked, account_key, ip):
+    cur.execute(
+        "INSERT INTO security_events (event_type, level, message, identifier, ip, extra_json) "
+        "VALUES ('auth.failure','WARNING','t',%s,%s,%s)",
+        (masked, ip, json.dumps({"attempt_type": "admin", "account_key": account_key})))
+
+
+class TestReviewFixes:
+    def test_people_who_share_a_masked_name_are_not_one_account_under_attack(self, db_engine, sink):
+        """auth.failure stores 'j***@gmail.com' for every j...@gmail.com. Five of them
+        mistyping from home used to page as one account attacked from five addresses."""
+        cur = db_engine.cursor()
+        for i in range(5):
+            _failure(cur, "j***@gmail.com", f"{i:016x}", f"198.51.100.{60 + i}")
+        assert "distributed_bruteforce" not in [f["rule"] for f in _run(db_engine, sink)]
+
+    def test_one_account_attacked_from_many_addresses_still_fires(self, db_engine, sink):
+        cur = db_engine.cursor()
+        for i in range(5):
+            _failure(cur, "j***@gmail.com", "aaaaaaaaaaaaaaaa", f"198.51.100.{70 + i}")
+        out = [f for f in _run(db_engine, sink) if f["rule"] == "distributed_bruteforce"]
+        assert len(out) == 1 and "j***@gmail.com" in out[0]["description"]
+
+    def test_stuffing_counts_accounts_by_fingerprint(self, db_engine, sink):
+        cur = db_engine.cursor()
+        for i in range(6):                     # six people, one masked name, one source
+            _failure(cur, "j***@gmail.com", f"{i:016x}", "198.51.100.80")
+            _failure(cur, "j***@gmail.com", f"{i:016x}", "198.51.100.80")
+        assert "credential_stuffing" in [f["rule"] for f in _run(db_engine, sink)]
+
+    def test_recon_then_probe_counts_each_follow_up_once(self, db_engine, sink):
+        cur = db_engine.cursor()
+        for _ in range(3):
+            _event(cur, "secops.honeypot_triggered", ip="198.51.100.90")
+        _event(cur, "waf.auto_ban", ip="198.51.100.90", level="ERROR")     # housekeeping, not a probe
+        _event(cur, "waf.sqli_blocked", ip="198.51.100.90", level="ERROR", n=2)
+        out = [f for f in _run(db_engine, sink) if f["rule"] == "recon_then_probe"]
+        assert len(out) == 1 and "(2 follow-up events)" in out[0]["description"]
+
+    def test_a_honeypot_hit_alone_does_not_count_as_a_probe(self, db_engine, sink):
+        cur = db_engine.cursor()
+        _event(cur, "secops.honeypot_triggered", ip="198.51.100.91")
+        _event(cur, "waf.auto_ban", ip="198.51.100.91", level="ERROR")
+        assert "recon_then_probe" not in [f["rule"] for f in _run(db_engine, sink)]
+
+    def test_sensitive_change_cooldown_outlasts_its_window(self):
+        rule = next(r for r in det.RULES if r.name == "sensitive_admin_change")
+        assert rule.cooldown_minutes > 10

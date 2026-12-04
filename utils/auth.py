@@ -419,6 +419,26 @@ def _mask_identifier(identifier: str) -> str:
     return identifier[:2] + "*" * (len(identifier) - 3) + identifier[-1]
 
 
+def _account_key(identifier: str):
+    """A keyed fingerprint of the account a sign-in was for, logged next to the
+    masked name. The masked form is shared ("j***@gmail.com" is every
+    j...@gmail.com), so the SOC's rules grouped different people as one account
+    under attack (utils/detections.py). An HMAC with the app secret tells
+    accounts apart without the name reaching the logs, and can't be reversed by
+    hashing guesses without that secret. None outside an app context."""
+    import hmac
+    if not identifier:
+        return None
+    try:
+        key = current_app.secret_key
+    except RuntimeError:
+        return None
+    if not key:
+        return None
+    key = key.encode() if isinstance(key, str) else key
+    return hmac.new(key, b"login-account:" + identifier.strip().lower().encode(), hashlib.sha256).hexdigest()[:16]
+
+
 def _get_failed_count(identifier: str, attempt_type: str = "admin") -> int:
     """Synchronous read of the current failed-attempt count -- used only to
     decide whether to render the CAPTCHA widget for the *next* attempt.
@@ -499,6 +519,7 @@ def _record_login_failure(identifier: str, attempt_type: str = "admin"):
     log_security_event(
         "auth.failure", "Failed login attempt", level="WARNING",
         identifier=_mask_identifier(identifier), attempt_type=attempt_type,
+        account_key=_account_key(identifier),
     )
     enqueue_write(_record_login_failure_db, identifier, attempt_type)
 

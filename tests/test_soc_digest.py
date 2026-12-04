@@ -126,3 +126,31 @@ class TestSending:
         kw = {k.arg: k.value for k in calls[0].keywords}
         assert ast.unparse(kw["func"]).startswith("_scheduled_job(")
         assert kw["trigger"].value == "cron" and ast.unparse(kw["hour"]) == "digest_hour()"
+
+
+# ── review 2026-12-04 ──
+class TestReviewFixes:
+    def test_detection_totals_are_not_capped_by_the_list(self, db_engine, monkeypatch):
+        """Counted from the Detections list, which holds the newest 200: on a busy day
+        the per-rule totals stopped at 200."""
+        from utils import soc_queries
+        for _ in range(3):
+            add_event(db_engine, "detection.credential_stuffing", "ERROR", ip=PUBLIC_IP)
+        monkeypatch.setattr(soc_queries, "detections", lambda hours=72: {"events": []})    # not used any more
+        label = tax.DETECTIONS["credential_stuffing"][0]
+        assert dict(soc_digest.build()["detections"])[label] == 3
+
+    def test_the_subject_counts_alerts_like_the_console(self, db_engine):
+        add_event(db_engine, "detection.mass_export", "WARNING", identifier="hr@acme.example")
+        subject, _ = soc_digest.render(soc_digest.build())
+        assert "1 alert(s)" in subject
+
+    def test_the_oldest_wait_is_over_every_pending_review(self, db_engine):
+        """It was the oldest of the 200 most recently seen reviews the list returns."""
+        from utils import soc_ban_review
+        _insert_review(db_engine, PUBLIC_IP, days_ago=6)
+        _insert_review(db_engine, OTHER_IP, days_ago=1)
+        newest_only = soc_ban_review.list_reviews("pending", limit=1)
+        assert [r["ip"] for r in newest_only["reviews"]] != [PUBLIC_IP]
+        assert newest_only["oldest_pending"] is not None
+        assert soc_digest.build()["pending_oldest"] == "6 days"
