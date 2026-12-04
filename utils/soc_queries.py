@@ -1376,7 +1376,7 @@ def _firewall_check(add):
     if not firewall_events.secret():
         add("firewall", title, "warn",
             "FIREWALL_AGENT_SECRET is not set (or shorter than 32 characters): the host firewall, ModSecurity, "
-            "fail2ban and the AWS edge cannot report here or receive the ban list.", fix)
+            "fail2ban and the edge (Cloudflare or the AWS WAF) cannot report here or receive the ban list.", fix)
         return
     try:
         with read_cursor("att_master") as cur:

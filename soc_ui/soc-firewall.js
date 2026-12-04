@@ -1,7 +1,7 @@
 /* SOC console -- "Firewall" view (utils/firewall_events.py, docs/FIREWALL.md).
  *
- * Block / allow decisions from every layer in one place: the AWS edge WAF,
- * VPC flow logs, the host firewall, nginx + ModSecurity, fail2ban and the
+ * Block / allow decisions from every layer in one place: the edge (Cloudflare,
+ * or the AWS WAF), VPC flow logs, the host firewall, nginx + ModSecurity, fail2ban and the
  * app's own guards. Each reporter's heartbeat is shown, so a layer that has
  * gone quiet reads as "not reporting", never as a reassuring zero.
  * Same rule as the rest of the console: recorded values (paths, rule
@@ -11,16 +11,16 @@
   const { h, fmt, api } = SOC;
 
   const LAYERS = [
-    ['edge', 'Edge WAF', 'AWS WAF on the load balancer'],
+    ['edge', 'Edge', 'Cloudflare (or the AWS WAF) in front of the site'],
     ['network', 'Network', 'VPC flow logs: security-group rejects'],
     ['host', 'Host firewall', 'ufw / nftables drops on the server'],
     ['proxy', 'Proxy WAF', 'nginx + ModSecurity (OWASP CRS)'],
     ['fail2ban', 'fail2ban', 'Host-level bans from repeated offences'],
     ['app', 'App', 'IP/range bans, WAF signatures, scanners, rate limits']
   ];
-  // With Cloudflare in front (docs/CLOUDFLARE.md) the edge is Cloudflare, whose
-  // blocks never reach this console: only the AWS WAF is read by the agent.
-  const EDGE_NOTE = '. Cloudflare\'s blocks are not fed in';
+  // With Cloudflare in front (docs/CLOUDFLARE.md) its firewall events reach this
+  // console through the agent, once the agent has the zone and an API token.
+  const EDGE_NOTE = '. For Cloudflare, give the firewall agent HRZEST_FW_CF_ZONE_ID and HRZEST_FW_CF_API_TOKEN';
   const LAYER_LABEL = Object.fromEntries(LAYERS.map(([k, l]) => [k, l]));
   const LAYER_COLOR = { edge: '--critical', network: '--info', host: '--medium', proxy: '--high', fail2ban: '--low', app: '--accent' };
   const ACTION_CLS = { block: 'bad', ban: 'bad', challenge: 'sev-medium', count: 'plain', allow: 'ok', unban: 'plain' };
@@ -111,7 +111,7 @@
 
         const stale = o.reporters.filter((r) => r.stale);
         if (!o.reporters.some((r) => r.source !== 'app')) {
-          frag.appendChild(SOC.callout('No firewall agent has reported yet, so only the app layer is shown. Install the agent on the server (scripts/firewall_agent/install_firewall_agent.sh) to see the host firewall, ModSecurity, fail2ban and, once it exists, the AWS edge.', 'warn'));
+          frag.appendChild(SOC.callout('No firewall agent has reported yet, so only the app layer is shown. Install the agent on the server (scripts/firewall_agent/install_firewall_agent.sh) to see the host firewall, ModSecurity, fail2ban and the edge (Cloudflare or the AWS WAF).', 'warn'));
         } else if (stale.length) {
           frag.appendChild(SOC.callout(stale.map((r) => r.source).join(', ') + ' stopped reporting more than ' + o.stale_minutes + ' minutes ago. Its layers may still be enforcing, but nothing new is reaching this console.', 'warn'));
         }
