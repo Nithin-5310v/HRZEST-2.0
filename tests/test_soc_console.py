@@ -1914,3 +1914,65 @@ class TestReviewFixes:
         from utils import soc_actions
         ok, msg = soc_actions.ban_ip("::ffff:45.33.32.200", "self test", 60, "ann", "45.33.32.200")
         assert not ok and "connected from" in msg
+
+
+# ── alert triage: new -> acknowledged -> closed ──
+class TestAlertTriage:
+    def _alerts(self, c, triage):
+        return [e["id"] for e in c.get("/socperson/api/events", query_string={"alerts": "1", "triage": triage}).get_json()["events"]]
+
+    def test_an_alert_is_acknowledged_closed_and_reopened(self, soc, db_engine):
+        c, _ = soc("ann", "analyst")
+        aid = add_event(db_engine, "detection.credential_stuffing", "ERROR", ip=PUBLIC_IP)
+        other = add_event(db_engine, "waf.sqli_blocked", "ERROR", ip=PUBLIC_IP)
+        soc_queries.clear_cache()
+        new_before = c.get("/socperson/api/pulse").get_json()["alerts_new"]
+        assert aid in self._alerts(c, "new") and aid in self._alerts(c, "open")
+
+        r = c.post("/socperson/api/alerts/triage", json={"ids": [aid], "status": "acknowledged", "note": "on it"})
+        assert r.status_code == 200 and r.get_json()["alerts_new"] == new_before - 1
+        assert aid not in self._alerts(c, "new") and aid in self._alerts(c, "acknowledged") and aid in self._alerts(c, "open")
+        assert other in self._alerts(c, "new")
+        t = c.get(f"/socperson/api/events/{aid}").get_json()["event"]["triage"]
+        assert (t["status"], t["by"], t["note"]) == ("acknowledged", "ann", "on it")
+        assert c.get("/socperson/api/pulse").get_json()["alerts_new"] == new_before - 1
+
+        assert c.post("/socperson/api/alerts/triage", json={"ids": [aid], "status": "closed"}).status_code == 200
+        assert aid in self._alerts(c, "closed") and aid not in self._alerts(c, "open")
+        assert c.get(f"/socperson/api/events/{aid}").get_json()["event"]["triage"]["note"] == "on it"   # kept
+
+        assert c.post("/socperson/api/alerts/triage", json={"ids": [aid], "status": "new"}).status_code == 200
+        assert aid in self._alerts(c, "new")
+        acts = [a for _, a, t in audit_actions(db_engine) if t == f"event:{aid}"]
+        assert sorted(acts) == ["alert_acknowledged", "alert_closed", "alert_reopened"]
+
+    def test_many_at_once(self, soc, db_engine):
+        c, _ = soc("ann", "analyst")
+        ids = [add_event(db_engine, "detection.mass_export", "WARNING", identifier=f"hr{i}@acme.example") for i in range(3)]
+        r = c.post("/socperson/api/alerts/triage", json={"ids": ids, "status": "acknowledged"})
+        assert r.status_code == 200 and r.get_json()["changed"] == 3
+        assert ("alert_acknowledged", "3 alerts") in [(a, t) for _, a, t in audit_actions(db_engine)]
+
+    @pytest.mark.parametrize("body", [
+        {"ids": [], "status": "closed"},
+        {"ids": ["12"], "status": "closed"},
+        {"ids": [{"a": 1}], "status": "closed"},
+        {"ids": [True], "status": "closed"},
+        {"ids": list(range(1, 202)), "status": "closed"},
+        {"ids": [1], "status": "resolved"},
+    ])
+    def test_bad_requests_are_refused(self, soc, body):
+        c, _ = soc("ann", "analyst")
+        assert c.post("/socperson/api/alerts/triage", json=body).status_code == 400
+
+    def test_only_alerts_can_be_triaged(self, soc, db_engine):
+        c, _ = soc("ann", "analyst")
+        info = add_event(db_engine, "auth.admin_login_success", "INFO", ip=PUBLIC_IP)
+        r = c.post("/socperson/api/alerts/triage", json={"ids": [info], "status": "closed"})
+        assert r.status_code == 400 and "Only alerts" in r.get_json()["msg"]
+        assert "triage" not in c.get(f"/socperson/api/events/{info}").get_json()["event"]
+
+    def test_a_viewer_cannot_triage(self, soc, db_engine):
+        aid = add_event(db_engine, "detection.credential_stuffing", "ERROR", ip=PUBLIC_IP)
+        c, _ = soc("vic", "viewer")
+        assert c.post("/socperson/api/alerts/triage", json={"ids": [aid], "status": "closed"}).status_code == 403

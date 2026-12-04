@@ -286,3 +286,60 @@ class TestReviewFixes:
     def test_sensitive_change_cooldown_outlasts_its_window(self):
         rule = next(r for r in det.RULES if r.name == "sensitive_admin_change")
         assert rule.cooldown_minutes > 10
+
+
+# ── ERROR-level detections open a case ──
+class TestCasesForDetections:
+    def _cases(self, db_engine):
+        cur = db_engine.cursor()
+        cur.execute("SELECT id, title, severity, status FROM att_master.soc_cases WHERE created_by='system:detections' ORDER BY id")
+        rows = cur.fetchall()
+        cur.close()
+        return rows
+
+    def _notes(self, db_engine, cid):
+        cur = db_engine.cursor()
+        cur.execute("SELECT author, body FROM att_master.soc_case_notes WHERE case_id=%s", (cid,))
+        rows = cur.fetchall()
+        cur.close()
+        return rows
+
+    def test_one_open_case_per_rule_and_a_note_when_it_fires_again(self, db_engine):
+        from utils import soc_actions
+        hit = {"rule": "credential_stuffing", "key": "198.51.100.50", "description": "One source failed ...", "level": "ERROR"}
+        assert soc_actions.cases_for_detections([hit, dict(hit, key="198.51.100.51")]) == 1
+        [(cid, title, severity, status)] = self._cases(db_engine)
+        assert (title, severity, status) == ("Detection: " + det_label("credential_stuffing"), "high", "open")
+        assert self._notes(db_engine, cid) == []                    # fired again within minutes: no note yet
+        cur = db_engine.cursor()
+        cur.execute("UPDATE att_master.soc_cases SET updated_at = NOW() - INTERVAL '1 hour' WHERE id=%s", (cid,))
+        db_engine.commit()
+        cur.close()
+        assert soc_actions.cases_for_detections([dict(hit, key="198.51.100.52")]) == 0
+        assert [a for a, _ in self._notes(db_engine, cid)] == ["system:detections"]
+        # Closed: the next firing opens a new case.
+        cur = db_engine.cursor()
+        cur.execute("UPDATE att_master.soc_cases SET status='resolved' WHERE id=%s", (cid,))
+        db_engine.commit()
+        cur.close()
+        assert soc_actions.cases_for_detections([hit]) == 1
+
+    def test_warning_level_detections_do_not_open_cases(self, db_engine):
+        from utils import soc_actions
+        assert soc_actions.cases_for_detections(
+            [{"rule": "mass_export", "key": "t:hr", "description": "x", "level": "WARNING"}]) == 0
+        assert self._cases(db_engine) == []
+
+    def test_the_scheduled_run_opens_them(self, db_engine, sink):
+        cur = db_engine.cursor()
+        for i in range(6):
+            _event(cur, "auth.failure", identifier=f"user{i}", ip="198.51.100.53", n=2)
+        cur.close()
+        out = det.run_detections(emit=sink)
+        assert [f["rule"] for f in out] == ["credential_stuffing"] and out[0]["level"] == "ERROR"
+        assert [t for _, t, _, _ in self._cases(db_engine)] == ["Detection: " + det_label("credential_stuffing")]
+
+
+def det_label(rule):
+    from utils import soc_taxonomy as tax
+    return tax.DETECTIONS[rule][0]

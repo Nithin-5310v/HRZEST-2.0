@@ -331,7 +331,7 @@ def _event_filters():
     return dict(q=a.get("q") or None, levels=[x for x in (a.get("level") or "").split(",") if x] or None,
                 family=a.get("family") or None, event_type=a.get("event_type") or None, ip=a.get("ip") or None,
                 identifier=a.get("identifier") or None, tenant=a.get("tenant") or None,
-                alerts_only=a.get("alerts") == "1", hours=a.get("hours"))
+                alerts_only=a.get("alerts") == "1", hours=a.get("hours"), triage=a.get("triage") or None)
 
 
 @soc_bp.route("/socperson/api/events")
@@ -736,6 +736,15 @@ def api_audit():
 
 # ── ban review: automated detections waiting for an analyst ──────────
 # (utils/soc_ban_review.py; the console view is soc_ui/soc-banreview.js)
+@soc_bp.route("/socperson/api/alerts/triage", methods=["POST"])
+@soc_required("analyst")
+def api_alert_triage():
+    """Acknowledge, close or reopen alerts: {ids: [event id, ...], status, note}."""
+    d = _body()
+    ok, msg, data = soc_actions.triage_alerts(d.get("ids"), d.get("status"), d.get("note"), _actor(), _ip())
+    return _ok(message=msg, **data) if ok else _err(msg)
+
+
 @soc_bp.route("/socperson/api/ban-reviews")
 @soc_required("viewer")
 def api_ban_reviews():

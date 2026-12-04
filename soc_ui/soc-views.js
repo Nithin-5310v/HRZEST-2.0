@@ -27,6 +27,31 @@
   const act = (p, ok) => p.then((r) => { if (ok) SOC.toast(ok, 'good'); return r; }).catch((e) => { SOC.toast(e.message, 'bad'); throw e; });
   const needs = (role) => SOC.can(role);
 
+  // Alert triage: new (nobody has it) -> acknowledged (someone is on it) -> closed.
+  const TRIAGE = { new: ['new', 'bad'], acknowledged: ['acknowledged', 'sev-medium'], closed: ['closed', 'ok'] };
+  SOC.triage = (ids, status, note, done) => api.post('/socperson/api/alerts/triage', { ids, status, note })
+    .then((r) => { SOC.toast(r.message, 'good'); SOC.refreshPulse(); if (done) done(r); })
+    .catch((e) => SOC.toast(e.message, 'bad'));
+  // In a list: the status and the one next step (Acknowledge -> Close -> Reopen), so a
+  // row stays two lines. In the event drawer (all=true): every step, and who and when.
+  const NEXT = { new: ['Acknowledge', 'acknowledged'], acknowledged: ['Close', 'closed'], closed: ['Reopen', 'new'] };
+  const triageCell = (e, done, all) => {
+    const t = e.triage || { status: 'new' };
+    const [text, cls] = TRIAGE[t.status] || TRIAGE.new;
+    const box = h('div', { class: 'row' }, SOC.chip(text, cls));
+    if (t.by) box.appendChild(h('span', { class: 'note', title: (t.note ? t.note + ' · ' : '') + fmt.full(t.at) }, all ? t.by + ' · ' + fmt.ago(t.at) : t.by));
+    if (needs('analyst')) {
+      const btn = (label, status) => h('button', { class: 'btn ghost small', type: 'button',
+        onclick: () => SOC.triage([e.id], status, null, done) }, label);
+      if (!all) box.appendChild(btn(...(NEXT[t.status] || NEXT.new)));
+      else {
+        if (t.status === 'new') box.appendChild(btn('Acknowledge', 'acknowledged'));
+        box.appendChild(t.status === 'closed' ? btn('Reopen', 'new') : btn('Close', 'closed'));
+      }
+    }
+    return box;
+  };
+
   // A ban count missing some companies says so: those lists could not be read
   // (timeout, busy database), so the real number may be higher.
   const unread = (n) => 'at least: ' + n + (n === 1 ? ' company list' : ' company lists') + ' could not be read';
@@ -107,6 +132,7 @@
         ['Account', SOC.idLink(e.identifier)],
         ['Request', e.path ? h('span', { class: 'mono' }, (e.method || '') + ' ' + e.path) : null],
         ['Company', e.tenant],
+        ['Status', e.alert && e.triage ? triageCell(e, () => SOC.openEvent(e.id), true) : null],
         ['Chain hash', e.chain && e.chain.row_hash ? h('span', { class: 'mono', title: e.chain.row_hash }, e.chain.row_hash.slice(0, 16) + '…') : null]
       ]));
       if (e.mitre_detail && e.mitre_detail.length) {
@@ -248,10 +274,15 @@
       async render(root, ctl) {
         const p = ctl.params;
         const state = { q: p.q || '', level: p.level || '', family: p.family || '', ip: p.ip || '', identifier: p.identifier || '', tenant: p.tenant || '', event_type: p.event_type || '' };
+        // Alerts open on the ones nobody has closed; Events have no triage.
+        if (alertsOnly) state.triage = ['new', 'open', 'acknowledged', 'closed', 'all'].includes(p.triage) ? p.triage : 'open';
+        let loaded = [];
+        const bulkBox = h('div', { class: 'row' });
         const out = h('div'), tableBox = h('div'), more = h('div', { class: 'row' }), newBar = h('div');
         let cursor = null, shown = 0, topId = 0;
 
-        const query = (extra) => Object.assign({}, state, { hours: SOC.hours, alerts: alertsOnly ? '1' : '' }, extra || {});
+        const query = (extra) => Object.assign({}, state, { hours: SOC.hours, alerts: alertsOnly ? '1' : '',
+          triage: alertsOnly && state.triage !== 'all' ? state.triage : '' }, extra || {});
         const csvLink = needs('analyst') ? h('a', { class: 'btn ghost', href: '/socperson/api/events.csv' + api.qs(query()), download: '' }, 'Export CSV') : null;
         const sync = () => {
           history.replaceState(null, '', '#/' + id + api.qs(state));
@@ -260,7 +291,9 @@
         const load = async (reset) => {
           if (reset) { cursor = null; shown = 0; newBar.textContent = ''; tableBox.textContent = ''; tableBox.appendChild(SOC.skeleton()); }
           const d = await api.get('/socperson/api/events', query({ cursor }));
-          if (reset) { tableBox.textContent = ''; topId = d.events.length ? d.events[0].id : 0; }
+          if (reset) { tableBox.textContent = ''; topId = d.events.length ? d.events[0].id : 0; loaded = []; }
+          loaded = loaded.concat(d.events);
+          drawBulk();
           if (reset && !d.events.length) { tableBox.appendChild(SOC.empty('No events match these filters in the selected window.')); more.textContent = ''; return; }
           if (reset || !tableBox.firstChild) tableBox.appendChild(table(d.events));
           else tableBox.querySelector('tbody').append(...rows(d.events));
@@ -279,6 +312,15 @@
           { label: 'ATT&CK', render: (e) => SOC.mitre(e.mitre.slice(0, 2)) },
           { label: 'Case', render: (e) => e.case ? h('a', { href: '#/cases?open=' + e.case.id }, '#' + e.case.id) : null }
         ];
+        if (alertsOnly) cols.splice(1, 0, { label: 'Status', render: (e) => triageCell(e, () => load(true)) });
+        // Acknowledge every new alert on screen at once (after a burst, one at a time is no use).
+        const drawBulk = () => {
+          bulkBox.textContent = '';
+          const fresh = loaded.filter((e) => e.triage && e.triage.status === 'new').map((e) => e.id);
+          if (!alertsOnly || !needs('analyst') || !fresh.length) return;
+          bulkBox.appendChild(h('button', { class: 'btn small', type: 'button', onclick: () => SOC.triage(fresh.slice(0, 200), 'acknowledged', null, () => load(true)) },
+            'Acknowledge the ' + fmt.n(Math.min(fresh.length, 200)) + ' new alert' + (fresh.length === 1 ? '' : 's') + ' shown'));
+        };
         const table = (events) => SOC.table({ columns: cols, rows: events, onRow: (e) => SOC.openEvent(e.id) });
         const rows = (events) => Array.from(table(events).querySelectorAll('tbody tr'));
 
@@ -308,8 +350,12 @@
           qBox, fam, lvl, ipBox, idBox, tnBox, typeChip, h('button', { class: 'btn', type: 'submit' }, 'Search'),
           h('button', { class: 'btn ghost', type: 'button', onclick: () => { [qBox, ipBox, idBox, tnBox].forEach((i) => { i.value = ''; }); fam.value = ''; lvl.value = ''; state.event_type = ''; drawType(); apply(); } }, 'Clear'),
           csvLink);
-        out.append(alertsOnly ? SOC.callout('Alerts are correlation detections plus anything logged at ERROR or CRITICAL (the same bar that pages on-call).') : '',
-          filters, newBar, tableBox, more);
+        const triageSeg = alertsOnly ? SOC.seg([['open', 'Not closed'], ['new', 'New'], ['acknowledged', 'Acknowledged'], ['closed', 'Closed'], ['all', 'All']]
+          .map(([value, label]) => ({ value, label })), state.triage, (v) => { state.triage = v; sync(); load(true).catch((e) => SOC.toast(e.message, 'bad')); }) : '';
+        out.append(alertsOnly ? SOC.callout('Alerts are correlation detections plus anything logged at ERROR or CRITICAL (the same bar that pages on-call). '
+          + 'Acknowledge an alert when you take it and close it when it is handled; the badge counts the new ones from the last 7 days. '
+          + 'An ERROR-level detection also opens a case.') : '',
+          alertsOnly ? h('div', { class: 'row' }, triageSeg, bulkBox) : '', filters, newBar, tableBox, more);
         root.textContent = ''; root.appendChild(out);
         await load(true);
         // Live list: when the live feed brings new events (and every 30 s as a fallback),
