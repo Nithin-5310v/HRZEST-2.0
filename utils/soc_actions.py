@@ -28,6 +28,17 @@ def _text(value):
     return value.strip() if isinstance(value, str) else ""
 
 
+def _canonical(ip):
+    """The one spelling the app compares a ban with (app_setup/security.py matches
+    banned_ips.ip as text against the request's address): lower-case compressed
+    IPv6, an IPv4-mapped address as plain IPv4. An address typed as
+    2001:DB8:0:0::1 or ::ffff:203.0.113.9 was stored as typed, listed as an
+    active ban and never enforced. -> str, or None when it is not an address."""
+    from utils.client_ip import parse_ip
+    addr = parse_ip(ip)
+    return str(addr) if addr is not None else None
+
+
 # ── IP bans ──────────────────────────────────────────────────────────
 # A ban made here is enforced by the app at once, and copied by the firewall
 # agent to the host firewall and the AWS edge block list within seconds
@@ -42,11 +53,14 @@ def ban_ip(ip, reason, minutes, actor, actor_ip):
         if problem:
             return False, problem
         ip = str(net)
-    elif not looks_like_ip(ip):
+    elif not looks_like_ip(ip) or _canonical(ip) is None:
         return False, "That is not a valid IP address."
+    else:
+        ip = _canonical(ip)
     if not 3 <= len(reason) <= 240:
         return False, "Give a reason (3-240 characters)."
-    if ip == actor_ip:
+    # Compared as addresses, not text: "::ffff:<your IPv4>" is your own address too.
+    if ip == _canonical(actor_ip):
         return False, "You cannot ban the address you are connected from."
     if "/" not in ip and _protected(ip):
         return False, ("That address is private, shared or on the never-ban list; banning it would block every "
@@ -70,8 +84,11 @@ def unban_ip(ip, actor, actor_ip, tenant_id=None):
     ip = _text(ip)
     if "/" in ip and tenant_id is None:
         return _unban_cidr(ip, actor, actor_ip)
-    if not looks_like_ip(ip):
+    if not looks_like_ip(ip) or _canonical(ip) is None:
         return False, "That is not a valid IP address."
+    # Both spellings: the canonical one every ban is now stored in, and the one
+    # typed, for a row written before bans were stored canonically.
+    spellings = sorted({ip, _canonical(ip)})
     schema, where = "public", "platform"
     if tenant_id is not None:
         tenant = next((t for t in list_tenants() if t["id"] == tenant_id), None)
@@ -82,12 +99,17 @@ def unban_ip(ip, actor, actor_ip, tenant_id=None):
         cur.execute("SELECT to_regclass(%s)", (banned_ips_table(schema),))
         removed = 0
         if cur.fetchone()[0] is not None:       # a company schema may have no ban table of its own
-            cur.execute("DELETE FROM " + banned_ips_table(schema) + " WHERE ip=%s", (ip,))  # nosec B608 -- validated schema name
+            cur.execute("DELETE FROM " + banned_ips_table(schema) + " WHERE ip = ANY(%s)", (spellings,))  # nosec B608 -- validated schema name
             removed = cur.rowcount
     soc_auth.audit(actor, "unban_ip", target=ip if where == "platform" else f"{where}:{ip}",
                    detail="removed" if removed else "no ban found", ip=actor_ip)
     if not removed:
         return False, "That address is not banned."
+    if where == "platform":
+        # A ban that came from Ban review is no longer in force: its review must not
+        # keep saying "banned" (utils/soc_ban_review.py).
+        from utils import soc_ban_review
+        soc_ban_review.ban_lifted(spellings, actor)
     _invalidate()
     return True, "unbanned"
 

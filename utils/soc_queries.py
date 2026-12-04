@@ -43,7 +43,7 @@ _WINDOW = "created_at >= NOW() - (%s * INTERVAL '1 hour')"
 ALERT_SQL = "(event_type LIKE 'detection.%%' OR level IN ('ERROR','CRITICAL'))"
 
 
-FAILED_LOGIN_TYPES = ("auth.failure", "auth.platform_admin_login_failed", "auth.mfa_failure")
+FAILED_LOGIN_TYPES = tax.LOGIN_FAILURE_EVENTS
 HONEYPOT_TYPES = ("secops.honeypot_triggered", "honeypot.tcp_decoy_hit")
 WAF_BLOCK_TYPES = ("waf.sqli_blocked", "waf.xss_blocked", "waf.path_traversal_blocked")
 
@@ -115,7 +115,47 @@ def _banned_set(cur, ips):
     if not ips:
         return set()
     cur.execute("SELECT ip FROM public.banned_ips WHERE ip = ANY(%s) AND (expires_at IS NULL OR expires_at > NOW())", (ips,))
-    return {r[0] for r in cur.fetchall()} | (set(ips) & set(_tenant_active_bans()))
+    banned = {r[0] for r in cur.fetchall()} | (set(ips) & set(_tenant_active_bans()))
+    return banned | set(_range_bans_for(cur, [i for i in ips if i not in banned]))
+
+
+def _range_bans_for(cur, ips):
+    """{ip: the newest active range ban containing it} for addresses inside a
+    platform range ban (public.banned_cidrs). app_setup/security.py refuses them
+    like a single-address ban, so they are banned for every "is it banned"
+    answer too (the Overview's flags, the event drawer, Lookup)."""
+    addrs = [i for i in set(ips) if looks_like_ip(i)]       # only real addresses reach the ::inet cast
+    if not addrs:
+        return {}
+    cur.execute("SELECT to_regclass('public.banned_cidrs')")
+    if cur.fetchone()[0] is None:
+        return {}
+    cur.execute("SELECT DISTINCT ON (a.ip) a.ip, c.cidr::text, c.reason, c.banned_by, c.banned_at, c.expires_at "
+                "FROM unnest(%s::text[]) AS a(ip) JOIN public.banned_cidrs c ON c.cidr >>= a.ip::inet "
+                "WHERE c.expires_at IS NULL OR c.expires_at > NOW() ORDER BY a.ip, c.banned_at DESC", (addrs,))
+    return {ip: {"range": cidr, "reason": reason, "by": by, "at": iso(at), "expires": iso(ex), "company": None,
+                 "tenant_id": None}
+            for ip, cidr, reason, by, at, ex in cur.fetchall()}
+
+
+def _active_ranges(cur):
+    """Active platform range bans (public.banned_cidrs), as CIDR text."""
+    cur.execute("SELECT to_regclass('public.banned_cidrs')")
+    if cur.fetchone()[0] is None:
+        return []
+    cur.execute("SELECT cidr::text FROM public.banned_cidrs WHERE expires_at IS NULL OR expires_at > NOW()")
+    return [c for (c,) in cur.fetchall()]
+
+
+def active_ban_entries(cur):
+    """Every still-enforced ban, as the Response view counts them: platform
+    addresses, platform ranges and companies' own lists (one entry per company
+    list an address is in). -> (entries, companies whose list could not be read).
+    The Overview's "Active bans" and the live strip's "Blocked IPs" both use it,
+    so neither can drift from the Response view again."""
+    tenant, errors = _tenant_ban_state()
+    entries = _active_platform_bans(cur) + _active_ranges(cur) + [ip for ip, n in tenant.items() for _ in range(n)]
+    return entries, errors
 
 
 def _tenant_active_bans():
@@ -123,6 +163,13 @@ def _tenant_active_bans():
     banned_ips tables. Those rows are no longer written but app.py's ban hook
     still enforces them, so every "is this IP banned" answer must include them,
     not only the Response view (bans()). Cached; ban/unban clears the cache."""
+    return _tenant_ban_state()[0]
+
+
+def _tenant_ban_state():
+    """-> ({ip: number of companies}, companies that could not be read). A company
+    whose list could not be read (timeout, pool exhausted) is reported, not
+    silently counted as having no bans."""
     def build():
         def per_tenant(t, cur):
             if t["schema"] == "public":
@@ -134,10 +181,11 @@ def _tenant_active_bans():
             cur.execute("SELECT ip FROM " + table + " WHERE expires_at IS NULL OR expires_at > NOW()")  # nosec B608 -- validated schema name
             return [ip for (ip,) in cur.fetchall()] or None
         out = {}
-        for ips in each_tenant(per_tenant)[0]:
+        groups, errors = each_tenant(per_tenant)
+        for ips in groups:
             for ip in ips:
                 out[ip] = out.get(ip, 0) + 1
-        return out
+        return out, errors
     return _cached(("tenant_active_bans",), build)
 
 
@@ -187,14 +235,15 @@ def overview(hours=24):
             "COUNT(*) FILTER (WHERE " + k["waf_blocks"] + "), "
             "COUNT(*) FILTER (WHERE " + k["honeypot_hits"] + "), "
             "COUNT(*) FILTER (WHERE " + k["lockouts"] + "), "
+            "COUNT(*) FILTER (WHERE " + ALERT_SQL + "), "
             "MAX(created_at) "
             "FROM ev WHERE " + _WINDOW, ep + [hours])  # nosec B608 -- KPI_SQL is constant
-        (total, crit, err, warn, det, authfail, waf, honey, lock, last_ts) = cur.fetchone()
+        (total, crit, err, warn, det, authfail, waf, honey, lock, alerts, last_ts) = cur.fetchone()
         cur.execute(ev + "SELECT COUNT(DISTINCT ip) FROM ev WHERE " + _WINDOW + " AND ip IS NOT NULL", ep + [hours])
         ips = cur.fetchone()[0]
         out["kpi"] = {"events": total, "critical": crit, "error": err, "warning": warn, "detections": det,
                       "failed_logins": authfail, "waf_blocks": waf, "honeypot_hits": honey, "lockouts": lock,
-                      "unique_ips": ips, "last_event": iso(last_ts)}
+                      "unique_ips": ips, "alerts": alerts, "last_event": iso(last_ts)}
         cur.execute(ev + "SELECT level, COUNT(*) FROM ev WHERE created_at >= NOW() - INTERVAL '1 hour' GROUP BY level", ep)
         lh = {"CRITICAL": 0, "ERROR": 0, "WARNING": 0, "INFO": 0}
         lh.update({lvl: c for lvl, c in cur.fetchall() if lvl in lh})
@@ -268,10 +317,11 @@ def overview(hours=24):
         cur.execute(ev + "SELECT " + EV_COLS + " FROM ev WHERE " + _WINDOW + " AND " + ALERT_SQL +
                     " ORDER BY created_at DESC, id DESC LIMIT 12", ep + [hours])
         out["recent_alerts"] = [shape_event(r) for r in cur.fetchall()]
-        # Same count as the Response view's active_total (platform + company rows,
-        # bans on your own test addresses apart).
-        ips = _active_platform_bans(cur) + [ip for ip, n in _tenant_active_bans().items() for _ in range(n)]
-        out["active_bans"], out["active_bans_testing"] = _count_bans(ips)
+        # Same count as the Response view's active_total (platform addresses and
+        # ranges, company rows; bans on your own test addresses apart).
+        entries, errors = active_ban_entries(cur)
+        out["active_bans"], out["active_bans_testing"] = _count_bans(entries)
+        out["active_bans_unread"] = len(errors)
     with read_cursor("att_master") as cur:
         cur.execute("SELECT status, COUNT(*) FROM soc_cases GROUP BY status")
         cases = dict(cur.fetchall())
@@ -400,11 +450,16 @@ def event_detail(event_id):
             related[key] = [shape_event(r) for r in cur.fetchall()
                             if soc_scope.is_genuine(r[1], r[5], r[4], r[6], r[10])][:25]
         ev["related"] = related
+        # Read in a savepoint: a failure inside this READ ONLY transaction would
+        # otherwise abort it, and the ban lookup below then failed the whole drawer.
+        cur.execute("SAVEPOINT chain_read")
         try:
             cur.execute("SELECT prev_hash, row_hash FROM security_events WHERE id=%s", (event_id,))
             ph, rh = cur.fetchone()
             ev["chain"] = {"prev_hash": ph, "row_hash": rh}
+            cur.execute("RELEASE SAVEPOINT chain_read")
         except Exception:
+            cur.execute("ROLLBACK TO SAVEPOINT chain_read")
             ev["chain"] = None
         ev["banned"] = bool(ev["ip"]) and ev["ip"] in _banned_set(cur, [ev["ip"]])
         ev["protected"] = _protected(ev["ip"]) if ev["ip"] else False
@@ -468,6 +523,10 @@ def _profile(col, value, days=30):
             b = cur.fetchone()
             prof["ban"] = ({"reason": b[0], "by": b[1], "at": iso(b[2]), "expires": iso(b[3]), "company": None,
                             "tenant_id": None} if b else None)
+            if prof["ban"] is None:
+                # Inside a platform range ban: refused all the same, and lifted by
+                # lifting the range (prof["ban"]["range"]).
+                prof["ban"] = _range_bans_for(cur, [value]).get(value)
             prof["protected"] = _protected(value)
     if col == "ip" and prof["ban"] is None and value in _tenant_active_bans():
         # Still enforced from a company's own list (app.py's ban hook): banned all
@@ -539,6 +598,18 @@ def detections(hours=72):
                         "last_fired": fired.get(r.name, {}).get("last"), "times_fired": fired.get(r.name, {}).get("times", 0),
                         "case_outcomes": outcomes.get(r.name)})
     return {"hours": hours, "events": events, "rules": catalog, "history_days": DETECTION_HISTORY_DAYS}
+
+
+def detection_counts(hours=24):
+    """{rule: times it fired} in the window, genuine activity only. Every firing:
+    the Detections list (detections()) holds only the newest 200, so totals
+    counted from it stopped at 200 on a busy day."""
+    hours = hours_arg(hours, 24)
+    with read_cursor("public") as cur:
+        ev, ep = soc_scope.events_cte(cur, hours)
+        cur.execute(ev + "SELECT substr(event_type, 11), COUNT(*) FROM ev "  # nosec B608 -- constant SQL
+                    "WHERE event_type LIKE 'detection.%%' AND " + _WINDOW + " GROUP BY 1", ep + [hours])
+        return {rule: int(n) for rule, n in cur.fetchall()}
 
 
 # ── platform activity as log lines (Log analysis without an upload) ──
@@ -733,7 +804,7 @@ def bans():
     active_ips += [b["ip"] for b in tenant_rows if b["active"]]
     rows += tenant_rows
     for b in rows:
-        b["testing"] = soc_scope.is_test_ip(b["ip"])          # listed (and liftable), not counted
+        b["testing"] = _is_test_entry(b["ip"])                # listed (and liftable), not counted
     rows.sort(key=lambda b: b["at"] or "", reverse=True)    # newest first ...
     rows.sort(key=lambda b: not b["active"])                # ... within active, then expired (stable)
     active_total, testing = _count_bans(active_ips)
@@ -762,9 +833,21 @@ def _cidr_ban_rows(cur):
 def _count_bans(active_ips):
     """-> (counted, testing). A ban on one of your own SOC_TEST_CIDRS addresses is
     real and stays listed so it can be lifted, but it is your testing, not an
-    attacker stopped, so it is counted apart (as the Overview does)."""
-    testing = sum(1 for ip in active_ips if soc_scope.is_test_ip(ip))
+    attacker stopped, so it is counted apart (as the Overview does). A range ban
+    counts as testing when the whole range is inside one of those ranges."""
+    testing = sum(1 for ip in active_ips if _is_test_entry(ip))
     return len(active_ips) - testing, testing
+
+
+def _is_test_entry(entry):
+    if "/" not in (entry or ""):
+        return soc_scope.is_test_ip(entry)
+    import ipaddress
+    try:
+        net = ipaddress.ip_network(entry, strict=False)
+    except ValueError:
+        return False
+    return any(net.version == t.version and net.subnet_of(t) for t in soc_scope.test_networks())
 
 
 # ── cases ────────────────────────────────────────────────────────────

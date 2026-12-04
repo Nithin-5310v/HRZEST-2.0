@@ -71,7 +71,21 @@ class Rec:
         self.ua = self.user = self.event = self.level = self.outcome = None
 
 
+# A time outside these years is a placeholder ("valid until 9999-12-31"), not when
+# the line was written. Taking it as the record time also made the timeline step
+# past datetime.max and fail the whole analysis.
+_TS_MIN_YEAR, _TS_MAX_YEAR = 1970, 2999
+
+
 def _parse_ts(text, year=None):
+    try:
+        dt = _parse_ts_raw(text, year)
+    except (OverflowError, OSError, ValueError):     # astimezone() near datetime.min/max
+        return None
+    return dt if dt is not None and _TS_MIN_YEAR <= dt.year <= _TS_MAX_YEAR else None
+
+
+def _parse_ts_raw(text, year=None):
     if not text:
         return None
     if isinstance(text, (int, float)):
@@ -132,7 +146,7 @@ def _json_object(s):
         return None
     try:
         obj = json.loads(s)
-    except ValueError:
+    except (ValueError, RecursionError):     # RecursionError: deeply nested, like {"a":[[[[...
         return None
     return obj if isinstance(obj, dict) else None
 
@@ -163,7 +177,8 @@ def _parse_json(n, line, obj):
     r.ua = str(ua)[:300] if ua is not None else None
     r.method = (str(obj.get("method") or obj.get("request_method") or "") or None)
     r.status = _int_or_none(obj.get("status") or obj.get("status_code"))
-    r.event = obj.get("event_type")
+    event = obj.get("event_type")
+    r.event = event[:80] if isinstance(event, str) and event else None
     r.level = (str(obj.get("level") or obj.get("levelname") or "").upper() or None)
     user = obj.get("identifier") or obj.get("user") or obj.get("username")
     r.user = str(user)[:100] if user else None
@@ -247,6 +262,11 @@ _TOOL_UA = re.compile(r"^(?:curl|wget|python-requests|go-http-client|libwww-perl
 _LOGIN_PATH = re.compile(
     r"/(?:login|admin_login|admin-login|employee_login|super_admin/login|soc/login|api/login|api/employee/login"
     r"|wp-login\.php|xmlrpc\.php|users/sign_in|oauth/token)(?:[/?]|$)", _I)
+# App security events (JSON lines with an event_type) are counted by what they
+# record, not by the request they came from. The SOC console's own refused
+# sign-ins count too: someone guessing their way in there matters most.
+LOGIN_FAILURE_EVENTS = frozenset(tax.LOGIN_FAILURE_EVENTS) | {"soc.login_failed"}
+LOGIN_SUCCESS_EVENTS = frozenset(tax.LOGIN_SUCCESS_EVENTS)
 _SUSPICIOUS_CHARS = re.compile(r"[<>'\"`;|$(){}\\]|%[0-9a-fA-F]{2}|\.\.|169\.254")
 _ODD_METHODS = {"TRACE", "CONNECT", "PROPFIND", "PROPPATCH", "MKCOL", "COPY", "MOVE", "DEBUG", "TRACK"}
 
@@ -574,7 +594,12 @@ class _Analysis:
                          "Often fuzzing or a smuggling attempt.").add(rec)
 
     def _login(self, rec, s, target):
-        if s is None or not target or (rec.method or "").upper() != "POST" \
+        if s is None:
+            return
+        if rec.event:
+            self._login_event(rec, s)
+            return
+        if not target or (rec.method or "").upper() != "POST" \
                 or not _LOGIN_PATH.search(target.split("?", 1)[0]):
             return
         s["login_posts"] += 1
@@ -588,6 +613,21 @@ class _Analysis:
             self.first_login_ok.setdefault(rec.ip, (rec, s["login_posts"] - 1))
         if rec.user:
             s["users"].add(rec.user)
+
+    def _login_event(self, rec, s):
+        """An app security event (the platform's own activity, or an exported
+        security log) says what happened, so the method and path are not used.
+        Only a refused sign-in is an attempt at guessing: counting every event on
+        a login path made ten colleagues signing in from one office read as
+        credential stuffing, with a verdict of "block"."""
+        if rec.event in LOGIN_FAILURE_EVENTS:
+            s["login_posts"] += 1
+            s["login_fail"] += 1
+            if rec.user and len(s["users"]) < MAX_DISTINCT_PER_IP:
+                s["users"].add(rec.user)
+        elif rec.event in LOGIN_SUCCESS_EVENTS:
+            s["login_ok"] += 1
+            self.first_login_ok.setdefault(rec.ip, (rec, s["login_posts"]))
 
     # ── aggregate detections ──────────────────────────────────────────
     def detect(self, brute_force_min, enumeration_min, flood_per_minute):

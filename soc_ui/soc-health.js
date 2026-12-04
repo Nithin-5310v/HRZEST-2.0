@@ -135,7 +135,8 @@
         charts.forEach((c) => c.draw());
       };
       await draw(true);
-      ctl.poll(() => { if (!SOC.drawer.isOpen()) draw(false).catch(() => {}); }, 60000);
+      const refresh = SOC.serial(() => draw(false));
+      ctl.poll(() => { if (!SOC.drawer.isOpen()) refresh(); }, 60000);
     }
   });
 }());

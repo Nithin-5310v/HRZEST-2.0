@@ -182,3 +182,27 @@ class TestErrorSpikeRule:
         (event_type, message, fields), = events
         assert event_type == "detection.http_error_spike" and "150 HTTP 403 responses" in message
         assert fields["count"] == 150
+
+
+# ── review 2026-12-04 ──
+class TestWritesAreAllOrNothing:
+    def test_a_write_that_fails_part_way_is_not_counted_twice(self, monkeypatch):
+        """The counts were sent and saved, then the heartbeat failed; the whole batch
+        went back in memory and the next flush added the saved rows a second time."""
+        ht.record("/a", "GET", 200, "", 5)
+        ht.record("/b", "GET", 200, "", 5)
+
+        def boom():
+            raise RuntimeError("heartbeat failed")
+        monkeypatch.setattr(ht.socket, "gethostname", boom)
+        assert ht.flush() == 0
+        assert _stats() == []                   # nothing half-written
+        monkeypatch.undo()
+        assert ht.flush() == 2
+        assert [(r[0], r[4]) for r in _stats()] == [("/a", 1), ("/b", 1)]
+
+    def test_made_up_methods_share_one_row(self):
+        for method in ("FOO", "BAR1", "PROPFIND", "get"):
+            ht.record("(no matching route)", method, 405, "", 1)
+        ht.flush()
+        assert sorted((r[1], r[4]) for r in _stats()) == [("GET", 1), ("OTHER", 3)]
