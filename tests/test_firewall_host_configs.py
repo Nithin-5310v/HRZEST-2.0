@@ -234,6 +234,9 @@ class TestCloudflareEdge:
         updater = _text(CF / "update_cloudflare_ips.sh")
         assert 'echo "real_ip_header CF-Connecting-IP;"' in updater
         assert "real_ip_recursive" not in updater       # one hop: Cloudflare's peer address decides
+        site = _text(HH / "nginx" / "hrzest-site.conf")
+        # every server block that logs (the two redirects too) takes the visitor's address
+        assert site.count("include /etc/nginx/snippets/hrzest-realip.conf;") == site.count("access_log /var/log/nginx/hrzest-access.json")
 
     def test_firewall_and_fail2ban_have_a_cloudflare_mode(self):
         fw = _text(ROOT / "scripts" / "harden_host_firewall.sh")
