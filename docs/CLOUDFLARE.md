@@ -26,6 +26,7 @@ visitor ─▶ Cloudflare (DDoS, managed rules, bots, rate limit) ─▶ securit
 | `cloudflare/aws_sg_cloudflare.sh --apply` | the same in the EC2 security group, through two managed prefix lists. Refuses to run until the site answers through Cloudflare |
 | `install_fail2ban_web.sh --cloudflare` | a host-level ban cannot stop traffic that arrives from Cloudflare, so each ban is also sent to Cloudflare as an IP Access Rule |
 | `cloudflare/update_cloudflare_ips.sh --install-timer` | refreshes the ranges weekly; if Cloudflare adds one, the unit fails and says what to re-run |
+| the firewall agent with `HRZEST_FW_CF_*` (step 8) | console bans become Cloudflare IP Access Rules, and Cloudflare's blocks show in the SOC console's Firewall view |
 
 The ranges are pinned in `scripts/host-hardening/cloudflare/ips-v4.txt` and `ips-v6.txt`
 (from <https://www.cloudflare.com/ips/>).
@@ -180,6 +181,55 @@ limit of 60 rules per address family, so don't raise it far.
   Security → WAF → Tools shows the IP Access Rule.
 * The mobile app signs in and checks in (it calls `https://hrzest.com`; there is no certificate pinning).
 
+### 8. The SOC console and Cloudflare (firewall agent)
+
+Behind Cloudflare the host firewall only sees Cloudflare's addresses, so a ban made in the SOC console
+stops a visitor only in the app, after the request has reached the server; and Cloudflare's own
+blocks never show in the console. The firewall agent (`scripts/firewall_agent/`, [FIREWALL.md](FIREWALL.md))
+connects the two:
+
+* **Console bans go to Cloudflare.** Every ban in the console's list becomes an IP Access Rule labelled
+  `hrzest-soc: <reason>` within about 15 seconds, and goes again when the ban is lifted or runs out.
+  Rules made another way (fail2ban's `fail2ban-<jail>`, rules added by hand) are never touched, and an
+  address one of them already blocks is not added twice. Cloudflare holds single addresses and ranges of
+  exactly /16 or /24 (IPv4), /32, /48 or /64 (IPv6): a /20 becomes sixteen /24 rules, and a range it
+  can't hold without blocking more than was banned (an IPv6 /80) stays app-only and is counted under
+  *unexpressible* in the agent's status. At most `HRZEST_FW_CF_MAX_RULES` (1000) rules, newest bans first.
+* **Cloudflare's firewall events come to the console.** Its blocks, challenges and logged matches (custom
+  rules, the rate-limit rule, managed rules, IP Access Rules) are read once a minute from its GraphQL
+  Analytics API and shown as the **Edge** layer in the Firewall view, about three minutes behind (the
+  analytics arrive late). Allowed traffic is not counted.
+
+API token: **My Profile → API Tokens → Create Token → Custom token**, zone `hrzest.com` only, with
+**Zone → Firewall Services → Edit** (the bans) and **Zone → Analytics → Read** (the events). Restrict it to
+the server's address under *Client IP Address Filtering* if you like. The fail2ban token can be edited to
+add *Analytics → Read*, or make a second one for the agent.
+
+The agent must already be installed ([FIREWALL.md](FIREWALL.md), Rollout step 5). On the server, once
+this version of the code is deployed:
+
+```bash
+cd /home/ubuntu/apps/HRZEST
+sudoedit /etc/hrzest/firewall-agent.env       # root-only (0600): add the two lines below
+#   HRZEST_FW_CF_ZONE_ID=<zone id>
+#   HRZEST_FW_CF_API_TOKEN=<token>
+# Re-running the installer upgrades the agent in /opt/hrzest-fw, keeps these settings, restarts
+# it and ends with its check, which asks Cloudflare whether the token can do both.
+sudo bash scripts/firewall_agent/install_firewall_agent.sh --domain hrzest.com --app-env /home/ubuntu/apps/HRZEST/.env
+```
+
+Paste the token into the file in the editor, never on the command line. `check` ends with
+`PASS Cloudflare: the token can manage IP Access Rules` and `PASS Cloudflare: the token can read firewall
+events`; a `FAIL` names the permission that is missing. Then:
+
+* SOC console → **Firewall**: the Edge tile counts Cloudflare's blocks; the agent's row under
+  *Reporters* shows `cloudflare_blocklist: ok` and `edge: ok`.
+* Ban a documentation address in the console (**Response → IP bans**, `203.0.113.99`, one hour): it
+  appears in Cloudflare → Security → WAF → Tools → IP Access Rules as `hrzest-soc: …` within a
+  minute, and disappears when you lift it.
+
+`HRZEST_FW_CF_ENFORCE=false` or `HRZEST_FW_CF_EVENTS=false` turns either half off.
+
 ## Limits to know about
 
 * Cloudflare ends a request after **100 seconds** (error 524). Reports or exports that take longer
@@ -206,3 +256,5 @@ limit of 60 rules per address family, so don't raise it far.
    `install_fail2ban_web.sh` (without `--cloudflare`); delete
    `/etc/fail2ban/jail.d/hrzest-web-cloudflare.local`, restart fail2ban, and delete the
    `fail2ban-*` IP Access Rules in Cloudflare.
+4. Remove the `HRZEST_FW_CF_*` lines from `/etc/hrzest/firewall-agent.env`, restart
+   `hrzest-fw-agent`, and delete the `hrzest-soc: …` IP Access Rules in Cloudflare.

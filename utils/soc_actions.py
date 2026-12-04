@@ -41,7 +41,7 @@ def _canonical(ip):
 
 # ── IP bans ──────────────────────────────────────────────────────────
 # A ban made here is enforced by the app at once, and copied by the firewall
-# agent to the host firewall and the AWS edge block list within seconds
+# agent to the host firewall and the edge (Cloudflare or the AWS WAF) within seconds
 # (utils/firewall_events.blocklist, docs/FIREWALL.md).
 def ban_ip(ip, reason, minutes, actor, actor_ip):
     """Ban one address, or a range given in CIDR form (203.0.113.0/24)."""
