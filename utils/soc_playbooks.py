@@ -75,7 +75,9 @@ KPI = {
         "Accounts locked after repeated failed logins.",
         "A lockout stops guessing, but many lockouts can also be an attacker deliberately locking users out.",
         ["Which accounts, and from which sources?", "Did the real user also report being locked out?"],
-        ["Ban the attacking sources; unlock genuine users once the source is blocked."])),
+        ["Ban the attacking sources.",
+         "Response → Locked accounts: open the account, check its failures came from an address it has signed in "
+         "from before (or confirm with the person), then unlock it with that reason."])),
     "waf_blocks": ("WAF blocks", _b(
         "Requests the web application firewall refused because they carried SQL injection, cross-site "
         "scripting or path traversal payloads.",

@@ -163,6 +163,40 @@ def sign_out_everyone(actor, actor_ip):
     return True, "Everyone is signed out. People sign in again as usual."
 
 
+# ── sign-in lockouts ─────────────────────────────────────────────────
+def unlock_account(tenant_id, identifier, reason, actor, actor_ip):
+    """Lift a company account's sign-in lockout (utils/auth.py) once an analyst
+    has checked that the failed attempts were the person's own.
+
+    Clears the account's failure count on the website and in the app alike --
+    exactly what a successful sign-in does -- so the next wrong password starts
+    from zero instead of locking again at once. The password is not changed: if
+    someone else may know it, the company should reset it instead."""
+    identifier = _text(identifier)
+    reason = _text(reason)
+    if not identifier or len(identifier) > 150:
+        return False, "Say which account to unlock."
+    if not 3 <= len(reason) <= 240:
+        return False, "Say why it is safe to unlock (3-240 characters)."
+    tenant = next((t for t in list_tenants() if t["id"] == tenant_id), None)
+    if not tenant:
+        return False, "Unknown tenant."
+    from utils.soc_queries import _lock_clock, _place
+    now = _lock_clock()
+    with write_cursor(tenant["schema"]) as cur:
+        cur.execute("DELETE FROM login_attempts WHERE identifier=%s "
+                    "RETURNING COALESCE(attempt_type, 'admin'), failed_count, locked_until", (identifier,))
+        cleared = cur.fetchall()
+    target = f"{tenant['slug']}:{identifier}"
+    if not cleared:
+        soc_auth.audit(actor, "unlock_account", target=target, detail=f"{reason} | nothing on record", ip=actor_ip)
+        return False, "That account has no lockout or failed sign-ins on record."
+    was = "; ".join(f"{_place(typ)}: {failed} failed" + (", locked" if until and until > now else "")
+                    for typ, failed, until in sorted(cleared, key=lambda r: r[0]))
+    soc_auth.audit(actor, "unlock_account", target=target, detail=f"{reason} | {was}", ip=actor_ip)
+    return True, "Unlocked. They can sign in again now."
+
+
 # ── cases ────────────────────────────────────────────────────────────
 def create_case(title, severity, source_type, source_event_id, summary, actor, actor_ip):
     title = _text(title)
