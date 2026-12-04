@@ -588,6 +588,37 @@ def api_revoke_session():
     return _ok(message=msg) if ok else _err(msg)
 
 
+@soc_bp.route("/socperson/api/lockouts")
+@soc_required("viewer")
+def api_lockouts():
+    """Company accounts the sign-in lockout is holding, across companies."""
+    return _ok(**soc_queries.locked_accounts())
+
+
+@soc_bp.route("/socperson/api/lockouts/evidence")
+@soc_required("viewer")
+def api_lockout_evidence():
+    """One account's failed sign-ins by source address, for the analyst to check
+    before unlocking it."""
+    identifier = (request.args.get("identifier") or "").strip()
+    if not identifier or len(identifier) > 150:
+        return _err("Say which account.")
+    try:
+        return _ok(evidence=soc_queries.lockout_evidence(clamp_int(request.args.get("tenant_id"), 0, 0, 2 ** 31 - 1),
+                                                         identifier, request.args.get("days")))
+    except ValueError as exc:
+        return _err(str(exc))
+
+
+@soc_bp.route("/socperson/api/lockouts/unlock", methods=["POST"])
+@soc_required("analyst")
+def api_unlock_account():
+    d = _body()
+    ok, msg = soc_actions.unlock_account(clamp_int(d.get("tenant_id"), 0, 0, 2 ** 31 - 1), d.get("identifier"),
+                                         d.get("reason"), _actor(), _ip())
+    return _ok(message=msg) if ok else _err(msg)
+
+
 @soc_bp.route("/socperson/api/sessions/sign_out_everyone", methods=["POST"])
 @soc_required("admin")
 def api_sign_out_everyone():

@@ -1033,6 +1033,150 @@ def risky_sessions():
 SESSIONS_LIMIT = 200
 
 
+# ── sign-in lockouts (utils/auth.py; each company's login_attempts) ──
+# A company account is locked for auth._LOGIN_LOCKOUT_MINUTES after
+# auth._LOGIN_MAX_ATTEMPTS wrong passwords. Only a successful sign-in resets the
+# count, so once the lock runs out the person's next wrong password locks them
+# again at once: they are listed until then too ("re-locks on the next wrong
+# password"), for LOCKED_RECENT_DAYS after their last attempt.
+LOCKED_LIMIT = 200
+LOCKED_RECENT_DAYS = 7
+SIGN_IN_PLACES = {"admin": "Website / admin app", "employee": "Employee app"}
+
+
+def _lock_clock():
+    """The clock the lockout runs on. utils/auth.py writes locked_until from the
+    app's own datetime.now() and compares it with the same, so the console does
+    too: the database's NOW() may be in another timezone."""
+    import datetime
+    return datetime.datetime.now()
+
+
+def _place(attempt_type):
+    return SIGN_IN_PLACES.get(attempt_type or "admin", attempt_type)
+
+
+def _account_kinds(cur, names):
+    """{sign-in name: (kind, active)} for the names that are real accounts in this
+    company: an admin-side user (kind = its role: admin, hr, manager) or an
+    employee. An HR or manager employee has both; the admin side wins, as it does
+    at sign-in. Matched without regard to case: the lockout counts a name as
+    typed, so "Admin@x.com" from a phone keyboard is still admin@x.com's lock."""
+    if not names:
+        return {}
+    lowered = sorted({n.lower() for n in names})
+    found = {}
+    cur.execute("SELECT lower(employee_id), COALESCE(is_active, 1) FROM employees "
+                "WHERE lower(employee_id) = ANY(%s)", (lowered,))
+    for name, active in cur.fetchall():
+        found[name] = ("employee", bool(active))
+    cur.execute("SELECT lower(username), COALESCE(role, 'admin'), COALESCE(is_active, 1) FROM admin_users "
+                "WHERE lower(username) = ANY(%s)", (lowered,))
+    for name, role, active in cur.fetchall():
+        found[name] = (role, bool(active))
+    return {n: found[n.lower()] for n in names if n.lower() in found}
+
+
+def locked_accounts():
+    """Every company account the sign-in lockout is holding: locked now, or past
+    its lock but over the failure limit. One row per account per company; the
+    website and the employee app count failures separately, so `places` says
+    which. Your test companies and accounts are listed, marked `testing`.
+    Not cached, like risky_sessions(): an unlock in one worker must show at once."""
+    from utils.auth import _LOGIN_MAX_ATTEMPTS
+    now = _lock_clock()
+
+    def per_tenant(t, cur):
+        cur.execute(
+            "SELECT identifier, COALESCE(attempt_type, 'admin'), failed_count, last_attempt, locked_until "
+            "FROM login_attempts WHERE locked_until > %s "
+            "OR (failed_count >= %s AND last_attempt >= NOW() - (%s * INTERVAL '1 day')) "
+            "ORDER BY last_attempt DESC LIMIT %s",
+            (now, _LOGIN_MAX_ATTEMPTS, LOCKED_RECENT_DAYS, LOCKED_LIMIT))
+        rows = cur.fetchall()
+        if not rows:
+            return None
+        kinds = _account_kinds(cur, sorted({r[0] for r in rows}))
+        accounts = {}
+        for ident, typ, failed, last, until in rows:
+            locked = bool(until and until > now)
+            kind, active = kinds.get(ident, (None, None))
+            a = accounts.setdefault(ident, {
+                "tenant_id": t["id"], "company": t["company"], "slug": t["slug"], "identifier": ident,
+                "account": kind, "active": active,
+                "testing": soc_scope.is_test_company(t["slug"]) or soc_scope.is_test_account(ident),
+                "locked": False, "seconds_left": 0, "failed": 0, "last_attempt": None, "places": []})
+            a["places"].append({"type": typ, "label": _place(typ), "failed": failed, "locked": locked})
+            a["failed"] += failed or 0
+            if locked:
+                a["locked"] = True
+                a["seconds_left"] = max(a["seconds_left"], int((until - now).total_seconds()))
+            a["last_attempt"] = max(filter(None, (a["last_attempt"], iso(last))), default=None)
+        return list(accounts.values())
+
+    groups, errors = each_tenant(per_tenant)
+    flat = [a for g in groups for a in g]
+    # Locked right now first, then the most recently tried.
+    flat.sort(key=lambda a: a["last_attempt"] or "", reverse=True)
+    flat.sort(key=lambda a: not a["locked"])
+    return {"accounts": flat[:LOCKED_LIMIT], "total": len(flat), "locked_now": sum(1 for a in flat if a["locked"]),
+            "max_attempts": _LOGIN_MAX_ATTEMPTS, "recent_days": LOCKED_RECENT_DAYS, "errors": errors}
+
+
+def lockout_evidence(tenant_id, identifier, days=LOCKED_RECENT_DAYS):
+    """What an analyst checks before unlocking one account: its lockout state,
+    the failed sign-ins the event log recorded for it in this company -- grouped by
+    the address they came from -- and which of those addresses this account has
+    signed in from successfully before (known_login_ips).
+
+    The event log stores the sign-in name masked (auth._mask_identifier), so it
+    cannot tell this account from another name in the same company with the same
+    mask; `look_alikes` counts those names, so the page can say when the failures
+    below might include theirs. Raises ValueError for an unknown company."""
+    from utils.auth import _mask_identifier
+    tenant = next((t for t in list_tenants() if t["id"] == tenant_id), None)
+    if not tenant:
+        raise ValueError("Unknown tenant.")
+    days = clamp_int(days, LOCKED_RECENT_DAYS, 1, 90)
+    masked = _mask_identifier(identifier)
+    now = _lock_clock()
+    with read_cursor(tenant["schema"]) as cur:
+        cur.execute("SELECT COALESCE(attempt_type, 'admin'), failed_count, last_attempt, locked_until "
+                    "FROM login_attempts WHERE identifier=%s ORDER BY 1", (identifier,))
+        places = [{"type": typ, "label": _place(typ), "failed": failed, "last_attempt": iso(last),
+                   "locked": bool(until and until > now),
+                   "seconds_left": max(0, int((until - now).total_seconds())) if until else 0}
+                  for typ, failed, last, until in cur.fetchall()]
+        kind, active = _account_kinds(cur, [identifier]).get(identifier, (None, None))
+        cur.execute("SELECT ip_address, MIN(first_seen) FROM known_login_ips WHERE identifier=%s GROUP BY 1",
+                    (identifier,))
+        known = {ip: iso(first) for ip, first in cur.fetchall()}
+        cur.execute("SELECT username FROM admin_users UNION SELECT employee_id FROM employees "
+                    "UNION SELECT identifier FROM login_attempts")
+        look_alikes = sum(1 for (name,) in cur.fetchall() if name and name != identifier and _mask_identifier(name) == masked)
+    with read_cursor("public") as cur:
+        cur.execute("SELECT ip, created_at, extra_json FROM (" + soc_scope.SOURCE_SQL + ") src "  # nosec B608 -- constant SQL
+                    "WHERE identifier = %s AND event_type = 'auth.failure' AND " + TENANT_SQL + " = %s "
+                    "AND created_at >= NOW() - (%s * INTERVAL '1 day') ORDER BY id DESC LIMIT 1000",
+                    (masked, tenant["slug"].lower(), days))
+        events = cur.fetchall()
+    by_ip = {}
+    for ip, ts, extra in events:
+        row = by_ip.setdefault(ip or "", {"ip": ip, "failures": 0, "first": None, "last": iso(ts), "places": set(),
+                                          "known_since": known.get(ip), "scope": soc_scope.ip_reason(ip)})
+        row["failures"] += 1
+        row["first"] = iso(ts)                  # newest first, so the last one seen is the earliest
+        row["places"].add(_place(_extra(extra).get("attempt_type")))
+    addresses = sorted(by_ip.values(), key=lambda r: (-r["failures"], r["ip"] or ""))
+    for r in addresses:
+        r["places"] = sorted(p for p in r["places"] if p)
+    return {"tenant_id": tenant["id"], "company": tenant["company"], "slug": tenant["slug"],
+            "identifier": identifier, "masked": masked, "look_alikes": look_alikes,
+            "account": kind, "active": active, "places": places, "days": days,
+            "failures": len(events), "capped": len(events) >= 1000, "addresses": addresses,
+            "known_addresses": len(known)}
+
+
 # ── posture ──────────────────────────────────────────────────────────
 def _truthy(name, default=""):
     return os.environ.get(name, default).strip().lower() in ("1", "true", "yes", "on")

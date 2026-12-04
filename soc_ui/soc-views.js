@@ -537,14 +537,95 @@
     }
   });
 
-  /* ============ response: bans + risky sessions ============ */
+  /* ============ locked accounts: investigate, then unlock ============ */
+  const KINDS = { admin: 'Admin', hr: 'HR', manager: 'Manager', employee: 'Employee' };
+  const accountKind = (a) => !a.account ? SOC.chip('no such account', 'warn')
+    : [KINDS[a.account] || a.account, a.active === false ? [' ', SOC.chip('deactivated', 'plain')] : null];
+  const minsLeft = (s) => Math.max(1, Math.ceil(s / 60)) + ' min left';
+  const lockState = (a) => a.locked ? SOC.chip('locked · ' + minsLeft(a.seconds_left), 'bad')
+    : h('span', { title: 'The lock has run out, but the failures are still counted: the next wrong password locks it again.' }, SOC.chip('re-locks on next wrong password', 'warn'));
+
+  // The unlock form: the reason is required and goes into the audit trail.
+  function unlockForm(a, done) {
+    const reason = h('input', { class: 'input', id: 'unlockReason', maxlength: '240', required: true,
+      placeholder: 'Why is it safe? e.g. confirmed with the person by phone; failures from their usual address' });
+    return h('form', { class: 'stack', onsubmit: async (e) => {
+      e.preventDefault();
+      if (!(await SOC.confirm('Unlock ' + a.identifier + ' at ' + a.company + '? Their failed sign-ins are cleared on the website and in the app. ' +
+        'The password does not change.', { okText: 'Unlock', danger: false }))) return;
+      act(api.post('/socperson/api/lockouts/unlock', { tenant_id: a.tenant_id, identifier: a.identifier, reason: reason.value }), a.identifier + ' unlocked')
+        .then(() => { SOC.drawer.close(); if (done) done(); }).catch(() => {});
+    } },
+      field('Reason for unlocking (kept in the audit trail)', reason, 'unlockReason'),
+      h('div', { class: 'row' }, h('button', { class: 'btn', type: 'submit' }, 'Unlock account')),
+      h('p', { class: 'note' }, 'If someone else may know the password, do not just unlock: ask the company to reset it, or ban the addresses instead.'));
+  }
+
+  // What to check before unlocking: where the failed sign-ins came from, and
+  // whether the account has signed in from those addresses before.
+  function openLockout(a, done) {
+    const token = SOC.drawer.open('Locked account · ' + a.identifier, SOC.skeleton());
+    api.get('/socperson/api/lockouts/evidence', { tenant_id: a.tenant_id, identifier: a.identifier }).then(({ evidence: e }) => {
+      if (!SOC.drawer.showing(token)) return;      // closed or left while it loaded
+      const box = h('div', { class: 'stack' });
+      box.appendChild(SOC.kv([['Company', e.company], ['Account', h('span', { class: 'mono' }, e.identifier)], ['Kind', accountKind(e)]].concat(
+        e.places.length ? e.places.map((p) => [p.label, fmt.n(p.failed) + ' failed in a row · ' + (p.locked ? 'locked, ' + minsLeft(p.seconds_left) : 'lock run out, re-locks on next wrong password')])
+          : [['State', 'No lockout or failed sign-ins on record now (signed in since, or already unlocked).']])));
+      if (!e.account) box.appendChild(SOC.callout('No account here signs in with this name. Someone typed a name that does not exist; there is nobody to unlock.', 'warn'));
+      box.appendChild(h('h3', null, 'Failed sign-ins in the last ' + e.days + ' days, by address'));
+      if (e.look_alikes) {
+        box.appendChild(SOC.callout('The event log keeps sign-in names masked (' + e.masked + '). ' + e.look_alikes + ' other name' + (e.look_alikes === 1 ? '' : 's') +
+          ' in this company ' + (e.look_alikes === 1 ? 'masks' : 'mask') + ' the same way, so some of these failures may be theirs.', 'warn'));
+      }
+      box.appendChild(SOC.table({
+        empty: 'The event log has no failed sign-ins for this account in that time.', rows: e.addresses,
+        columns: [{ label: 'From', render: (r) => [SOC.ipLink(r.ip), r.scope ? [' ', SOC.chip(r.scope === 'test' ? 'your testing' : 'internal', 'plain')] : null] },
+          { label: 'Failures', num: true, key: 'failures' },
+          { label: 'Signed in from here before?', render: (r) => r.known_since ? h('span', { title: 'First signed in from here ' + fmt.time(r.known_since) }, SOC.chip('yes', 'ok'))
+            : SOC.chip('never', 'bad') },
+          // Only worth a column when the account has failures in both places.
+          e.places.length > 1 ? { label: 'Where', render: (r) => r.places.join(', ') } : null,
+          { label: 'Last failure', render: (r) => when(r.last) }].filter(Boolean)
+      }));
+      box.appendChild(h('p', { class: 'note' }, fmt.n(e.failures) + (e.capped ? '+' : '') + ' failed sign-ins recorded. The account has signed in successfully from ' +
+        fmt.n(e.known_addresses) + ' address' + (e.known_addresses === 1 ? '' : 'es') + ' before. Failures from an address it has used before point to the person themselves; ' +
+        'many failures from new addresses point to someone guessing.'));
+      if (needs('analyst') && e.places.length) box.appendChild(unlockForm(a, done));
+      SOC.drawer.open('Locked account · ' + a.identifier, box);
+    }).catch((err) => { if (SOC.drawer.showing(token)) SOC.drawer.open('Locked account', SOC.callout(err.message, 'bad')); });
+  }
+
+  async function renderLockouts(root) {
+    const d = await api.get('/socperson/api/lockouts');
+    root.appendChild(SOC.callout('Company accounts locked by wrong passwords: ' + d.max_attempts + ' in a row locks one for 15 minutes. Only a successful sign-in resets ' +
+      'the count, so once the lock runs out the next wrong password locks it again; those stay listed for ' + d.recent_days + ' days. Open an account to see where ' +
+      'its failed sign-ins came from, then unlock it if they were the person’s own. Unlocking clears its failures on the website and in the app; the password does not change.'));
+    root.appendChild(h('p', { class: 'note' }, fmt.n(d.locked_now) + ' locked now, ' + fmt.n(d.total - d.locked_now) + ' waiting to re-lock' +
+      (d.total > d.accounts.length ? '; showing ' + fmt.n(d.accounts.length) : '') + '.'));
+    root.appendChild(SOC.table({
+      empty: 'No account is locked out.', rows: d.accounts, onRow: (a) => openLockout(a, SOC.reload),
+      columns: [{ label: 'Tenant', key: 'company' },
+        { label: 'Account', render: (a) => [h('span', { class: 'mono' }, a.identifier), a.testing ? [' ', SOC.chip('your testing', 'plain')] : null] },
+        { label: 'Kind', render: accountKind }, { label: 'Where', render: (a) => a.places.map((p) => p.label).join(', ') },
+        { label: 'Failed', num: true, key: 'failed' }, { label: 'State', render: lockState }, { label: 'Last attempt', render: (a) => when(a.last_attempt) },
+        { label: '', render: (a) => h('button', { class: 'btn ghost small', type: 'button', onclick: () => openLockout(a, SOC.reload) },
+          needs('analyst') ? 'Investigate & unlock' : 'Investigate') }]
+    }));
+    if (d.errors && d.errors.length) root.appendChild(h('p', { class: 'note' }, d.errors.length + ' tenant(s) could not be read.'));
+  }
+
+  /* ============ response: bans + risky sessions + locked accounts ============ */
   SOC.register({
     id: 'response', label: 'Response', title: 'Response actions',
     async render(root, ctl) {
       const tab = ctl.params.tab || 'bans';
-      const tabs = h('div', { class: 'tabs', role: 'tablist' }, [['bans', 'IP bans'], ['signedin', 'Signed in'], ['sessions', 'Risky sessions']].map(([k, l]) =>
+      const tabs = h('div', { class: 'tabs', role: 'tablist' }, [['bans', 'IP bans'], ['locked', 'Locked accounts'], ['signedin', 'Signed in'], ['sessions', 'Risky sessions']].map(([k, l]) =>
         h('button', { role: 'tab', 'aria-selected': String(tab === k), onclick: () => SOC.go('response', { tab: k }) }, l)));
       root.textContent = ''; root.appendChild(tabs);
+      if (tab === 'locked') {
+        await renderLockouts(root);
+        return;
+      }
       if (tab === 'signedin') {
         const d = await api.get('/socperson/api/signed_in');
         const dur = (s) => (s < 90 ? 'just now' : s < 3600 ? Math.round(s / 60) + ' min ago' : Math.floor(s / 3600) + ' h ' + Math.round((s % 3600) / 60) + ' min ago');
