@@ -23,7 +23,7 @@ visitor ─▶ Cloudflare (DDoS, managed rules, bots, rate limit) ─▶ securit
 |---|---|
 | `install_nginx_waf.sh --cloudflare` | nginx takes the visitor's address from `CF-Connecting-IP`, but only when the connection comes from a Cloudflare range. Without it ModSecurity, the rate limits, fail2ban, the app's bans and the SOC console would all see Cloudflare's addresses |
 | `harden_host_firewall.sh --mode cloudflare` | ufw lets 80/443 in only from Cloudflare's ranges |
-| `cloudflare/aws_sg_cloudflare.sh --apply` | the same in the EC2 security group. Refuses to run until the site answers through Cloudflare |
+| `cloudflare/aws_sg_cloudflare.sh --apply` | the same in the EC2 security group, through two managed prefix lists. Refuses to run until the site answers through Cloudflare |
 | `install_fail2ban_web.sh --cloudflare` | a host-level ban cannot stop traffic that arrives from Cloudflare, so each ban is also sent to Cloudflare as an IP Access Rule |
 | `cloudflare/update_cloudflare_ips.sh --install-timer` | refreshes the ranges weekly; if Cloudflare adds one, the unit fails and says what to re-run |
 
@@ -155,7 +155,17 @@ bash scripts/host-hardening/cloudflare/aws_sg_cloudflare.sh --group-id <sg-id> \
      --region ap-south-2 --profile <profile> --apply
 ```
 
-The SSH rule is not touched.
+`--apply` keeps two managed prefix lists, `cloudflare-ipv4` and `cloudflare-ipv6` (VPC → Managed
+prefix lists), equal to `ips-v4.txt` and `ips-v6.txt`. The group then has five inbound rules: 80 and
+443 from each list, and SSH, which is never touched. One rule per range would be 44 rules, too many to
+read in the console. The script works port by port: first the new rules for a port, then `0.0.0.0/0`,
+`::/0` and any single-range rules left by the script's first version (description `cloudflare`), so
+the site stays up while it runs.
+
+When Cloudflare adds a range (the weekly timer says so), update `ips-v4.txt` / `ips-v6.txt` and run
+`--apply` again. It changes only the lists' entries; the rules stay as they are. Each list has room
+for a few more ranges (20 IPv4, 10 IPv6). A prefix list counts as that maximum towards the group's
+limit of 60 rules per address family, so don't raise it far.
 
 ### 7. Check
 
@@ -188,8 +198,10 @@ The SSH rule is not touched.
 
 1. Cloudflare → DNS: set the `A` and `www` records to **DNS only** (grey cloud). Traffic goes straight
    to the server again within minutes.
-2. `aws_sg_cloudflare.sh ... --revert`, then `harden_host_firewall.sh --mode direct` (with your usual
-   options).
+2. `aws_sg_cloudflare.sh ... --revert` opens 80 and 443 to every IPv4 address again and removes the
+   Cloudflare rules (the prefix lists stay; unused, they cost nothing). Without the CLI: EC2 → Security
+   Groups → Inbound rules → add HTTP and HTTPS from `0.0.0.0/0`. Then
+   `harden_host_firewall.sh --mode direct` (with your usual options).
 3. `install_nginx_waf.sh --domain hrzest.com` (without `--cloudflare`) and
    `install_fail2ban_web.sh` (without `--cloudflare`); delete
    `/etc/fail2ban/jail.d/hrzest-web-cloudflare.local`, restart fail2ban, and delete the

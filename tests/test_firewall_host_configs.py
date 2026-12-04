@@ -253,6 +253,17 @@ class TestCloudflareEdge:
         text = _text(CF / "aws_sg_cloudflare.sh")
         assert "cf-ray" in text and 'DRY="${DRY:-1}"' in text
 
+    def test_security_group_prefix_lists_hold_every_range(self):
+        text = _text(CF / "aws_sg_cloudflare.sh")
+        max4 = int(re.search(r"PL_MAX4=(\d+)", text).group(1))
+        max6 = int(re.search(r"PL_MAX6=(\d+)", text).group(1))
+        assert len(_cf_ranges("ips-v4.txt")) <= max4
+        assert len(_cf_ranges("ips-v6.txt")) <= max6
+        # Each list is used by two rules (80, 443) and counts as its maximum size
+        # towards the security group's 60 rules per address family.
+        assert 2 * max4 < 60 and 2 * max6 < 60
+        assert "modify-managed-prefix-list" in text and "--current-version" in text
+
     @pytest.mark.skipif(os.name == "nt" or not shutil.which("bash"), reason="needs a POSIX bash")
     def test_printed_realip_snippet_lists_every_range(self):
         out = subprocess.run(["bash", str(CF / "update_cloudflare_ips.sh"), "--print-realip", str(CF)],
