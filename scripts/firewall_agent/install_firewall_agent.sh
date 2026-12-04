@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Installs the firewall agent (docs/FIREWALL.md): the service that reports
 # every firewall layer to the SOC console and enforces the console's ban list
-# in the host firewall (and, with the AWS edge, in the WAF).
+# in the host firewall (and at the edge: Cloudflare IP Access Rules with the
+# HRZEST_FW_CF_* settings, docs/CLOUDFLARE.md step 8; or the AWS WAF).
 #
 #   sudo bash scripts/firewall_agent/install_firewall_agent.sh --domain hrzest.com \
 #        [--app-env /home/ubuntu/apps/HRZEST/.env] [--aws] [--dry-run]

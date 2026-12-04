@@ -8,13 +8,15 @@ Runs on the EC2 host as hrzest-fw-agent.service. Every few seconds it
     host      [FW-DROP*] lines (ufw / nftables drops) from /var/log/ufw.log
     fail2ban  Ban / Unban lines from /var/log/fail2ban.log
     proxy     ModSecurity refusals (and nginx 429s) from its JSON audit log
-    edge      AWS WAF BLOCK/COUNT/CAPTCHA/CHALLENGE records from CloudWatch Logs,
+    edge      Cloudflare's firewall events (blocks, challenges)  (Cloudflare, optional)
+              or AWS WAF BLOCK/COUNT/CAPTCHA/CHALLENGE records from CloudWatch Logs,
               and the WAF's own AllowedRequests counts         (AWS, optional)
     network   VPC flow-log REJECT records from CloudWatch Logs  (AWS, optional)
 
   enforces the SOC console's ban list (GET /webhooks/firewall/blocklist):
     host      nftables sets inet hrzest_fw block4 / block6 (scripts/harden_host_firewall.sh)
-    edge      the AWS WAF block / trusted IP sets               (AWS, optional)
+    edge      Cloudflare IP Access Rules labelled hrzest-soc    (Cloudflare, optional)
+              the AWS WAF block / trusted IP sets               (AWS, optional)
 
 Attacker-supplied text (request paths, rule messages) is sent base64-encoded
 (path_b64, detail_b64), so the WAF layers the report passes through don't
@@ -46,7 +48,9 @@ import ssl
 import subprocess  # nosec B404 -- runs nft and ss with fixed arguments, never a shell
 import sys
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 
 VERSION = "1.0.0"
 MAX_BATCH = 1000
@@ -106,6 +110,13 @@ class Config:
         self.flow_log_group = _env("HRZEST_FW_FLOW_LOG_GROUP")
         self.waf_acl_name = _env("HRZEST_FW_WAF_ACL_NAME")
         self.aws_interval = _int("HRZEST_FW_AWS_INTERVAL", 60, lo=30)
+        # Cloudflare in front (docs/CLOUDFLARE.md); off while the zone or token is unset.
+        self.cf_zone_id = _env("HRZEST_FW_CF_ZONE_ID")
+        self.cf_token = _env("HRZEST_FW_CF_API_TOKEN")
+        self.cf_enforce = _flag("HRZEST_FW_CF_ENFORCE", True)
+        self.cf_events = _flag("HRZEST_FW_CF_EVENTS", True)
+        self.cf_interval = _int("HRZEST_FW_CF_INTERVAL", 60, lo=30)
+        self.cf_max_rules = _int("HRZEST_FW_CF_MAX_RULES", 1000)
 
     def problems(self):
         out = []
@@ -121,7 +132,15 @@ class Config:
         for k, v in self.waf_sets.items():
             if v and not re.fullmatch(r"[A-Za-z0-9_-]{1,128}/[0-9a-f-]{36}", v):
                 out.append(f"HRZEST_FW_WAF_{k.upper()} must be <name>/<id> (terraform output)")
+        if self.cf_zone_id or self.cf_token:
+            if not re.fullmatch(r"[0-9a-f]{32}", self.cf_zone_id):
+                out.append("HRZEST_FW_CF_ZONE_ID must be the zone's ID (32 hex characters, its Overview page)")
+            if not re.fullmatch(r"[A-Za-z0-9_-]{30,}", self.cf_token):
+                out.append("HRZEST_FW_CF_API_TOKEN is missing or not an API token (paste it once, nothing around it)")
         return out
+
+    def cf_enabled(self):
+        return bool(self.cf_zone_id and self.cf_token)
 
     def aws_enabled(self):
         return bool(self.aws_region and (any(self.waf_sets.values()) or self.waf_log_group
@@ -676,9 +695,272 @@ class CloudWatchSource:
         return out
 
 
+# ── Cloudflare in front (docs/CLOUDFLARE.md) ─────────────────────────────────
+# Behind Cloudflare the host firewall sees only Cloudflare's addresses, so a
+# console ban has to reach Cloudflare to stop a visitor before the server, and
+# Cloudflare's own decisions (its WAF rules, rate limits, IP Access Rules) are
+# the edge layer the SOC console shows.
+CF_API = "https://api.cloudflare.com/client/v4"
+CF_NOTE = "hrzest-soc"          # the label on every IP Access Rule the agent owns
+CF_MAX_CHANGES = 100            # rule creates + deletes per sync; the rest follow on the next one
+CF_MAX_EXPANSION = 256          # most rules one ban may become (a /20 is 16 x /24)
+CF_RECONCILE_SECONDS = 600      # re-read the zone's rules this often even when the ban list is unchanged
+CF_EVENTS_LAG = 180             # Cloudflare's analytics arrive a little late: read up to this long ago
+CF_EVENTS_LIMIT = 1000
+CF_EVENTS_MAX_BACKFILL = 23 * 3600
+_CF_NOTE_SAFE = re.compile(r"[^A-Za-z0-9 _.:#/@+=()-]")
+# Cloudflare's decision -> the console's. allow / bypass / skip / *_solved are
+# not decisions against the visitor and are left out.
+_CF_ACTIONS = {"block": "block", "drop": "block", "connection_close": "block", "challenge": "challenge",
+               "jschallenge": "challenge", "managed_challenge": "challenge", "log": "count"}
+CF_EVENTS_QUERY = (
+    "query HrzestFirewallEvents($zoneTag: string, $filter: FirewallEventsAdaptiveFilter_InputObject) {"
+    " viewer { zones(filter: {zoneTag: $zoneTag}) {"
+    " firewallEventsAdaptive(filter: $filter, limit: %d, orderBy: [datetime_ASC]) {"
+    " action source ruleId datetime rayName clientIP clientCountryName clientRequestHTTPHost"
+    " clientRequestHTTPMethodName clientRequestPath clientRequestQuery } } } }" % CF_EVENTS_LIMIT)
+
+
+class CloudflareError(RuntimeError):
+    pass
+
+
+class CloudflareAPI:
+    """api.cloudflare.com with the zone's API token. Errors carry Cloudflare's
+    own message, never the token."""
+
+    def __init__(self, cfg, opener=None):
+        self.cfg = cfg
+        self._open = opener or urllib.request.urlopen
+
+    def _call(self, method, path, body=None, query=None):
+        url = CF_API + path + ("?" + urllib.parse.urlencode(query) if query else "")
+        req = urllib.request.Request(url, data=json.dumps(body).encode() if body is not None else None, method=method,
+                                     headers={"Authorization": "Bearer " + self.cfg.cf_token,
+                                              "Content-Type": "application/json",
+                                              "User-Agent": f"hrzest-fw-agent/{VERSION}"})
+        try:
+            with self._open(req, timeout=20) as resp:  # nosec B310 -- fixed https://api.cloudflare.com URL
+                raw = resp.read(8 * 1024 * 1024)
+        except urllib.error.HTTPError as exc:
+            raw = exc.read(65536)
+            if not raw.strip().startswith(b"{"):
+                raise CloudflareError(f"Cloudflare answered HTTP {exc.code}") from None
+        except (urllib.error.URLError, OSError) as exc:
+            raise CloudflareError(f"Cloudflare unreachable: {getattr(exc, 'reason', exc)}") from None
+        try:
+            out = json.loads(raw or b"{}")
+        except ValueError:
+            raise CloudflareError("Cloudflare sent an answer that is not JSON") from None
+        return out if isinstance(out, dict) else {}
+
+    @staticmethod
+    def _errors(items):
+        return "; ".join(f"{e.get('code', '')} {e.get('message', '')}".strip() for e in items or []
+                         if isinstance(e, dict))[:300] or "no reason given"
+
+    def rest(self, method, path, body=None, query=None):
+        out = self._call(method, path, body, query)
+        if not out.get("success"):
+            raise CloudflareError("Cloudflare refused: " + self._errors(out.get("errors")))
+        return out
+
+    def graphql(self, query, variables):
+        out = self._call("POST", "/graphql", {"query": query, "variables": variables})
+        if out.get("errors"):
+            raise CloudflareError("Cloudflare analytics refused: " + self._errors(out["errors"]))
+        return out.get("data") or {}
+
+
+def cf_targets(net):
+    """One ban (an ip_network) as IP Access Rule configurations [(target, value)],
+    or None when Cloudflare can't hold it without blocking more than was banned
+    (or only in more than CF_MAX_EXPANSION rules). Cloudflare takes single
+    addresses and ranges of exactly /16 or /24 (IPv4), /32, /48 or /64 (IPv6)."""
+    p = net.prefixlen
+    if net.version == 4:
+        if p == 32:
+            return [("ip", str(net.network_address))]
+        if p in (16, 24):
+            return [("ip_range", str(net))]
+        if 16 < p < 24 and 2 ** (24 - p) <= CF_MAX_EXPANSION:
+            return [("ip_range", str(s)) for s in net.subnets(new_prefix=24)]
+        if 24 < p < 32 and 2 ** (32 - p) <= CF_MAX_EXPANSION:
+            return [("ip", str(a)) for a in net]
+        return None
+    if p == 128:
+        return [("ip6", str(net.network_address))]
+    if p in (32, 48, 64):
+        return [("ip_range", str(net))]
+    for step in (48, 64):
+        if step - 16 < p < step and 2 ** (step - p) <= CF_MAX_EXPANSION:
+            return [("ip_range", str(s)) for s in net.subnets(new_prefix=step)]
+    return None
+
+
+def _cf_key(target, value):
+    """The comparable form of one rule's (target, value), or None for other kinds
+    (country, ASN) and anything unparseable."""
+    try:
+        if target in ("ip", "ip6"):
+            return ("ip6" if ":" in str(value) else "ip", str(ipaddress.ip_address(str(value))))
+        if target == "ip_range":
+            return ("ip_range", str(ipaddress.ip_network(str(value), strict=False)))
+    except ValueError:
+        pass
+    return None
+
+
+class CloudflareEnforcer:
+    """Keeps the zone's IP Access Rules labelled CF_NOTE equal to the SOC ban list.
+    Rules made another way (fail2ban's 'fail2ban-<jail>', ones added by hand) are
+    never touched, and an address one of them already blocks is not added again.
+    Needs Zone > Firewall Services > Edit (the permission fail2ban's token has)."""
+
+    def __init__(self, cfg, api):
+        self.cfg, self.api = cfg, api
+        self.applied = None
+        self.reconciled = 0.0
+
+    def plan(self, bans):
+        """bans: [(cidr, reason)], newest first -> ({key: (target, value, note)}, unexpressible, over_limit)."""
+        wanted, unexpressible, over = {}, [], 0
+        for cidr, reason in bans:
+            net = ipaddress.ip_network(cidr, strict=False)
+            targets = cf_targets(net)
+            if targets is None:
+                unexpressible.append(str(net))
+                continue
+            if len(wanted) + len(targets) > self.cfg.cf_max_rules:
+                over += 1
+                continue
+            note = f"{CF_NOTE}: " + _CF_NOTE_SAFE.sub("-", reason or "SOC console ban")
+            for target, value in targets:
+                wanted.setdefault(_cf_key(target, value), (target, value, note[:120]))
+        return wanted, unexpressible, over
+
+    def _rules(self):
+        path = f"/zones/{self.cfg.cf_zone_id}/firewall/access_rules/rules"
+        out, page = [], 1
+        while page <= 100:
+            res = self.api.rest("GET", path, query={"mode": "block", "per_page": 500, "page": page})
+            items = res.get("result") or []
+            for r in items:
+                conf = r.get("configuration") or {}
+                key = _cf_key(conf.get("target"), conf.get("value"))
+                if key is None:
+                    continue
+                ours = str(r.get("notes") or "").startswith(CF_NOTE) and (r.get("scope") or {}).get("type", "zone") == "zone"
+                out.append({"id": r.get("id"), "key": key, "ours": ours})
+            if not items or page >= int((res.get("result_info") or {}).get("total_pages") or 1):
+                break
+            page += 1
+        return out
+
+    def apply(self, bans):
+        wanted, unexpressible, over = self.plan(bans)
+        digest = hashlib.sha256(json.dumps(sorted(wanted), default=str).encode()).hexdigest()
+        status = {"rules": len(wanted), "added": 0, "removed": 0, "pending": 0,
+                  "unexpressible": len(unexpressible), "over_limit": over}
+        if digest == self.applied and time.time() - self.reconciled < CF_RECONCILE_SECONDS:
+            return status
+        rules = self._rules()
+        ours = {r["key"]: r["id"] for r in rules if r["ours"]}
+        elsewhere = {r["key"] for r in rules if not r["ours"]}
+        remove = [rid for key, rid in ours.items() if key not in wanted]
+        add = [key for key in wanted if key not in ours and key not in elsewhere]
+        budget = CF_MAX_CHANGES
+        path = f"/zones/{self.cfg.cf_zone_id}/firewall/access_rules/rules"
+        for rid in remove[:budget]:
+            self.api.rest("DELETE", f"{path}/{rid}")
+            status["removed"] += 1
+        budget -= status["removed"]
+        for key in add[:max(0, budget)]:
+            target, value, note = wanted[key]
+            try:
+                self.api.rest("POST", path, body={"mode": "block", "configuration": {"target": target, "value": value},
+                                                  "notes": note})
+            except CloudflareError as exc:
+                if "duplicate" not in str(exc).lower():     # another rule already blocks it: nothing to do
+                    raise
+            status["added"] += 1
+        status["pending"] = len(remove) + len(add) - status["removed"] - status["added"]
+        if status["pending"] == 0:
+            self.applied, self.reconciled = digest, time.time()
+        return status
+
+
+def _iso_epoch(text):
+    try:
+        return float(calendar.timegm(time.strptime(str(text)[:19], "%Y-%m-%dT%H:%M:%S")))
+    except (ValueError, TypeError):
+        return None
+
+
+def _iso(epoch):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch))
+
+
+def parse_cloudflare_event(row):
+    """One Cloudflare firewall event (GraphQL firewallEventsAdaptive) -> event dict, or None."""
+    if not isinstance(row, dict):
+        return None
+    action = _CF_ACTIONS.get(str(row.get("action") or "").lower())
+    ip = _ip(str(row.get("clientIP") or ""))
+    if action is None or ip is None:
+        return None
+    rule = "cloudflare:" + str(row.get("source") or "edge") + (f":{row['ruleId']}" if row.get("ruleId") else "")
+    path, query = str(row.get("clientRequestPath") or ""), str(row.get("clientRequestQuery") or "")
+    if query and not query.startswith("?"):
+        query = "?" + query
+    method, host, country = (str(row.get(k) or "") for k in
+                             ("clientRequestHTTPMethodName", "clientRequestHTTPHost", "clientCountryName"))
+    return {"layer": "edge", "action": action, "ts": _iso_epoch(row.get("datetime")), "src_ip": str(ip),
+            "method": method if re.fullmatch(r"[A-Z]{1,10}", method) else None,
+            "host": host if re.fullmatch(r"[A-Za-z0-9.-]{1,253}(?::[0-9]{1,5})?", host) else None,
+            "path_b64": b64((path + query)[:512]) if path else None, "rule": _RULE_SAFE.sub("-", rule)[:200],
+            "country": country if re.fullmatch(r"[A-Z]{2}", country) else None, "protocol": "tcp", "dst_port": 443}
+
+
+class CloudflareEventsSource:
+    """Cloudflare's firewall events (the dashboard's Security -> Events) from its
+    GraphQL Analytics API: blocks, challenges and logged matches of every
+    Cloudflare rule, its IP Access Rules included. Needs Zone > Analytics > Read.
+    The cursor lives in the state file; an event already sent at the cursor's
+    second is recognised by its Ray ID and not sent twice."""
+
+    def __init__(self, cfg, api, state):
+        self.cfg, self.api, self.state = cfg, api, state
+
+    def events(self, now=None):
+        now = int(time.time() if now is None else now)
+        until = now - CF_EVENTS_LAG
+        since = max(int(self.state.get("cf_events") or until - 300), now - CF_EVENTS_MAX_BACKFILL)
+        if until <= since:
+            return []
+        data = self.api.graphql(CF_EVENTS_QUERY, {"zoneTag": self.cfg.cf_zone_id,
+                                                  "filter": {"datetime_geq": _iso(since), "datetime_lt": _iso(until)}})
+        zones = ((data.get("viewer") or {}).get("zones")) or []
+        rows = [r for r in ((zones[0] or {}).get("firewallEventsAdaptive") if zones else None) or [] if isinstance(r, dict)]
+        seen = set(self.state.get("cf_seen") or [])
+        out = [e for e in (parse_cloudflare_event(r) for r in rows if not r.get("rayName") or r["rayName"] not in seen) if e]
+        if len(rows) >= CF_EVENTS_LIMIT:
+            # More in the window than one answer holds: carry on from the last second
+            # read. Only more than CF_EVENTS_LIMIT events inside one second can lose
+            # some: the cursor then moves on a second so the read can't stall.
+            last = int(_iso_epoch(rows[-1].get("datetime")) or since)
+            last = last if last > since else since + 1
+            self.state["cf_events"] = last
+            self.state["cf_seen"] = [r["rayName"] for r in rows
+                                     if r.get("rayName") and int(_iso_epoch(r.get("datetime")) or 0) >= last][-CF_EVENTS_LIMIT:]
+        else:
+            self.state["cf_events"], self.state["cf_seen"] = until, []
+        return out
+
+
 # ── the agent ────────────────────────────────────────────────────────────────
 class Agent:
-    def __init__(self, cfg, client=None, boto3=None):
+    def __init__(self, cfg, client=None, boto3=None, cf_api=None):
         self.cfg = cfg
         self.client = client or AppClient(cfg)
         self.state_path = os.path.join(cfg.state_dir, "state.json")
@@ -689,6 +971,7 @@ class Agent:
         self.blocklist_status = {}
         self.last_blocklist = 0.0
         self.last_aws = 0.0
+        self.last_cf = 0.0
         self.tails = [
             ("host", FileTail(cfg.kern_log, self.state, "kern"), parse_kern_line),
             ("fail2ban", FileTail(cfg.fail2ban_log, self.state, "f2b"), parse_fail2ban_line),
@@ -708,6 +991,11 @@ class Agent:
                     self.edge = EdgeEnforcer(cfg, boto3)
                 if cfg.waf_log_group or cfg.flow_log_group or cfg.waf_acl_name:
                     self.cloud = CloudWatchSource(cfg, boto3, self.state)
+        self.cf_edge = self.cf_source = None
+        if cfg.cf_enabled():
+            api = cf_api or CloudflareAPI(cfg)
+            self.cf_edge = CloudflareEnforcer(cfg, api) if cfg.cf_enforce else None
+            self.cf_source = CloudflareEventsSource(cfg, api, self.state) if cfg.cf_events else None
 
     def _load_state(self):
         try:
@@ -753,10 +1041,18 @@ class Agent:
                     self._ok(layer)
                 except Exception as exc:        # boto3 raises many types; report, keep running
                     self._fail(layer, exc)
+        if self.cf_source and time.time() - self.last_cf >= self.cfg.cf_interval:
+            self.last_cf = time.time()
+            try:
+                events += self.cf_source.events()
+                self._ok("edge")
+            except Exception as exc:
+                self._fail("edge", exc)
         return aggregate(events)
 
     def status(self):
-        return {"version": VERSION, "mode": "edge" if self.cfg.aws_enabled() else "direct",
+        mode = "cloudflare" if self.cfg.cf_enabled() else "edge" if self.cfg.aws_enabled() else "direct"
+        return {"version": VERSION, "mode": mode,
                 "layers": self.layers, "blocklist": self.blocklist_status, "dropped_events": self.dropped}
 
     def send(self):
@@ -788,6 +1084,20 @@ class Agent:
                 self._ok("edge_blocklist")
             except Exception as exc:
                 self._fail("edge_blocklist", exc)
+        if self.cf_edge:
+            # Newest ban first (the list's order), so a rule cap keeps the latest.
+            kept = set(v4) | set(v6)
+            bans = []
+            for item in bl.get("block") or []:
+                if _valid_net(item.get("cidr")):
+                    cidr = str(ipaddress.ip_network(str(item["cidr"]), strict=False))
+                    if cidr in kept:
+                        bans.append((cidr, str(item.get("reason") or "")))
+            try:
+                status["cloudflare"] = self.cf_edge.apply(bans)
+                self._ok("cloudflare_blocklist")
+            except Exception as exc:
+                self._fail("cloudflare_blocklist", exc)
         self.blocklist_status = status
         return status
 
@@ -862,6 +1172,30 @@ def cmd_check(cfg):
             _log("PASS boto3 available for the AWS edge")
         except ImportError:
             _log("FAIL AWS settings are present but python3-boto3 is not installed")
+            rc = 1
+    if cfg.cf_enabled():
+        rc = max(rc, check_cloudflare(cfg, CloudflareAPI(cfg)))
+    return rc
+
+
+def check_cloudflare(cfg, api):
+    """Asks Cloudflare whether the token can do what each part needs. -> 0 or 1."""
+    rc = 0
+    if cfg.cf_enforce:
+        try:
+            api.rest("GET", f"/zones/{cfg.cf_zone_id}/firewall/access_rules/rules", query={"per_page": 1})
+            _log("PASS Cloudflare: the token can manage IP Access Rules (console bans go to Cloudflare)")
+        except CloudflareError as exc:
+            _log(f"FAIL Cloudflare IP Access Rules: {exc} (the token needs Zone > Firewall Services > Edit)")
+            rc = 1
+    if cfg.cf_events:
+        try:
+            now = int(time.time())
+            api.graphql(CF_EVENTS_QUERY, {"zoneTag": cfg.cf_zone_id,
+                                          "filter": {"datetime_geq": _iso(now - 600), "datetime_lt": _iso(now)}})
+            _log("PASS Cloudflare: the token can read firewall events (they reach the SOC console)")
+        except CloudflareError as exc:
+            _log(f"FAIL Cloudflare firewall events: {exc} (the token needs Zone > Analytics > Read)")
             rc = 1
     return rc
 

@@ -38,8 +38,9 @@ the Terraform is ready but has not been applied (see [The AWS edge](#1-the-aws-e
 3. **The app** refuses that source on its next request (`_enforce_ip_ban`).
 4. **The firewall agent** fetches the list every 15 s (`GET /webhooks/firewall/blocklist`, signed) and
    - drops the source at **the host firewall** (nftables sets `inet hrzest_fw block4/block6`), and
-   - when the edge exists, puts it in **the AWS WAF block list**, so it is refused before it costs
-     a TLS handshake.
+   - at the edge, so it is refused before it reaches the server: with Cloudflare in front, as a
+     **Cloudflare IP Access Rule** labelled `hrzest-soc` ([CLOUDFLARE.md](CLOUDFLARE.md), step 8);
+     with the AWS edge, in **the AWS WAF block list**.
 5. Lifting the ban in the console removes it everywhere the same way.
 
 The agent never blocks a live SSH session's address or anything in `HRZEST_FW_NEVER_BLOCK`, so a
@@ -138,7 +139,8 @@ which also solves DNSSEC (OBS-03).
 **Low-cost alternative:** Cloudflare's Free plan in front of the same host, with no load balancer and
 no monthly cost: [CLOUDFLARE.md](CLOUDFLARE.md). The host scripts support it with
 `install_nginx_waf.sh --cloudflare`, `harden_host_firewall.sh --mode cloudflare` and
-`install_fail2ban_web.sh --cloudflare`.
+`install_fail2ban_web.sh --cloudflare`, and the firewall agent connects it to the SOC console
+both ways (Cloudflare's events in, console bans out): CLOUDFLARE.md step 8.
 
 ### 2. Host firewall (`scripts/harden_host_firewall.sh`)
 

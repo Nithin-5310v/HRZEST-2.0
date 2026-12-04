@@ -44,6 +44,11 @@ ALERT_SQL = "(event_type LIKE 'detection.%%' OR level IN ('ERROR','CRITICAL'))"
 
 
 FAILED_LOGIN_TYPES = tax.LOGIN_FAILURE_EVENTS
+# Alert triage (att_master.soc_alert_states): new (no row) -> acknowledged -> closed.
+# "open" = not closed. The header badge counts new alerts this many days back.
+TRIAGE_FILTERS = ("new", "acknowledged", "closed", "open")
+ALERT_TRIAGE_DAYS = 7
+_STATE_OF = "(SELECT s.status FROM att_master.soc_alert_states s WHERE s.event_id = ev.id)"
 HONEYPOT_TYPES = ("secops.honeypot_triggered", "honeypot.tcp_decoy_hit")
 WAF_BLOCK_TYPES = ("waf.sqli_blocked", "waf.xss_blocked", "waf.path_traversal_blocked")
 
@@ -344,7 +349,21 @@ def pulse():
     with read_cursor("att_master") as cur:
         cur.execute("SELECT COUNT(*) FROM soc_cases WHERE status IN ('open','investigating','contained')")
         open_cases = cur.fetchone()[0]
-    return {"now": iso(now), "threat": threat_level(lh), "last_hour": lh, "alerts_24h": alerts_24h, "open_cases": open_cases}
+    return {"now": iso(now), "threat": threat_level(lh), "last_hour": lh, "alerts_24h": alerts_24h,
+            "alerts_new": new_alert_count(), "open_cases": open_cases}
+
+
+def new_alert_count():
+    """Alerts nobody has acknowledged or closed, in the last ALERT_TRIAGE_DAYS: the
+    header badge. Cached like the other cross-schema counts; a triage change
+    clears the cache (soc_actions._invalidate)."""
+    def build():
+        with read_cursor("public") as cur:
+            ev, ep = soc_scope.events_cte(cur, ALERT_TRIAGE_DAYS * 24)
+            cur.execute(ev + "SELECT COUNT(*) FROM ev WHERE created_at >= NOW() - (%s * INTERVAL '1 day') AND "  # nosec B608
+                        + ALERT_SQL + " AND " + _STATE_OF + " IS NULL", ep + [ALERT_TRIAGE_DAYS])
+            return cur.fetchone()[0]
+    return _cached(("alerts_new",), build)
 
 
 def event_totals(hours=24):
@@ -361,7 +380,7 @@ def event_totals(hours=24):
 
 # ── events ───────────────────────────────────────────────────────────
 def search_events(*, q=None, levels=None, family=None, event_type=None, ip=None, identifier=None, tenant=None,
-                  alerts_only=False, hours=24, cursor=None, limit=100, since=None):
+                  alerts_only=False, hours=24, cursor=None, limit=100, since=None, triage=None):
     hours = hours_arg(hours)
     limit = clamp_int(limit, 100, 1, 200)
     where, params = [_WINDOW], [hours]
@@ -396,6 +415,10 @@ def search_events(*, q=None, levels=None, family=None, event_type=None, ip=None,
             params.append(tenant[:100].lower())
         if alerts_only:
             where.append(ALERT_SQL)
+        if triage in TRIAGE_FILTERS:
+            where.append({"new": _STATE_OF + " IS NULL", "acknowledged": _STATE_OF + " = 'acknowledged'",
+                          "closed": _STATE_OF + " = 'closed'",
+                          "open": "COALESCE(" + _STATE_OF + ", 'new') <> 'closed'"}[triage])
         if q:
             pat = "%" + like_escape(q.strip()[:200]) + "%"
             clause = ("(message ILIKE %s ESCAPE '\\' OR identifier ILIKE %s ESCAPE '\\' OR path ILIKE %s ESCAPE '\\' "
@@ -423,9 +446,22 @@ def search_events(*, q=None, levels=None, family=None, event_type=None, ip=None,
             cur.execute("SELECT source_event_id, id, status FROM soc_cases WHERE source_event_id = ANY(%s)",
                         ([e["id"] for e in ev],))
             linked = {r[0]: {"id": r[1], "status": r[2]} for r in cur.fetchall()}
+        states = alert_states([e["id"] for e in ev if e["alert"]])
         for e in ev:
             e["case"] = linked.get(e["id"])
+            if e["alert"]:
+                e["triage"] = states.get(e["id"], {"status": "new"})
     return {"events": ev, "next_cursor": ev[-1]["id"] if more and ev else None, "hours": hours}
+
+
+def alert_states(ids):
+    """{event_id: {status, by, at, note}} for the alerts someone has triaged."""
+    if not ids:
+        return {}
+    with read_cursor("att_master") as cur:
+        cur.execute("SELECT event_id, status, actor, updated_at, note FROM soc_alert_states WHERE event_id = ANY(%s)",
+                    (list(ids),))
+        return {i: {"status": s, "by": a, "at": iso(t), "note": n} for i, s, a, t, n in cur.fetchall()}
 
 
 def event_detail(event_id):
@@ -466,6 +502,8 @@ def event_detail(event_id):
     with read_cursor("att_master") as cur:
         cur.execute("SELECT id, status, title FROM soc_cases WHERE source_event_id=%s ORDER BY id DESC LIMIT 5", (event_id,))
         ev["cases"] = [{"id": a, "status": b, "title": c} for a, b, c in cur.fetchall()]
+    if ev["alert"]:
+        ev["triage"] = alert_states([event_id]).get(event_id, {"status": "new"})
     return ev
 
 
@@ -1376,7 +1414,7 @@ def _firewall_check(add):
     if not firewall_events.secret():
         add("firewall", title, "warn",
             "FIREWALL_AGENT_SECRET is not set (or shorter than 32 characters): the host firewall, ModSecurity, "
-            "fail2ban and the AWS edge cannot report here or receive the ban list.", fix)
+            "fail2ban and the edge (Cloudflare or the AWS WAF) cannot report here or receive the ban list.", fix)
         return
     try:
         with read_cursor("att_master") as cur:

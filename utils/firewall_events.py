@@ -3,7 +3,8 @@
 
 Layers (docs/FIREWALL.md):
 
-  edge      AWS WAF on the load balancer        (firewall agent, from CloudWatch)
+  edge      Cloudflare's firewall              (firewall agent, from Cloudflare's GraphQL analytics)
+            or the AWS WAF on a load balancer  (firewall agent, from CloudWatch)
   network   VPC flow logs: security-group REJECTs (firewall agent, from CloudWatch)
   host      ufw / nftables drops, [FW-DROP]      (firewall agent, from the kernel log)
   proxy     nginx + ModSecurity (OWASP CRS)      (firewall agent, from the audit log)
@@ -14,12 +15,12 @@ Layers (docs/FIREWALL.md):
 Everything outside the app arrives through one signed channel,
 POST /webhooks/firewall/events (blueprints/firewall_ingest.py), from the host's
 firewall agent (scripts/firewall_agent/). The same agent fetches the active
-ban list (blocklist()) and enforces it in the host firewall and, when the edge
-exists, in the AWS WAF block list -- so a ban made in the SOC console reaches
-every layer, not just the app.
+ban list (blocklist()) and enforces it in the host firewall and at the edge --
+Cloudflare IP Access Rules labelled hrzest-soc, or the AWS WAF block list -- so
+a ban made in the SOC console reaches every layer, not just the app.
 
-Rows are recorded as they happened: nothing here is sample data, and nothing is
-looked up at an outside service. Allowed traffic is counted only where a layer
+Rows are recorded as they happened: nothing here is sample data, and the app
+looks nothing up at an outside service (the agent reads the edge's own records). Allowed traffic is counted only where a layer
 keeps a real counter (the edge WAF's own metrics, reported by the agent):
 storing every allowed request or packet in the app's database would be the
 wrong tool -- those stay in nginx's access log and CloudWatch.

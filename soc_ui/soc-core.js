@@ -549,7 +549,7 @@
     t.title = p.threat.reasons.join('. ');
     var ts = Date.parse(String(p.now).replace(' ', 'T').slice(0, 19) + 'Z');
     if (!isNaN(ts)) SOC.skew = ts - Date.now();
-    setBadge('alerts', p.alerts_24h); setBadge('cases', p.open_cases);
+    setBadge('alerts', p.alerts_new != null ? p.alerts_new : p.alerts_24h); setBadge('cases', p.open_cases);
     SOC.pulse = p;
   }
   SOC.refreshPulse = function (poll) {
