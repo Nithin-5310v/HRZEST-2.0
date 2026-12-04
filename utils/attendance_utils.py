@@ -373,20 +373,40 @@ def get_billable_past_days(year, month):
 ATTENDANCE_LOCKOUT_MAX_ATTEMPTS = 4
 
 
+def lockout_message(failed_count, reason):
+    """What a locked employee is shown: that check-in is locked for today, why,
+    and who can help. The cause on its own ("Face does not match") reads as
+    "try again": on 2026-12-04 one employee retried 14 times in seven minutes
+    without being told they were locked. Only the cause's first sentence is
+    kept, so "Face did not match. Please try again." doesn't invite a retry."""
+    cause = (reason or "").strip().split(". ")[0].strip().rstrip(".")
+    try:
+        attempts = int(failed_count)
+    except (TypeError, ValueError):
+        attempts = 0
+    if attempts < 1:
+        attempts = ATTENDANCE_LOCKOUT_MAX_ATTEMPTS
+    msg = f"Check-in locked: {attempts} failed attempts today"
+    if cause:
+        msg += f" ({cause})"
+    return msg + ". Ask your admin to mark today's attendance."
+
+
 def check_attendance_lockout(employee_id, date):
-    """Returns (locked: bool, reason: str)."""
+    """Returns (locked: bool, message: str); the message is lockout_message()."""
     try:
         db = get_db_connection()
         cursor = db.cursor(buffered=True)
         cursor.execute(
-            "SELECT locked, lock_reason FROM attendance_lockouts WHERE employee_id=%s AND date=%s",
+            "SELECT locked, lock_reason, failed_count FROM attendance_lockouts "
+            "WHERE employee_id=%s AND date=%s",
             (employee_id, date)
         )
         row = cursor.fetchone()
         cursor.close()
         db.close()
         if row and row[0]:
-            return True, row[1] or "Attendance marking is locked for today. Contact your admin."
+            return True, lockout_message(row[2], row[1])
     except Exception as exc:
         # Fails open (treated as not-locked) -- acceptable since this is a
         # UX guard against repeated failed check-ins, not the actual
