@@ -69,6 +69,16 @@ FAMILIES = {
     "other": "Other",
 }
 
+# Refused sign-ins to the product, at every door (company users, their MFA code,
+# platform admins and theirs). The Overview "Failed logins" tile, its brief, the
+# live strip and the log analyser's brute-force / stuffing rules all count these.
+LOGIN_FAILURE_EVENTS = ("auth.failure", "auth.platform_admin_login_failed", "auth.mfa_failure",
+                        "auth.platform_admin_mfa_failure")
+# Completed sign-ins. Never an attempt at guessing: the log analyser counts them
+# only to spot a success that follows many failures from the same address.
+LOGIN_SUCCESS_EVENTS = ("auth.admin_login_success", "auth.platform_admin_login_success", "auth.oauth_login_success",
+                        "auth.mobile_bridge_login", "soc.login_success")
+
 # (family, human label, techniques)
 _EXACT = {
     # --- authentication ---

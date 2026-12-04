@@ -171,3 +171,20 @@ def test_nothing_outside_the_console_links_to_it():
 def test_soc_is_a_reserved_url_segment():
     from utils.tenant_routing import RESERVED_PATH_SEGMENTS
     assert "soc" in RESERVED_PATH_SEGMENTS
+
+
+# ── review 2026-12-04 ──
+def test_every_view_refresh_is_a_background_request():
+    """A refresh without the poll flag (X-SOC-Poll) counts as activity on the server,
+    so a view left open kept the session from ever going idle (Firewall did)."""
+    for path in JS_FILES:
+        for i, line in enumerate(_read(path).splitlines(), 1):
+            m = re.search(r"api\.get\('/socperson/api/(?:firewall|health|traffic|overview)'", line)
+            if m:
+                assert "!initial" in line, f"{path.name}:{i} refreshes without the poll flag"
+
+
+def test_the_idle_sign_out_ends_the_session_on_the_server():
+    core = _read(UI / "soc-core.js")
+    body = core[core.index("function idleWatch"):core.index("/* ---------- live indicator")]
+    assert "fetch('/socperson/logout'" in body and "'X-CSRF-Token': csrf()" in body

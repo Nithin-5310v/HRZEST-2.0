@@ -20,12 +20,16 @@
     return s;
   };
   const field = (label, control, id) => h('div', { class: 'field' }, h('label', { for: id }, label), control);
-  const when = (ts) => ts ? h('span', { class: 'when', title: ts }, fmt.time(ts), h('div', { class: 'note' }, fmt.ago(ts))) : null;
+  const when = (ts) => ts ? h('span', { class: 'when', title: fmt.full(ts) }, fmt.time(ts), h('div', { class: 'note' }, fmt.ago(ts))) : null;
   // For the Overview's half-width cards: "10m ago", exact time on hover, so the
   // row's Ban button fits instead of sitting past the card's edge.
-  const whenShort = (ts) => ts ? h('span', { class: 'when', title: fmt.time(ts) }, fmt.ago(ts)) : null;
+  const whenShort = (ts) => ts ? h('span', { class: 'when', title: fmt.full(ts) }, fmt.ago(ts)) : null;
   const act = (p, ok) => p.then((r) => { if (ok) SOC.toast(ok, 'good'); return r; }).catch((e) => { SOC.toast(e.message, 'bad'); throw e; });
   const needs = (role) => SOC.can(role);
+
+  // A ban count missing some companies says so: those lists could not be read
+  // (timeout, busy database), so the real number may be higher.
+  const unread = (n) => 'at least: ' + n + (n === 1 ? ' company list' : ' company lists') + ' could not be read';
 
   // "Right now" on the Overview: fixed 1 h / 24 h numbers from the live feed
   // (utils/live_feed.py), redrawn in place every few seconds.
@@ -44,8 +48,9 @@
         k.failed_logins_1h > 20 ? 'medium' : 'info', SOC.explainHref('kpi', 'failed_logins'), 'lock'),
       SOC.kpi('Alerts (1 h)', fmt.n(k.alerts_1h), fmt.n(k.alerts_24h) + ' in 24 h', k.alerts_1h ? 'high' : 'ok', '#/alerts', 'alerts'),
       SOC.kpi('401 / 403 (1 h)', denied[0], denied[1], d.source !== 'ok' ? 'info' : d.s401 + d.s403 > 100 ? 'medium' : 'ok', '#/traffic', 'traffic'),
-      SOC.kpi('Blocked IPs', fmt.n(k.blocked_ips), k.blocked_ips_testing ? '+' + fmt.n(k.blocked_ips_testing) + ' on your test addresses' : 'banned now',
-        'info', '#/response', 'ban'),
+      SOC.kpi('Blocked IPs', fmt.n(k.blocked_ips), k.blocked_ips_unread ? unread(k.blocked_ips_unread)
+        : k.blocked_ips_testing ? '+' + fmt.n(k.blocked_ips_testing) + ' on your test addresses' : 'banned now',
+        k.blocked_ips_unread ? 'medium' : 'info', '#/response', 'ban'),
       SOC.kpi('Open cases', fmt.n(p.open_cases), 'open, investigating or contained', p.open_cases ? 'medium' : 'ok', '#/cases', 'cases'),
       SOC.kpi('Signed in', k.signed_in ? fmt.n(k.signed_in.count) : '–',
         k.signed_in && k.signed_in.errors ? k.signed_in.errors + ' compan' + (k.signed_in.errors === 1 ? 'y' : 'ies') + ' could not be read' : 'company sessions now',
@@ -170,7 +175,8 @@
           SOC.kpi('WAF blocks', fmt.n(k.waf_blocks), '', k.waf_blocks ? 'medium' : 'ok', ex('kpi', 'waf_blocks'), 'response'),
           SOC.kpi('Honeypot hits', fmt.n(k.honeypot_hits), '', k.honeypot_hits ? 'medium' : 'ok', ex('kpi', 'honeypot_hits'), 'target'),
           SOC.kpi('Unique IPs', fmt.n(k.unique_ips), 'internet sources', 'info', ex('kpi', 'unique_ips'), 'globe'),
-          SOC.kpi('Active bans', fmt.n(d.active_bans), d.active_bans_testing ? '+' + fmt.n(d.active_bans_testing) + ' on your test addresses' : '', 'info', '#/response', 'ban'),
+          SOC.kpi('Active bans', fmt.n(d.active_bans), d.active_bans_unread ? unread(d.active_bans_unread)
+            : d.active_bans_testing ? '+' + fmt.n(d.active_bans_testing) + ' on your test addresses' : '', d.active_bans_unread ? 'medium' : 'info', '#/response', 'ban'),
           SOC.kpi('Open cases', fmt.n(d.cases.open), '', d.cases.open ? 'medium' : 'ok', '#/cases', 'cases')));
 
         const canvas = h('canvas', { role: 'img', 'aria-label': 'Events over time by severity' });
@@ -227,9 +233,11 @@
         });
       };
       await draw(true);
-      ctl.poll(() => { if (!SOC.drawer.isOpen()) draw(false).catch(() => {}); }, 15000);
-      // New events redraw it straight away (the feed delivers at most one batch per few seconds).
-      ctl.onEvents(() => { if (!SOC.drawer.isOpen()) draw(false).catch(() => {}); });
+      // The 15 s poll and new events (the feed delivers a batch every few seconds)
+      // share one refresh, never two at once.
+      const refresh = SOC.serial(() => draw(false));
+      ctl.poll(() => { if (!SOC.drawer.isOpen()) refresh(); }, 15000);
+      ctl.onEvents(() => { if (!SOC.drawer.isOpen()) refresh(); });
     }
   });
 
@@ -447,7 +455,9 @@
       const acts = h('div', { class: 'row' });
       if (kind === 'ip' && needs('analyst')) {
         if (d.ban) acts.appendChild(h('button', { class: 'btn ghost small', type: 'button', onclick: () => {
-          SOC.confirm('Lift the ban on ' + d.value + (d.ban.company ? ' in ' + d.ban.company + '\'s list' : '') + '?', { danger: false }).then((ok) => ok && act(api.post('/socperson/api/bans/remove', { ip: d.value, tenant_id: d.ban.tenant_id }), 'Ban lifted').then(() => SOC.reload()).catch(() => {}));
+          // Inside a range ban the range is what is lifted: lifting the address alone did nothing.
+          const target = d.ban.range || d.value;
+          SOC.confirm('Lift the ban on ' + target + (d.ban.range ? ' (every address in that range)' : '') + (d.ban.company ? ' in ' + d.ban.company + '\'s list' : '') + '?', { danger: false }).then((ok) => ok && act(api.post('/socperson/api/bans/remove', { ip: target, tenant_id: d.ban.tenant_id }), 'Ban lifted').then(() => SOC.reload()).catch(() => {}));
         } }, 'Lift ban'));
         else if (!d.protected) acts.appendChild(h('button', { class: 'btn danger small', type: 'button', onclick: () => SOC.drawer.open('Ban ' + d.value, SOC.banForm(d.value, () => SOC.reload())) }, 'Ban IP'));
       }
@@ -456,7 +466,7 @@
       out.append(title, acts);
       if (kind === 'ip') out.appendChild(locationCard(res.geo, res.geo_status));
       if (d.excluded) out.appendChild(SOC.callout(d.excluded, 'warn'));
-      if (d.ban) out.appendChild(SOC.callout((d.ban.company ? 'Banned in ' + d.ban.company + '\'s own list' + (d.ban.other_companies ? ' (and ' + d.ban.other_companies + ' other compan' + (d.ban.other_companies === 1 ? 'y' : 'ies') + ')' : '') + ' by ' : 'Banned by ') + (d.ban.by || 'unknown') + ' on ' + fmt.time(d.ban.at) + ' — ' + (d.ban.reason || 'no reason recorded') + (d.ban.expires ? ' (until ' + fmt.time(d.ban.expires) + ')' : ' (until lifted)'), 'bad'));
+      if (d.ban) out.appendChild(SOC.callout((d.ban.range ? 'Banned as part of the range ' + d.ban.range + ' by ' : d.ban.company ? 'Banned in ' + d.ban.company + '\'s own list' + (d.ban.other_companies ? ' (and ' + d.ban.other_companies + ' other compan' + (d.ban.other_companies === 1 ? 'y' : 'ies') + ')' : '') + ' by ' : 'Banned by ') + (d.ban.by || 'unknown') + ' on ' + fmt.time(d.ban.at) + ' — ' + (d.ban.reason || 'no reason recorded') + (d.ban.expires ? ' (until ' + fmt.time(d.ban.expires) + ')' : ' (until lifted)'), 'bad'));
       out.appendChild(h('div', { class: 'grid kpis' },
         SOC.kpi('Events', fmt.n(d.events), 'last ' + d.days + ' days', 'info'), SOC.kpi('High severity', fmt.n(d.high_severity), '', d.high_severity ? 'high' : 'ok'),
         SOC.kpi('Kinds of event', fmt.n(d.event_types), '', 'info'), SOC.kpi('First seen', d.first_seen ? fmt.time(d.first_seen).slice(5, 16) : '–', fmt.ago(d.first_seen), 'info'),

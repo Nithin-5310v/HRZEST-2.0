@@ -147,7 +147,11 @@ def list_reviews(status="pending", limit=LIST_LIMIT):
         cur.execute("SELECT status, COUNT(*) FROM soc_ban_reviews WHERE ip <> ALL(%s) GROUP BY status", (hidden,))
         counts = {s: 0 for s in STATUSES}
         counts.update({s: n for s, n in cur.fetchall()})
-    return {"reviews": rows, "counts": counts, "status": status, "auto_ban": auto_ban_enabled()}
+        # Over every pending item: the list holds only the LIST_LIMIT most recently seen.
+        cur.execute("SELECT MIN(first_seen) FROM soc_ban_reviews WHERE status='pending' AND ip <> ALL(%s)", (hidden,))
+        oldest = cur.fetchone()[0]
+    return {"reviews": rows, "counts": counts, "status": status, "auto_ban": auto_ban_enabled(),
+            "oldest_pending": iso(oldest)}
 
 
 def decide(ip, action, actor, actor_ip, minutes=None, days=None, note=None):
@@ -176,10 +180,23 @@ def decide(ip, action, actor, actor_ip, minutes=None, days=None, note=None):
         _mark(ip, "banned", actor, note, None)
         return True, "banned"
 
+    # Dismiss ("false positive: nothing is blocked") and trust ("known-good") on an
+    # address that is banned -- the Banned tab's "Change" -- must lift the ban too.
+    # Marking the review alone left the customer locked out while the console
+    # showed the review as settled.
+    lifted = False
+    if _platform_ban_active(ip):
+        from utils import soc_actions
+        ok, msg = soc_actions.unban_ip(ip, actor, actor_ip)
+        if not ok:
+            return False, f"The ban could not be lifted ({msg}), so nothing was changed."
+        lifted = True
+
     if action == "dismiss":
         _mark(ip, "dismissed", actor, note, None)
-        soc_auth.audit(actor, "ban_review_dismiss", target=ip, detail=note or None, ip=actor_ip)
-        return True, "dismissed"
+        soc_auth.audit(actor, "ban_review_dismiss", target=ip,
+                       detail=("ban lifted" + (" | " + note if note else "")) if lifted else (note or None), ip=actor_ip)
+        return True, "dismissed and the ban lifted" if lifted else "dismissed"
 
     # trust: days=0 / empty means until revoked
     if days in (None, "", 0, "0"):
@@ -188,6 +205,31 @@ def decide(ip, action, actor, actor_ip, minutes=None, days=None, note=None):
         until = datetime.datetime.now() + datetime.timedelta(days=clamp_int(days, 30, 1, MAX_TRUST_DAYS))
     _mark(ip, "trusted", actor, note, until)
     soc_auth.audit(actor, "ban_review_trust", target=ip,
-                   detail=f"{note + ' | ' if note else ''}{'until revoked' if until is None else 'until ' + iso(until)}",
+                   detail=("ban lifted | " if lifted else "") + (f"{note} | " if note else "")
+                   + ("until revoked" if until is None else "until " + iso(until)),
                    ip=actor_ip)
-    return True, "trusted"
+    return True, "trusted and the ban lifted" if lifted else "trusted"
+
+
+def _platform_ban_active(ip):
+    """True while public.banned_ips holds a live ban on `ip` (either spelling)."""
+    from utils.client_ip import parse_ip
+    addr = parse_ip(ip)
+    spellings = sorted({ip, str(addr)} if addr is not None else {ip})
+    with read_cursor("public") as cur:
+        cur.execute("SELECT 1 FROM public.banned_ips WHERE ip = ANY(%s) "
+                    "AND (expires_at IS NULL OR expires_at > NOW()) LIMIT 1", (spellings,))
+        return cur.fetchone() is not None
+
+
+def ban_lifted(ips, actor):
+    """A platform ban was lifted (Response, Lookup, or here): a review still
+    marked "banned" for that address becomes "dismissed", so the Banned tab only
+    lists addresses that are banned. Never raises: lifting the ban is what matters."""
+    try:
+        with write_cursor("att_master") as cur:
+            cur.execute("UPDATE soc_ban_reviews SET status='dismissed', decided_by=%s, decided_at=CURRENT_TIMESTAMP, "
+                        "decision_note='ban lifted' WHERE ip = ANY(%s) AND status='banned'", (actor, list(ips)))
+    except Exception as exc:        # pragma: no cover - logged for operators
+        log_security_event("secops.ban_review_failed", f"Could not update ban review after a lift: {exc}",
+                           level="ERROR", identifier=",".join(ips)[:120])

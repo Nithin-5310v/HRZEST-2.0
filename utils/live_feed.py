@@ -55,8 +55,8 @@ def kpis():
             "COUNT(*) FILTER (WHERE " + q.ALERT_SQL + ") "
             "FROM ev WHERE created_at >= NOW() - INTERVAL '24 hours'", ep)  # nosec B608 -- constant SQL fragments
         failed_1h, failed_24h, lockouts_24h, alerts_1h, alerts_24h = cur.fetchone()
-        ips = q._active_platform_bans(cur) + [ip for ip, n in q._tenant_active_bans().items() for _ in range(n)]
-    blocked, blocked_testing = q._count_bans(ips)
+        entries, ban_errors = q.active_ban_entries(cur)
+    blocked, blocked_testing = q._count_bans(entries)
     with read_cursor("att_master") as cur:
         source = http_telemetry.source_status(cur)
         cur.execute("SELECT COALESCE(SUM(hits) FILTER (WHERE status = 401), 0), "
@@ -68,7 +68,7 @@ def kpis():
         "signed_in": session_registry.count_signed_in(),
         "failed_logins_1h": failed_1h, "failed_logins_24h": failed_24h, "lockouts_24h": lockouts_24h,
         "alerts_1h": alerts_1h, "alerts_24h": alerts_24h,
-        "blocked_ips": blocked, "blocked_ips_testing": blocked_testing,
+        "blocked_ips": blocked, "blocked_ips_testing": blocked_testing, "blocked_ips_unread": len(ban_errors),
         "denied_1h": {"s401": int(s401), "s403": int(s403), "source": source["state"], "last_write": source["last_write"]},
     }
     _kpi_cache.update(at=now, value=value)

@@ -7,6 +7,7 @@ from flask import flash, jsonify, redirect, render_template, request, session
 from utils.auth import (
     HR_ROLE, admin_required, generate_password_hash, record_password_change, require_access, role_required,
 )
+from utils import employee_delete
 from utils.dlp import has_pii_clearance, mask_tail
 from utils.face_utils import _face_recognition_available, face_recognition, detection_array
 from utils.helpers import (
@@ -169,31 +170,27 @@ def delete_employee(emp_id):
         return redirect(tpath("/employees"))
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
-    cursor.execute("SELECT face_image, qr_code FROM employees WHERE employee_id=%s", (emp_id,))
-    row = cursor.fetchone()
-    if row:
-        try:
-            with transaction(db):
-                cursor.execute("DELETE FROM attendance WHERE employee_id=%s", (emp_id,))
-                cursor.execute("DELETE FROM salary_config WHERE employee_id=%s", (emp_id,))
-                cursor.execute("DELETE FROM leave_requests WHERE employee_id=%s", (emp_id,))
-                cursor.execute("DELETE FROM resignation_requests WHERE employee_id=%s", (emp_id,))
-                cursor.execute("DELETE FROM employees WHERE employee_id=%s", (emp_id,))
-        except Exception:
-            cursor.close()
-            db.close()
-            app_log.warning("delete_employee failed mid-transaction for %s, rolled back", emp_id)
-            flash(f"Failed to delete employee '{emp_id}'; no changes were made.", "error")
-            return redirect(tpath("/employees"))
-        for path in row:
-            if path and os.path.exists(path):
-                os.remove(path)
-        _audit("delete_employee", "employees", emp_id, f"Employee {emp_id} permanently deleted")
-        flash(f"Employee '{emp_id}' deleted successfully.", "success")
-    else:
+    try:
+        with transaction(db):
+            result = employee_delete.delete_employee(cursor, emp_id, actor=session.get("admin_username", ""))
+    except employee_delete.HasAdministratorLogin:
+        flash(f"'{emp_id}' has an Administrator login. Remove their Administrator access first, "
+              "then delete the employee.", "error")
+        return redirect(tpath("/employees"))
+    except Exception:
+        app_log.warning("delete_employee failed mid-transaction for %s, rolled back", emp_id, exc_info=True)
+        flash(f"Failed to delete employee '{emp_id}'; no changes were made.", "error")
+        return redirect(tpath("/employees"))
+    finally:
+        cursor.close()
+        db.close()
+    if result is None:
         flash(f"Employee '{emp_id}' not found.", "error")
-    cursor.close()
-    db.close()
+        return redirect(tpath("/employees"))
+    files = employee_delete.remove_files(result["files"])
+    _audit("delete_employee", "employees", emp_id,
+           f"Employee {emp_id} permanently deleted ({result['rows']} rows, {files} files)")
+    flash(f"Employee '{emp_id}' deleted successfully.", "success")
     return redirect(tpath("/employees"))
 
 

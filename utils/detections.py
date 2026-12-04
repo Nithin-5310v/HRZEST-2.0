@@ -39,6 +39,14 @@ PAYROLL_ACTIONS = ("view_salary_list", "view_salary_report", "export_salary_repo
                    "update_bank_details", "save_payout_bank_config", "unlock_payroll")
 
 
+# The account a failed sign-in was against. auth.failure stores the name masked
+# ("j***@gmail.com" -- utils/auth.py), which every j...@gmail.com shares, so the
+# rules group by the keyed fingerprint stored with it (extra_json.account_key)
+# and fall back to the masked name for rows written before it. Pulled out with a
+# regex, not a JSON cast, for the same reason as csp_violation_burst below.
+_ACCOUNT = "COALESCE(substring(extra_json from '\"account_key\": \"([0-9a-f]{16})\"'), identifier)"
+
+
 def _int(name, default):
     try:
         return max(1, int(os.environ.get(name, str(default))))
@@ -56,6 +64,11 @@ class Rule:
     params: Callable[[], tuple]
     describe: Callable[[tuple], tuple]   # row -> (key, human description, extra fields)
     summary: str = ""
+
+
+def _at(tenant):
+    """' at <company>' for a message, or '' when the event had no company."""
+    return f" at {tenant}" if tenant else ""
 
 
 # ── rule definitions ────────────────────────────────────────────────────────
@@ -85,22 +98,22 @@ def _rules():
     return [
         Rule(
             "credential_stuffing", "ERROR", 30, "global",
-            "SELECT ip, COUNT(DISTINCT identifier), COUNT(*) FROM security_events "
+            "SELECT ip, COUNT(DISTINCT " + _ACCOUNT + "), COUNT(*) FROM security_events "
             "WHERE event_type='auth.failure' AND created_at > NOW() - INTERVAL '10 minutes' AND ip IS NOT NULL "
-            "GROUP BY ip HAVING COUNT(DISTINCT identifier) >= %s AND COUNT(*) >= %s",
+            "GROUP BY ip HAVING COUNT(DISTINCT " + _ACCOUNT + ") >= %s AND COUNT(*) >= %s",
             lambda: (stuff_ids, stuff_n),
             lambda r: (r[0], f"One source failed authentication against {r[1]} different accounts "
                        f"({r[2]} attempts in 10 minutes)", {"ip": r[0], "failed_count": r[2]}),
         ),
         Rule(
             "distributed_bruteforce", "ERROR", 30, "global",
-            "SELECT identifier, COUNT(DISTINCT ip), COUNT(*) FROM security_events "
+            "SELECT " + _ACCOUNT + " AS account, MIN(identifier), COUNT(DISTINCT ip), COUNT(*) FROM security_events "
             "WHERE event_type='auth.failure' AND created_at > NOW() - INTERVAL '10 minutes' "
             "AND identifier IS NOT NULL AND ip IS NOT NULL "
-            "GROUP BY identifier HAVING COUNT(DISTINCT ip) >= %s",
+            "GROUP BY account HAVING COUNT(DISTINCT ip) >= %s",
             lambda: (spray_ips,),
-            lambda r: (r[0], f"Account '{r[0]}' is being attacked from {r[1]} different addresses "
-                       f"({r[2]} failures in 10 minutes)", {"identifier": r[0], "failed_count": r[2]}),
+            lambda r: (r[0], f"Account '{r[1]}' is being attacked from {r[2]} different addresses "
+                       f"({r[3]} failures in 10 minutes)", {"identifier": r[1], "failed_count": r[3]}),
         ),
         Rule(
             "tenant_boundary_probe", "ERROR", 30, "global",
@@ -122,11 +135,16 @@ def _rules():
         ),
         Rule(
             "recon_then_probe", "ERROR", 60, "global",
-            "SELECT COALESCE(h.identifier, h.ip) AS src, COUNT(*) FROM security_events h "
+            # Each follow-up event once (it counted honeypot-hit x follow-up pairs), real
+            # blocks only (not WAF housekeeping such as waf.auto_ban, which the honeypot
+            # hit itself writes under SOC_AUTO_BAN), and never the hit itself.
+            "SELECT COALESCE(h.identifier, h.ip) AS src, COUNT(DISTINCT e.id) FROM security_events h "
             "JOIN security_events e ON e.ip = COALESCE(h.identifier, h.ip) AND e.created_at >= h.created_at "
+            "AND e.id <> h.id "
             "WHERE h.event_type IN ('honeypot.tcp_decoy_hit','secops.honeypot_triggered') "
             "AND h.created_at > NOW() - INTERVAL '60 minutes' "
-            "AND (e.event_type LIKE 'waf.%%' OR e.event_type IN ('auth.failure','access.denied','auth.injection_attempt')) "
+            "AND (e.event_type LIKE 'waf.%%\\_blocked' ESCAPE '\\' "
+            "OR e.event_type IN ('auth.failure','access.denied','auth.injection_attempt')) "
             "GROUP BY COALESCE(h.identifier, h.ip)",
             lambda: (),
             lambda r: (r[0], f"{r[0]} touched a honeypot and then probed the application "
@@ -191,23 +209,27 @@ def _rules():
         # harmless cause) ...
         Rule(
             "session_browser_switch", "WARNING", 60, "global",
-            "SELECT identifier, COUNT(*), MAX(ip) FROM security_events "
+            # Per company (EMP001 is an ID in every company), and the newest address,
+            # not the alphabetically largest one.
+            "SELECT CASE WHEN COALESCE(tenant, '') = '' THEN identifier ELSE tenant || ':' || identifier END, identifier, COUNT(*), "
+            "(array_agg(ip ORDER BY created_at DESC, id DESC))[1], MAX(tenant) FROM security_events "
             "WHERE event_type = 'session.browser_changed' AND identifier IS NOT NULL "
-            "AND created_at > NOW() - INTERVAL '10 minutes' GROUP BY identifier",
+            "AND created_at > NOW() - INTERVAL '10 minutes' GROUP BY tenant, identifier",
             lambda: (),
-            lambda r: (r[0], f"A session of '{r[0]}' switched to another browser ({r[1]} change(s) in 10 minutes, "
-                       f"latest from {r[2]}): a copied session cookie, or DevTools device emulation",
-                       {"identifier": r[0], "ip": r[2]}),
+            lambda r: (r[0], f"A session of '{r[1]}'{_at(r[4])} switched to another browser ({r[2]} change(s) in "
+                       f"10 minutes, latest from {r[3]}): a copied session cookie, or DevTools device emulation",
+                       {"identifier": r[1], "ip": r[3]}),
         ),
         # ... or one account's session hopping across several networks.
         Rule(
             "session_network_hopping", "WARNING", 60, "global",
-            "SELECT identifier, COUNT(DISTINCT ip) FROM security_events "
-            "WHERE event_type = 'session.network_changed' AND identifier IS NOT NULL "
-            "AND created_at > NOW() - INTERVAL '30 minutes' GROUP BY identifier HAVING COUNT(DISTINCT ip) >= %s",
+            "SELECT CASE WHEN COALESCE(tenant, '') = '' THEN identifier ELSE tenant || ':' || identifier END, identifier, COUNT(DISTINCT ip), MAX(tenant) "
+            "FROM security_events WHERE event_type = 'session.network_changed' AND identifier IS NOT NULL "
+            "AND created_at > NOW() - INTERVAL '30 minutes' GROUP BY tenant, identifier "
+            "HAVING COUNT(DISTINCT ip) >= %s",
             lambda: (session_nets,),
-            lambda r: (r[0], f"A session of '{r[0]}' moved across {r[1]} networks in 30 minutes",
-                       {"identifier": r[0], "count": int(r[1])}),
+            lambda r: (r[0], f"A session of '{r[1]}'{_at(r[3])} moved across {r[2]} networks in 30 minutes",
+                       {"identifier": r[1], "count": int(r[2])}),
         ),
         # ── tenant-scoped ──
         Rule(
@@ -250,7 +272,9 @@ def _rules():
                        f"({r[3]} to {r[4]}, company time): {r[2]}", {"identifier": r[0], "reason": r[2]}),
         ),
         Rule(
-            "sensitive_admin_change", "WARNING", 5, "tenant",
+            # Cooldown longer than the 10-minute window: with 5, a row still in the
+            # window on the next 5-minute run alerted a second time.
+            "sensitive_admin_change", "WARNING", 15, "tenant",
             "SELECT id::text, actor, action FROM audit_logs "
             "WHERE created_at > NOW() - INTERVAL '10 minutes' "
             "AND action IN ('update_employee_role','reassign_employee_hr','admin_reset_fingerprint',"

@@ -22,7 +22,6 @@ deleted with its attendance, leave and salary records -- their choice.
 The company's contact email on the platform moves to the new Administrator.
 """
 import html as _html
-import os
 import secrets
 
 from flask import flash, g, redirect, render_template, request, session
@@ -30,6 +29,7 @@ from flask import flash, g, redirect, render_template, request, session
 from blueprints.company_profile import admin_photo_path, company_profile_bp
 from database import get_db_connection, get_master_db, transaction
 from extensions import app_log, limiter, log_security_event
+from utils import employee_delete
 from utils.auth import check_password_hash, generate_password_hash, role_required
 from utils.email_utils import get_email_config, send_email_smtp
 from utils.helpers import company_url, decrypt_pii, get_company_settings, tpath
@@ -85,15 +85,12 @@ def _new_admin_username(cursor, email, emp_id):
     raise HandoverRefused("Couldn't create the login: please try again.")
 
 
-def _delete_employee_records(cursor, emp_id):
+def _delete_employee_records(cursor, emp_id, actor):
     """The outgoing Administrator's own employee profile, removed the way
-    Employees -> Delete removes one (blueprints/employees/manage.py)."""
-    cursor.execute("SELECT face_image, qr_code FROM employees WHERE employee_id=%s", (emp_id,))
-    files = [p for p in (cursor.fetchone() or ()) if p]
-    for table in ("attendance", "salary_config", "leave_requests", "resignation_requests"):
-        cursor.execute(f"DELETE FROM {table} WHERE employee_id=%s", (emp_id,))  # nosec B608 -- fixed table names
-    cursor.execute("DELETE FROM employees WHERE employee_id=%s", (emp_id,))
-    return files
+    Employees -> Delete removes one (utils/employee_delete.py). -> the files
+    to remove after the commit."""
+    result = employee_delete.delete_employee(cursor, emp_id, actor=actor, handover=True)
+    return result["files"] if result else []
 
 
 def _handover(cursor, me, choice, profile_action):
@@ -120,7 +117,7 @@ def _handover(cursor, me, choice, profile_action):
     own_id = linked_employee_id(cursor, me)
     files = []
     if own_id and profile_action == "delete":
-        files = _delete_employee_records(cursor, own_id)
+        files = _delete_employee_records(cursor, own_id, me)
     cursor.execute("DELETE FROM admin_users WHERE username=%s", (me,))
     cursor.execute("DELETE FROM api_tokens WHERE identity=%s", (me,))
     cursor.execute("DELETE FROM mobile_bridge_tokens WHERE admin_username=%s", (me,))
@@ -249,12 +246,7 @@ def admin_delete_account():
         files.append(admin_photo_path(me))
     except Exception:
         app_log.warning("admin handover: no photo path", exc_info=True)
-    for path in files:
-        try:
-            if path and os.path.exists(path):
-                os.remove(path)
-        except OSError:
-            app_log.warning("admin handover: couldn't remove a file", exc_info=True)
+    employee_delete.remove_files([p for p in files if p])
     _move_platform_contact(successor["email"])
     company = (get_company_settings() or {}).get("company_name", "")
     told = _notify(cfg, company, successor, token, old_email, old_name) if cfg else False

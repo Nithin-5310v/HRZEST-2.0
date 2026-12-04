@@ -274,3 +274,59 @@ def test_evidence_is_clipped():
     r = run([nginx("45.33.32.5", "/?q=<script>" + "x" * 5000)] * 20)
     ev = finding(r, "xss")["evidence"]
     assert len(ev) == la.EVIDENCE_PER_FINDING and all(len(e["text"]) <= la.EVIDENCE_CHARS for e in ev)
+
+
+# ── review 2026-12-04: app sign-in events, and lines that used to fail the run ──
+def _event_line(ip, event_type, identifier, minute, level="INFO"):
+    return json.dumps({"created_at": f"2026-12-04T09:{minute:02d}:00", "ip": ip, "method": "POST", "path": "/login",
+                       "event_type": event_type, "level": level, "identifier": identifier})
+
+
+class TestPlatformSignInEvents:
+    """Platform activity is analysed as security events (soc_queries.platform_log_text).
+    Every event on a login POST used to count as a login attempt, successes too, so
+    an office where a dozen people signed in read as credential stuffing."""
+
+    OFFICE = "45.33.32.156"
+
+    def test_colleagues_signing_in_from_one_office_are_not_an_attack(self):
+        lines = [_event_line(self.OFFICE, "auth.admin_login_success", f"hr{i}@acme.example", i) for i in range(12)]
+        r = la.analyze("\n".join(lines))
+        assert not {f["id"] for f in r["findings"]} & {"stuffing", "bruteforce", "possible_success"}
+        src = next(s for s in r["sources"] if s["ip"] == self.OFFICE)
+        assert (src["login_posts"], src["verdict"]) == (0, "ok")
+        assert r["iocs"] == []
+
+    def test_refused_sign_ins_against_many_accounts_still_read_as_stuffing(self):
+        lines = [_event_line(self.OFFICE, "auth.failure", f"u{i}***@x.example", i, "WARNING") for i in range(10)]
+        r = la.analyze("\n".join(lines))
+        assert {"stuffing", "bruteforce"} <= {f["id"] for f in r["findings"]}
+
+    def test_a_success_after_many_refusals_is_still_flagged(self):
+        lines = [_event_line(self.OFFICE, "auth.failure", "bo***@x.example", i, "WARNING") for i in range(10)]
+        lines.append(_event_line(self.OFFICE, "auth.admin_login_success", "bo***@x.example", 11))
+        r = la.analyze("\n".join(lines))
+        assert "possible_success" in {f["id"] for f in r["findings"]}
+
+    def test_other_events_on_a_login_path_are_not_login_attempts(self):
+        lines = [_event_line(self.OFFICE, "waf.sqli_blocked", None, i, "ERROR") for i in range(12)]
+        r = la.analyze("\n".join(lines))
+        src = next(s for s in r["sources"] if s["ip"] == self.OFFICE)
+        assert src["login_posts"] == 0
+        assert "bruteforce" not in {f["id"] for f in r["findings"]}
+
+
+@pytest.mark.parametrize("line", [
+    "licence for 45.33.32.1 valid until 9999-12-31 23:59:59",
+    json.dumps({"time": "9999-12-31T23:59:59+00:00", "ip": "45.33.32.2", "path": "/"}),
+    json.dumps({"time": "0001-01-01T00:00:00+05:00", "ip": "45.33.32.3", "path": "/"}),
+    '{"a":' + "[" * 4000 + "]" * 4000 + "}",
+    json.dumps({"ip": "45.33.32.4", "path": "/", "event_type": {"not": "a string"}}),
+], ids=["year-9999-text", "year-9999-json", "year-1-with-offset", "deeply-nested-json", "event-type-not-text"])
+def test_one_odd_line_does_not_fail_the_whole_analysis(line):
+    """Each of these raised (OverflowError, RecursionError, TypeError) and the
+    console got a 500 with no report at all."""
+    for text in (line, '45.33.32.9 - - [04/Dec/2026:09:00:00 +0000] "GET / HTTP/1.1" 200 5 "-" "-"\n' + line):
+        r = la.analyze(text)
+        assert r["summary"]["lines_read"] == text.count("\n") + 1
+        assert not (r["summary"]["first"] or "").startswith(("9999", "0001"))

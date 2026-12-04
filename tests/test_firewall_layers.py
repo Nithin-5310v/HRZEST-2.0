@@ -414,3 +414,42 @@ class TestRetention:
         cur.close()
         assert firewall_events.purge_old_events() == 1
         assert [r[2] for r in rows(db_engine)] == [OTHER]
+
+
+# ── review 2026-12-04: a layer nothing reports is not a green zero ──
+class TestLayerCoverage:
+    ZERO = {a: 0 for a in firewall_events.ACTIONS}
+
+    @staticmethod
+    def _rep(source, layers, stale=False):
+        return {"source": source, "stale": stale, "status": {"layers": layers}}
+
+    def cov(self, layer, reporters, counts=None):
+        return firewall_events.layer_coverage(layer, reporters, counts or self.ZERO)["state"]
+
+    def test_the_app_layer_is_always_watched(self):
+        assert self.cov("app", []) == "ok"
+
+    def test_a_layer_no_agent_reads_is_not_reported(self):
+        host_only = [self._rep("web-1", {"host": {"ok": True}})]
+        assert self.cov("edge", host_only) == "none"
+        assert self.cov("network", []) == "none"
+        assert self.cov("host", host_only) == "ok"
+
+    def test_a_failing_read_is_an_error_even_with_earlier_counts(self):
+        reps = [self._rep("web-1", {"proxy": {"ok": False, "error": "audit log missing"}})]
+        out = firewall_events.layer_coverage("proxy", reps, dict(self.ZERO, block=7))
+        assert out == {"state": "error", "detail": "web-1: audit log missing"}
+
+    def test_only_a_silent_agent_covers_it(self):
+        reps = [self._rep("web-1", {"fail2ban": {"ok": True}}, stale=True)]
+        assert self.cov("fail2ban", reps) == "stale"
+        assert self.cov("fail2ban", reps + [self._rep("web-2", {"fail2ban": {"ok": True}})]) == "ok"
+
+    def test_decisions_in_the_window_count_as_reported(self):
+        assert self.cov("edge", [], dict(self.ZERO, block=3)) == "ok"
+
+    def test_the_console_gets_the_state_per_layer(self, db_engine):
+        layers = {x["layer"]: x["coverage"]["state"] for x in firewall_events.overview(24)["layers"]}
+        assert layers["app"] == "ok"
+        assert set(layers) == set(firewall_events.LAYERS)

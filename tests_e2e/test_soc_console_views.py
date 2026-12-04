@@ -637,3 +637,25 @@ def test_a_locked_account_is_investigated_and_unlocked(browser, soc, db_conn):
     finally:
         ctx.close()
         cur.close()
+
+
+def test_a_view_whose_refresh_fails_stops_saying_live(browser, soc):
+    """The header tag said "Live · updated just now" while the view's own refresh
+    kept failing (a statement timeout during an attack): the pulse and the ban
+    review badge kept succeeding, and any successful request counted. Now the tag
+    follows the view on screen, and recovers when its refresh does."""
+    ctx = browser.new_context(viewport=VIEWPORTS["desktop"])
+    page = ctx.new_page()
+    overview = re.compile(r"/socperson/api/overview\b")
+    try:
+        _sign_in(page, soc)
+        expect(page.locator("#view")).to_contain_text("Right now", timeout=10_000)
+        expect(page.locator("#liveText")).to_contain_text("Live", timeout=10_000)
+        page.route(overview, lambda route: route.fulfill(
+            status=503, content_type="application/json", body='{"ok": false, "msg": "statement timeout"}'))
+        expect(page.locator("#liveText")).to_contain_text("Refresh failed", timeout=25_000)
+        expect(page.locator("#view")).to_contain_text("Right now")          # last good data stays on screen
+        page.unroute(overview)
+        expect(page.locator("#liveText")).to_contain_text("Live", timeout=25_000)
+    finally:
+        ctx.close()
