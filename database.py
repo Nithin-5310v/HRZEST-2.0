@@ -587,6 +587,8 @@ def _seed_sqlite_db(raw_conn):
             late_deduction_pct REAL DEFAULT 10.00,
             half_day_deduction_pct REAL DEFAULT 50.00,
             half_day_min_hours REAL DEFAULT 3.00,
+            early_logout_hourly INTEGER DEFAULT 1,
+            early_logout_from DATE,
             grace_minutes INTEGER DEFAULT 15,
             holiday_pay TEXT DEFAULT 'paid',
             leave_pay TEXT DEFAULT 'exclude',

@@ -193,6 +193,16 @@ def _n8n_webhook_secret():
     return os.environ.get("N8N_WEBHOOK_SECRET", "").strip()
 
 
+def _early_logout_line(cfg, grace_minutes):
+    """The early-logout pay rule (utils/salary_utils.compute_salary_entry),
+    as one line in a list, or none when the company has it switched off."""
+    if not cfg.early_logout_rule().enabled:
+        return []
+    return [f"  A check-out more than {grace_minutes} minutes before shift end is an early logout: "
+            "the day is paid by its login (full, late or half day) less each whole hour missed, "
+            "at the day's pay divided by the shift hours"]
+
+
 def company_rules_lines():
     """The attendance and pay rules HRZEST applies for the current company
     (Settings: default shift, grace minutes, late/half-day deductions,
@@ -212,6 +222,7 @@ def company_rules_lines():
         f"  At check-out a day with 75% of the shift worked is a full day; at least "
         f"{cfg.half_day_min_minutes() / 60:g} hours is a Half Day; less than that is Absent",
         f"  A Late day earns {late_pays:g}% of the day's pay; a Half Day earns {half_pays:g}%",
+        *_early_logout_line(cfg, shift.grace_minutes),
         "  Holidays are paid as full days" if pay.holiday_pay == "paid"
         else "  Holidays are unpaid (counted as an absence)",
         "  Approved leave counts as an absence" if pay.leave_pay == "absent"

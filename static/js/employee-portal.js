@@ -26,6 +26,12 @@
         if (!d || !(Number(d.late_ded) > 0)) return "";
         return `−₹${Number(d.late_ded).toFixed(2)} (${d.late_pct}% late deduction)`;
       }
+      // "3 h × ₹100.00" for the early-logout row: whole hours missed before
+      // the shift end (payroll's early_hours) at the hourly rate. Plain text.
+      function earlyNote(d) {
+        if (!d || !(Number(d.early_ded) > 0)) return "";
+        return `${Number(d.early_hours)} h × ₹${Number(d.hourly_rate).toFixed(2)}`;
+      }
       // Server values for HTML built in template literals below come from the
       // #portal-data JSON block and are inserted with escHtml(). Never splice a
       // server value straight into a `...` literal: a backtick or ${ in it would
@@ -71,6 +77,11 @@
                   <span class="u-ta-center u-pr-28 u-c-1e293b u-fw-600">${Number(d.half_days)}</span>
                   <span class="u-ta-right u-c-1e293b">₹${d.half_earn.toFixed(2)}</span>
                 </div>
+                ${earlyNote(d) ? `<div class="u-d-grid u-gtc-1fr-auto-auto u-p-14-18 u-fs-14 u-bdt-1-solid-e2e8f0 u-bg-fef2f2 u-ai-center">
+                  <span class="u-d-flex u-ai-center u-gap-8"><span class="u-w-10 u-h-10 u-br-50pct u-bg-dc2626 u-d-inline-block"></span><span class="u-c-dc2626 u-fw-600">Early logout</span> <span class="u-fs-11 u-c-dc2626">${escHtml(earlyNote(d))}</span></span>
+                  <span class="u-ta-center u-pr-28 u-c-1e293b u-fw-600">${Number(d.early_days)}</span>
+                  <span class="u-ta-right u-c-dc2626">−₹${Number(d.early_ded).toFixed(2)}</span>
+                </div>` : ''}
                 <div class="u-d-grid u-gtc-1fr-auto-auto u-p-14-18 u-fs-14 u-fw-700 u-bdt-2-solid-dbeafe u-bg-f0f7ff u-ai-center">
                   <span class="u-c-1e3a8a">Gross Pay</span><span></span>
                   <span class="u-ta-right u-c-1e3a8a u-fs-16">₹${d.gross.toFixed(2)}</span>
@@ -503,6 +514,11 @@
                     <span class="u-ta-center u-fs-13 u-fw-700 u-c-1e293b">${Number(d.half_days)}</span>
                     <span class="u-ta-right u-fs-13 u-c-1e293b">₹${d.half_earn.toFixed(2)}</span>
                   </div>
+                  ${earlyNote(d) ? `<div class="u-p-12-0 u-d-grid u-gtc-1fr-80-110 u-ai-center u-bdb-1-solid-f1f5f9 u-bg-fef2f2">
+                    <span class="u-d-flex u-ai-center u-gap-8 u-pl-2"><span class="u-w-8 u-h-8 u-br-50pct u-bg-dc2626 u-d-inline-block"></span><span class="u-fs-13 u-c-dc2626 u-fw-600">Early logout</span> <span class="u-fs-11 u-c-dc2626">${escHtml(earlyNote(d))}</span></span>
+                    <span class="u-ta-center u-fs-13 u-fw-700 u-c-1e293b">${Number(d.early_days)}</span>
+                    <span class="u-ta-right u-fs-13 u-c-dc2626">−₹${Number(d.early_ded).toFixed(2)}</span>
+                  </div>` : ''}
                   <div class="u-p-12-0 u-d-grid u-gtc-1fr-80-110 u-ai-center u-bdb-2-solid-dbeafe u-bg-f0f7ff">
                     <span class="u-fs-13 u-fw-800 u-c-1e3a8a">Gross Pay</span><span></span>
                     <span class="u-ta-right u-fs-15 u-fw-800 u-c-1e3a8a">₹${d.gross.toFixed(2)}</span>

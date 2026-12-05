@@ -398,7 +398,9 @@
                 <td class="u-c-94a3b8">—</td>
                 {% endif %}
                 <td style="color:#64748b;" title="PF ₹{{ '%.2f'|format(e.pf) }} · PT ₹{{ '%.2f'|format(e.pt) }} · TDS ₹{{ '%.2f'|format(e.tds) }}">−₹{{ "%.2f" | format(e.statutory) }}</td>
-                <td class="amt-net">₹{{ "%.2f" | format(e.net) }}</td>
+                <td class="amt-net">₹{{ "%.2f" | format(e.net) }}
+                  {% if e.early_ded %}<div class="u-fs-11 u-c-dc2626" title="{{ e.early_days }} early logout day(s): {{ e.early_hours }} whole hour(s) before the shift end × ₹{{ '%.2f'|format(e.hourly_rate) }} an hour">−₹{{ "%.2f" | format(e.early_ded) }} early logout ({{ e.early_hours }} h)</div>{% endif %}
+                </td>
                 <td>
                   <div class="action-col">
                     <div class="btn-group">
@@ -470,6 +472,9 @@
           <li><i class="ti ti-clock-exclamation" aria-hidden="true"></i><span><strong>Late – Full Day</strong> — Login 9:00 AM–1:00 PM + Logout ≥ 6:00 PM → {{ late_rate }}% deduction</span></li>
           <li><i class="ti ti-clock" aria-hidden="true"></i><span><strong>Half Day</strong> — Worked at least {{ half_min_hours|default('3') }} h but under 75% of the shift → {{ half_rate }}% deduction</span></li>
           <li><i class="ti ti-circle-x" aria-hidden="true"></i><span><strong>Absent</strong> — No attendance record, or under {{ half_min_hours|default('3') }} h worked → 100% deduction (no pay)</span></li>
+          {% if early_on %}
+          <li><i class="ti ti-door-exit" aria-hidden="true"></i><span><strong>Early Logout</strong> — Checked out more than {{ grace_minutes }} min before the shift end → the day is paid by its login (full, late or half day) less each whole hour missed at the hourly rate (day's pay ÷ shift hours){% if early_since %}, from {{ early_since }}{% endif %}</span></li>
+          {% endif %}
           <li><i class="ti ti-calendar-event" aria-hidden="true"></i><span><strong>Holiday</strong> — Public holiday → Paid as Full Day (no attendance required)</span></li>
           <li><i class="ti ti-calendar-off" aria-hidden="true"></i><span><strong>Leave (Approved)</strong> — Approved leave day → Not counted as a working day (no pay, no deduction)</span></li>
           <li><i class="ti ti-receipt" aria-hidden="true"></i><span><strong>PF, PT &amp; TDS</strong> — From Payroll Settings, deducted from the earnings above → Net Payable is what is paid and what the payslip shows</span></li>

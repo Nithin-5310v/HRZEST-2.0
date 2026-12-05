@@ -199,6 +199,15 @@ def get_company_settings():
             **_rule_settings({})}
 
 
+def _iso_date(value):
+    """A DATE column as "YYYY-MM-DD" (the settings cache holds JSON-safe values), or None."""
+    if value is None or value == "":
+        return None
+    if hasattr(value, "isoformat"):
+        return value.isoformat()[:10]
+    return str(value)[:10]
+
+
 def _rule_settings(row_dict):
     """The company's shift/payroll rule columns as JSON-safe values (see
     utils/config.py); company_settings column defaults where unset."""
@@ -219,6 +228,10 @@ def _rule_settings(row_dict):
         "late_deduction_pct": _num("late_deduction_pct", cfg.DEFAULT_LATE_DEDUCTION_PCT),
         "half_day_deduction_pct": _num("half_day_deduction_pct", cfg.DEFAULT_HALF_DAY_DEDUCTION_PCT),
         "half_day_min_hours": _num("half_day_min_hours", cfg.DEFAULT_HALF_DAY_MIN_HOURS),
+        # Early logout paid by the hour, and the first day it applies (ISO).
+        "early_logout_hourly": (cfg.DEFAULT_EARLY_LOGOUT_HOURLY if row_dict.get("early_logout_hourly") is None
+                                else bool(int(row_dict["early_logout_hourly"]))),
+        "early_logout_from": _iso_date(row_dict.get("early_logout_from")),
         "holiday_pay": row_dict.get("holiday_pay") or cfg.DEFAULT_HOLIDAY_PAY,
         "leave_pay": row_dict.get("leave_pay") or cfg.DEFAULT_LEAVE_PAY,
     }
