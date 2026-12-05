@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from playwright.sync_api import expect
 
-from utils import ip_geo, soc_auth
+from utils import ip_geo, soc_auth, soc_queries
 
 EMAIL = "e2e-soc-admin@example.invalid"
 LOCKED = "e2e_locked"           # a company admin the sign-in lockout is holding
@@ -670,6 +670,10 @@ def test_an_alert_is_acknowledged_then_closed(browser, soc):
     try:
         problems, _ = _watch(page, {"view": "alert-triage"})
         _sign_in(page, soc)
+        # The badge count is cached for a few seconds in this (in-process) server, and
+        # an earlier test may have filled the cache before this test's alerts were seeded.
+        soc_queries.clear_cache()
+        page.reload()
         badge = page.locator("#badge-alerts")
         expect(badge).to_be_visible(timeout=10_000)
         before = badge.inner_text()          # "99+" past 99: then only the list is checked
