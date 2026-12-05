@@ -136,7 +136,7 @@ export default function OvertimeHistoryCard({
       <FlatList
         data={records}
         scrollEnabled={false}
-        keyExtractor={(item, index) =>
+        keyExtractor={(_, index) =>
           index.toString()
         }
         renderItem={renderItem}

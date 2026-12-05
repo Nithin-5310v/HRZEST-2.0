@@ -15,7 +15,7 @@ const STORAGE_KEY = '@custom_created_employees_v1';
 export const clearLocalEmployees = async () => {
   try {
     await secureRemoveItem(STORAGE_KEY);
-  } catch (e) {
+  } catch {
     // best-effort -- nothing else to fall back to
   }
 };

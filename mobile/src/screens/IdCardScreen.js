@@ -67,7 +67,7 @@ export default function IdCardScreen({ navigation, route }) {
     setSaving(true);
     try {
       await shareBase64File(`IDCard_${empId || "MyCard"}.png`, imageBase64, "image/png");
-    } catch (e) {
+    } catch {
       // shareBase64File already best-effort-cleans its temp file on any
       // path (see its own finally block) -- nothing left to undo here,
       // just let the user know the share/save didn't go through.

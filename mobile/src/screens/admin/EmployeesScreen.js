@@ -160,7 +160,7 @@ export default function EmployeesScreen({ navigation }) {
         }
         setNewEmpPhoto(result.assets[0].uri);
       }
-    } catch (e) {
+    } catch {
       Alert.alert("Error", "Could not pick photo.");
     }
   };
@@ -190,7 +190,7 @@ export default function EmployeesScreen({ navigation }) {
         }
         setNewEmpPhoto(result.assets[0].uri);
       }
-    } catch (e) {
+    } catch {
       Alert.alert("Error", "Could not capture photo.");
     }
   };
@@ -228,7 +228,7 @@ export default function EmployeesScreen({ navigation }) {
       // The server's list is the only source: a phone-side copy kept
       // employees deleted on the website and miscounted the staff.
       setEmployees(formattedList);
-    } catch (e) {
+    } catch {
       // Offline or a server error: keep the list already on screen.
     } finally {
       setLoading(false);
@@ -240,7 +240,7 @@ export default function EmployeesScreen({ navigation }) {
     try {
       const res = await fetchBillingStatus();
       if (res?.data?.ok) setBillingStatus(res.data);
-    } catch (e) {
+    } catch {
       // Non-critical -- the banner just doesn't render without it.
     }
   };

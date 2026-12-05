@@ -58,7 +58,7 @@ export default function AiChatModal({ visible, onClose }) {
         ...prev,
         { id: (Date.now() + 1).toString(), sender: "bot", text: botResponse },
       ]);
-    } catch (err) {
+    } catch {
       setMessages((prev) => [
         ...prev,
         {
