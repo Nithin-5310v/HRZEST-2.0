@@ -28,6 +28,10 @@ def _set_rules(monkeypatch, **changes):
 @pytest.fixture(autouse=True)
 def deterministic_config(monkeypatch):
     _set_rules(monkeypatch)
+    # These cases test the day types (Full / Late / Half Day / Absent); the
+    # early-logout pay rule on top of them has its own tests
+    # (tests/test_early_logout_pay.py), so it is off here.
+    monkeypatch.setattr(cfg, "early_logout_rule", lambda: cfg.EarlyLogoutRule(False, None, 15))
 
 
 def _dates(n, start=datetime.date(2026, 1, 1)):

@@ -14,6 +14,7 @@
               <input type="hidden" name="half_day_min_hours"     id="hid_half_min"    value="{{ (half_day_min_hours|default(3))|int }}">
               <input type="hidden" name="holiday_pay"            id="hid_holiday"     value="{{ holiday_pay }}">
               <input type="hidden" name="leave_pay"              id="hid_leave"       value="{{ leave_pay }}">
+              <input type="hidden" name="early_logout_hourly"    id="hid_early"       value="{{ '1' if early_logout_hourly|default(true) else '0' }}">
 
               <style>
                 /* ── Payroll Rules  Professional ── */
@@ -306,6 +307,20 @@
                     <span class="py-badge-tag">Fixed</span>
                   </div>
                 </div>
+                <div class="py-row">
+                  <div class="py-info">
+                    <div class="py-label">Early Logout</div>
+                    <div class="py-hint">Checked out before the shift end: each whole hour missed (rounded down) is taken off at the hourly rate, after the grace minutes</div>
+                  </div>
+                  <div class="py-tog-row">
+                    <span class="py-tog-lbl" id="lbl_early_off">Off</span>
+                    <label class="py-tog">
+                      <input type="checkbox" id="chk_early" {% if early_logout_hourly|default(true) %}checked{% endif %} data-on-change="pTog(this,'hid_early','1','0','lbl_early_on','lbl_early_off')">
+                      <div class="py-tog-track"><div class="py-tog-knob"></div></div>
+                    </label>
+                    <span class="py-tog-lbl" id="lbl_early_on">Pay by the hour</span>
+                  </div>
+                </div>
               </div>
 
               {# Card 3: Policies #}
@@ -392,6 +407,7 @@
                 initSeg('seg_hm','hid_half_min');
                 pTog(document.getElementById('chk_holiday'),'hid_holiday','paid','unpaid','lbl_hol_on','lbl_hol_off');
                 pTog(document.getElementById('chk_leave'),  'hid_leave',  'exclude','absent','lbl_lv_on','lbl_lv_off');
+                pTog(document.getElementById('chk_early'),  'hid_early',  '1','0','lbl_early_on','lbl_early_off');
               });
 
             </script>

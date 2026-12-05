@@ -12,7 +12,7 @@ already happens at its own module top level.
 """
 import utils.config as cfg
 import utils.professional_tax as pt
-from utils.attendance_utils import infer_type_legacy
+from utils.attendance_utils import early_logout_hours, infer_type_legacy, shift_hours
 
 PAYROLL_CONFIG_SQL = ("SELECT pf_employee_pct, pf_employer_pct, professional_tax, tds_annual_pct, pf_basic_cap, "
                       "pt_exempt_upto, pt_mid_upto, pt_mid_amount, "
@@ -105,7 +105,7 @@ def apply_statutory_deductions(entry, payroll_cfg=None, standard_days=26):
 
     Adds to `entry` (and returns it): monthly_ctc, basic_pct, basic,
     attendance_earned, earned, pf, pf_employer, pt, tds, statutory,
-    attendance_ded (pay lost to absences, late and half days),
+    attendance_ded (pay lost to absences, late and half days, early logouts),
     deduction (attendance_ded + statutory) and net."""
     pc = dict(PAYROLL_CONFIG_DEFAULTS)
     pc.update(payroll_cfg or {})
@@ -117,7 +117,7 @@ def apply_statutory_deductions(entry, payroll_cfg=None, standard_days=26):
     basic = round(monthly_ctc * basic_pct / 100, 2)
 
     attendance_earned = round(float(entry.get("full_earn") or 0) + float(entry.get("late_earn") or 0)
-                              + float(entry.get("half_earn") or 0), 2)
+                              + float(entry.get("half_earn") or 0) - float(entry.get("early_ded") or 0), 2)
     # Approved overtime pay (utils/overtime.py) counts like an incentive.
     earned = round(attendance_earned + float(entry.get("incentive") or 0) + float(entry.get("overtime") or 0), 2)
 
@@ -199,16 +199,36 @@ def pct_label(rate):
 
 
 def compute_salary_entry(emp_id, name, spd, att_map, billable_past,
-                         holidays_set=None, leave_dates=None):
+                         holidays_set=None, leave_dates=None, shift=None, early_rule=None):
+    """One employee's month by the company's payroll rules.
+
+    Early logout (utils/config.py's early_logout_rule, on unless switched
+    off): a day checked out before the shift end -- past the grace minutes --
+    is paid by how it began (an on-time login as a full day, a late login
+    less the late %, a half-day login less the half-day %) less the whole
+    hours missed at the end at the hourly rate (day's pay / shift hours).
+    It replaces the minutes-worked Full / Half Day for that day; a day under
+    the Half Day minimum stays Absent. shift: the employee's (start, end);
+    None = the company's default shift."""
     if holidays_set is None:
         holidays_set = set()
     if leave_dates is None:
         leave_dates = set()
 
     rules = cfg.salary_rules()
+    if early_rule is None:
+        early_rule = cfg.early_logout_rule()
+    if not shift or shift[0] is None or shift[1] is None:
+        default_shift = cfg.shift_rules()
+        shift = (default_shift.start, default_shift.end)
     emp_att = att_map.get(emp_id, {})
     full_days = half_days = late_days = absent_days = 0
     holiday_days = leave_days_count = 0
+    spd_f = float(spd)
+    hours_in_shift = shift_hours(*shift)
+    hourly = spd_f / hours_in_shift if hours_in_shift > 0 else 0.0
+    early_days = early_hours = 0
+    early_ded = 0.0
 
     for d in billable_past:
         if d in holidays_set:
@@ -227,7 +247,25 @@ def compute_salary_entry(emp_id, name, spd, att_map, billable_past,
             if row:
                 _, _, login_t, logout_t, status, _logout_status, att_type = row
                 final = att_type if att_type else infer_type_legacy(status, login_t, logout_t)
-                if final == "Full Day":
+                hrs = 0
+                if (early_rule.enabled and final not in ("Absent", "Present")
+                        and (early_rule.since is None or d >= early_rule.since)):
+                    hrs = early_logout_hours(logout_t, shift[0], shift[1], early_rule.grace_minutes)
+                if hrs:
+                    # Paid by how the day began, less the hours missed at the end.
+                    if status == "Late Login":
+                        late_days += 1
+                        day_pay = spd_f - late_login_deduction(spd_f, rules.late_deduction_rate)
+                    elif status == "Half Day Login":
+                        half_days += 1
+                        day_pay = spd_f * (1 - rules.half_day_rate)
+                    else:
+                        full_days += 1
+                        day_pay = spd_f
+                    early_days += 1
+                    early_hours += hrs
+                    early_ded += min(round(hrs * hourly, 2), max(0.0, day_pay))
+                elif final == "Full Day":
                     full_days += 1
                 elif final == "Late - Full Day":
                     late_days += 1
@@ -240,14 +278,14 @@ def compute_salary_entry(emp_id, name, spd, att_map, billable_past,
 
     effective_billable = len(billable_past) - leave_days_count
 
-    spd_f = float(spd)
     full_earn = round(full_days * spd_f, 2)
     # The deduction is worked out once and the pay is what remains, so the
     # two always add up to the late days' full pay, to the paisa.
     late_ded = late_login_deduction(spd_f, rules.late_deduction_rate, late_days)
     late_earn = round(late_days * spd_f - late_ded, 2)
     half_earn = round(half_days * spd_f * (1 - rules.half_day_rate), 2)
-    net = round(full_earn + late_earn + half_earn, 2)
+    early_ded = round(early_ded, 2)
+    net = round(full_earn + late_earn + half_earn - early_ded, 2)
     gross = round(spd_f * effective_billable, 2)
     deduction = round(gross - net, 2)
 
@@ -271,6 +309,11 @@ def compute_salary_entry(emp_id, name, spd, att_map, billable_past,
         "late_ded": late_ded,
         "late_pct": pct_label(rules.late_deduction_rate),
         "half_pct": pct_label(rules.half_day_rate),
+        # Early logouts (see the docstring): days, whole hours, pay taken off.
+        "early_days": early_days,
+        "early_hours": early_hours,
+        "early_ded": early_ded,
+        "hourly_rate": round(hourly, 2),
         "deduction": deduction,
         "net": net,
     }

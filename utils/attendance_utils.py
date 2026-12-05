@@ -149,6 +149,39 @@ def classify_by_worked_minutes(login_status, total_minutes, s_start, s_end, min_
     return "Absent"
 
 
+def early_logout_hours(logout_time, shift_start, shift_end, grace_minutes):
+    """Whole hours (rounded down) a check-out came before the shift end, for
+    the early-logout pay rule (utils/config.py's early_logout_rule): 0 at or
+    after the end, within the grace minutes before it, or with no check-out.
+    1h 20m early -> 1; 50 min early -> 0. Overnight shifts (22:00-06:00)
+    count across midnight; a check-out before the shift even started is not
+    an early logout (that day is Absent by the minutes worked)."""
+    logout_t = _as_time(logout_time)
+    start_t, end_t = _as_time(shift_start), _as_time(shift_end)
+    if logout_t is None or start_t is None or end_t is None:
+        return 0
+
+    def _m(t):
+        return t.hour * 60 + t.minute
+    shift_len = (_m(end_t) - _m(start_t)) % 1440 or 1440
+    pos = (_m(logout_t) - _m(start_t)) % 1440
+    if pos >= shift_len:
+        return 0
+    missed = shift_len - pos
+    if missed <= max(0, int(grace_minutes or 0)):
+        return 0
+    return missed // 60
+
+
+def shift_hours(shift_start, shift_end):
+    """The shift's length in hours (9:00-18:00 -> 9.0), for the hourly rate."""
+    start_t, end_t = _as_time(shift_start), _as_time(shift_end)
+    if start_t is None or end_t is None:
+        return 0.0
+    mins = ((end_t.hour * 60 + end_t.minute) - (start_t.hour * 60 + start_t.minute)) % 1440 or 1440
+    return mins / 60.0
+
+
 def infer_type_legacy(status, login_time, logout_time):
     if not login_time:
         return "Absent"

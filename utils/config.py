@@ -32,11 +32,14 @@ DEFAULT_LATE_DEDUCTION_PCT = 10.0
 DEFAULT_HALF_DAY_DEDUCTION_PCT = 50.0
 # Fewest hours worked that still earn a Half Day; under it the day is Absent.
 DEFAULT_HALF_DAY_MIN_HOURS = 3.0
+# Early logout paid by the hour (owner's decision, 2026-12-05): on.
+DEFAULT_EARLY_LOGOUT_HOURLY = True
 DEFAULT_HOLIDAY_PAY = "paid"    # "paid" | "unpaid"
 DEFAULT_LEAVE_PAY = "exclude"   # "exclude" | "absent"
 
 ShiftRules = namedtuple("ShiftRules", "start half end grace_minutes")
 SalaryRules = namedtuple("SalaryRules", "late_deduction_rate half_day_rate holiday_pay leave_pay")
+EarlyLogoutRule = namedtuple("EarlyLogoutRule", "enabled since grace_minutes")
 
 
 def as_time(value, default):
@@ -120,4 +123,32 @@ def salary_rules():
         half_day_rate=half / 100.0,
         holiday_pay=co.get("holiday_pay") or DEFAULT_HOLIDAY_PAY,
         leave_pay=co.get("leave_pay") or DEFAULT_LEAVE_PAY,
+    )
+
+
+def early_logout_rule():
+    """Settings -> Payroll Rules -> Early logout (owner's decision,
+    2026-12-05): a day checked out before the shift end loses the whole
+    hours missed (rounded down) at the hourly rate -- the day's pay / the
+    shift's hours -- once the company's grace minutes have passed.
+
+    since: the first day it applies (company_settings.early_logout_from:
+    the 1st of the month it was switched on), so months already paid keep
+    the pay they had. None = every day (a company created with it on)."""
+    co = _settings()
+    on = co.get("early_logout_hourly")
+    since = co.get("early_logout_from")
+    if isinstance(since, str):
+        try:
+            since = datetime.date.fromisoformat(since[:10])
+        except ValueError:
+            since = None
+    elif isinstance(since, datetime.datetime):
+        since = since.date()
+    elif not isinstance(since, datetime.date):
+        since = None
+    return EarlyLogoutRule(
+        enabled=DEFAULT_EARLY_LOGOUT_HOURLY if on is None else bool(on),
+        since=since,
+        grace_minutes=shift_rules().grace_minutes,
     )
