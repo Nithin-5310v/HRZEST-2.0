@@ -833,7 +833,7 @@ class TestApiEmployeeOvertime:
         token = _employee_bearer_token(client, seed_employee)
         today = str(datetime.date.today())
         resp = client.post("/api/employee/request_overtime", json={
-            "date": today, "reason": "Server migration",
+            "date": today, "hours": 2, "reason": "Server migration",
         }, headers={"Authorization": f"Bearer {token}"})
         assert resp.status_code == 200
         assert resp.get_json()["ok"] is True
@@ -848,18 +848,19 @@ class TestApiEmployeeOvertime:
         assert resp.status_code == 400
 
     def test_past_date_rejected(self, client, seed_employee):
+        # Up to 7 days back is allowed (utils/overtime_requests.py); 8 is not.
         token = _employee_bearer_token(client, seed_employee)
-        past = str(datetime.date.today() - datetime.timedelta(days=1))
-        resp = client.post("/api/employee/request_overtime", json={"date": past, "reason": "x"},
+        past = str(datetime.date.today() - datetime.timedelta(days=8))
+        resp = client.post("/api/employee/request_overtime", json={"date": past, "hours": 1, "reason": "x"},
                            headers={"Authorization": f"Bearer {token}"})
         assert resp.status_code == 400
 
     def test_duplicate_date_rejected(self, client, seed_employee, db_engine):
         token = _employee_bearer_token(client, seed_employee)
         today = str(datetime.date.today())
-        client.post("/api/employee/request_overtime", json={"date": today, "reason": "First"},
+        client.post("/api/employee/request_overtime", json={"date": today, "hours": 1, "reason": "First"},
                     headers={"Authorization": f"Bearer {token}"})
-        resp = client.post("/api/employee/request_overtime", json={"date": today, "reason": "Second"},
+        resp = client.post("/api/employee/request_overtime", json={"date": today, "hours": 1, "reason": "Second"},
                            headers={"Authorization": f"Bearer {token}"})
         assert resp.status_code == 400
         cur = db_engine.cursor()

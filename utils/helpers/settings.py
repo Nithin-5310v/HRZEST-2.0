@@ -218,6 +218,7 @@ def _rule_settings(row_dict):
         "grace_minutes": int(grace) if grace is not None else cfg.DEFAULT_GRACE_MINUTES,
         "late_deduction_pct": _num("late_deduction_pct", cfg.DEFAULT_LATE_DEDUCTION_PCT),
         "half_day_deduction_pct": _num("half_day_deduction_pct", cfg.DEFAULT_HALF_DAY_DEDUCTION_PCT),
+        "half_day_min_hours": _num("half_day_min_hours", cfg.DEFAULT_HALF_DAY_MIN_HOURS),
         "holiday_pay": row_dict.get("holiday_pay") or cfg.DEFAULT_HOLIDAY_PAY,
         "leave_pay": row_dict.get("leave_pay") or cfg.DEFAULT_LEAVE_PAY,
     }

@@ -365,8 +365,10 @@ export const fetchEmployeeLeaves = () => client.get('/api/employee/leaves');
 export const cancelLeaveRequest = (lid) =>
   client.post(`/api/employee/cancel_leave/${lid}`);
 
-export const requestOvertime = (date, reason) =>
-  client.post('/api/employee/request_overtime', { date, reason });
+// hours: extra hours asked for (0.5-12); only approved overtime is paid,
+// up to these hours (utils/overtime_requests.py).
+export const requestOvertime = (date, hours, reason) =>
+  client.post('/api/employee/request_overtime', { date, hours, reason });
 
 export const fetchMyOvertime = () => client.get('/api/employee/my_overtime');
 

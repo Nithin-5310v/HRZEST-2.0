@@ -170,6 +170,58 @@
 
         {# Overtime tab #}
         <div class="u-d-none" id="epanel-overtime">
+          <style>
+            .otq-card { background:#fff; border:1px solid #dbeafe; border-radius:14px; padding:18px 20px; margin-bottom:16px; }
+            .otq-title { font-size:15px; font-weight:800; color:#1e293b; display:flex; align-items:center; gap:8px; }
+            .otq-sub { font-size:12.5px; color:#64748b; margin:4px 0 14px; }
+            .otq-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:12px; }
+            .otq-field label { display:block; font-size:12px; font-weight:700; color:#475569; margin-bottom:5px; }
+            .otq-field input, .otq-field textarea { width:100%; box-sizing:border-box; padding:10px 12px; border:1px solid #dbeafe;
+              border-radius:9px; background:#f8fafc; color:#1e293b; font-size:14px; font-family:inherit; }
+            .otq-field textarea { resize:vertical; min-height:64px; }
+            .otq-field input:focus, .otq-field textarea:focus { outline:none; border-color:#3b82f6; box-shadow:0 0 0 3px rgba(59,130,246,.15); }
+            .otq-wide { grid-column:1 / -1; }
+            .otq-btn { margin-top:14px; padding:10px 22px; border:none; border-radius:10px; background:#1e3a8a; color:#fff;
+              font-size:14px; font-weight:700; cursor:pointer; transition:filter .15s, transform .12s; }
+            .otq-btn:hover { filter:brightness(1.1); }
+            .otq-btn:active { transform:scale(.98); }
+            .otq-msg { padding:10px 14px; border-radius:10px; font-size:13px; font-weight:600; margin-bottom:12px; }
+            .otq-msg-ok { background:#dcfce7; border:1px solid #86efac; color:#15803d; }
+            .otq-msg-error { background:#fee2e2; border:1px solid #fca5a5; color:#b91c1c; }
+            .otq-reason { font-size:11.5px; color:#64748b; margin-top:3px; max-width:260px; white-space:normal; }
+            .otq-tag { display:inline-block; margin-left:6px; padding:1px 7px; border-radius:20px; background:#eff6ff; color:#1d4ed8; font-size:10.5px; font-weight:700; }
+          </style>
+          <div class="otq-card" id="ot-request">
+            <div class="otq-title"><i class="ti ti-clock-plus" aria-hidden="true"></i> Request overtime</div>
+            <div class="otq-sub">Admin or HR approves it. Only approved overtime is paid, for the time you work past your shift and up to the hours you ask for.</div>
+            {% if ot_form_msg %}
+            <div class="otq-msg otq-msg-{{ ot_form_msg[0] }}" role="{{ 'alert' if ot_form_msg[0] == 'error' else 'status' }}">{{ ot_form_msg[1] }}</div>
+            {% endif %}
+            <form action="{{ tpath('/request_overtime') }}" method="POST" id="ot-request-form">
+              <div class="otq-grid">
+                <div class="otq-field">
+                  <label for="ot-date">Date</label>
+                  <input type="date" id="ot-date" name="ot_date" value="{{ ot_today }}" min="{{ ot_min_date }}" max="{{ ot_max_date }}" required />
+                </div>
+                <div class="otq-field">
+                  <label for="ot-hours">Extra hours</label>
+                  <input type="number" id="ot-hours" name="ot_hours" min="0.5" max="12" step="0.5" value="2" required />
+                </div>
+                <div class="otq-field otq-wide">
+                  <label for="ot-reason">Reason</label>
+                  <textarea id="ot-reason" name="ot_reason" maxlength="500" placeholder="What the overtime is for" required></textarea>
+                </div>
+              </div>
+              <button type="submit" class="otq-btn"><i class="ti ti-send" aria-hidden="true"></i> Send request</button>
+            </form>
+          </div>
+          {% if ot_form_msg %}
+          <script>
+            document.addEventListener('DOMContentLoaded', function () {
+              if (typeof window.switchEarningsTab === 'function') window.switchEarningsTab('overtime');
+            });
+          </script>
+          {% endif %}
           {% if my_overtime %}
           <div class="u-bg-fff u-bd-1-solid-dbeafe u-br-14 u-ov-hidden">
             <div class="u-ovx-auto">
@@ -189,20 +241,22 @@
                   {% set ot_h = o[3] // 60 %}
                   {% set ot_m = o[3] % 60 %}
                   <tr style="border-bottom:1px solid #e2e8f0;{% if loop.index is even %}background:#f8faff;{% endif %}">
-                    <td class="u-p-12-16 u-fs-13 u-fw-600 u-c-1e293b u-ws-nowrap">{{ o[0].strftime('%d %b %Y') if o[0] else '—' }}</td>
+                    <td class="u-p-12-16 u-fs-13 u-fw-600 u-c-1e293b u-ws-nowrap">{{ o[0].strftime('%d %b %Y') if o[0] else '—' }}{% if o[6] %}<span class="otq-tag">Requested</span>{% endif %}
+                      {% if o[7] %}<div class="otq-reason">{{ o[7] }}</div>{% endif %}</td>
                     <td class="u-p-12-16 u-fs-13 u-c-64748b">
                       {% set se = o[1] %}{% if se %}{% if se.total_seconds is defined %}{{ "%02d:%02d"|format((se.total_seconds()//3600)|int,((se.total_seconds()%3600)//60)|int) }}{% else %}{{ se.strftime('%H:%M') }}{% endif %}{% else %}—{% endif %}
                     </td>
                     <td class="u-p-12-16 u-fs-13 u-c-64748b">
                       {% set al = o[2] %}{% if al %}{% if al.total_seconds is defined %}{{ "%02d:%02d"|format((al.total_seconds()//3600)|int,((al.total_seconds()%3600)//60)|int) }}{% else %}{{ al.strftime('%H:%M') }}{% endif %}{% else %}—{% endif %}
                     </td>
-                    <td class="u-p-12-16 u-fs-13 u-fw-700 u-c-1e293b">{% if ot_h > 0 %}{{ ot_h }}h {% endif %}{{ ot_m }}m</td>
+                    <td class="u-p-12-16 u-fs-13 u-fw-700 u-c-1e293b">{% if o[6] and o[3] == 0 %}<span class="u-fs-12 u-c-64748b">Not worked yet</span>{% else %}{% if ot_h > 0 %}{{ ot_h }}h {% endif %}{{ ot_m }}m{% endif %}{% if o[8] %}<div class="otq-reason">asked {{ (o[8] // 60) ~ 'h ' if o[8] >= 60 else '' }}{{ o[8] % 60 }}m</div>{% endif %}</td>
                     <td class="u-p-12-16 u-fs-13 u-fw-700 u-c-16a34a">₹{{ "%.2f"|format(o[4]|float) }}</td>
                     <td class="u-p-12-16">
                       {% if o[5] == 'Approved' %}
                       <span class="u-p-3-10 u-br-20 u-fs-11 u-fw-700 u-bg-f0fdf4 u-c-16a34a">Approved</span>
                       {% elif o[5] == 'Rejected' %}
                       <span class="u-p-3-10 u-br-20 u-fs-11 u-fw-700 u-bg-fef2f2 u-c-ef4444">Rejected</span>
+                      {% if o[9] %}<div class="otq-reason">{{ o[9] }}</div>{% endif %}
                       {% else %}
                       <span class="u-p-3-10 u-br-20 u-fs-11 u-fw-700 u-bg-fefce8 u-c-ca8a04">Pending</span>
                       {% endif %}
@@ -217,7 +271,7 @@
           <div class="u-ta-center u-p-60-20 u-c-94a3b8 u-bg-fff u-bd-1-solid-dbeafe u-br-14">
             <i class="ti ti-clock-off u-fs-42 u-d-block u-mb-12"></i>
             <div class="u-fs-15 u-fw-600 u-c-64748b u-mb-6">No overtime records</div>
-            <div class="u-fs-13">Your overtime will appear here when logged.</div>
+            <div class="u-fs-13">Requests you send and overtime found at check-out appear here.</div>
           </div>
           {% endif %}
         </div>

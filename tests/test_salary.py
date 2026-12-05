@@ -3,9 +3,10 @@ import datetime
 
 
 # ── Attendance classification (classify_by_worked_minutes) ───────────────────
-# Signature: classify_by_worked_minutes(login_status, total_minutes, s_start, s_end)
-# Returns "Full Day", "Late - Full Day", or "Half Day"
-# Logic: if total_minutes >= (shift_length_mins * 0.75) → Full Day / Late - Full Day; else Half Day
+# Signature: classify_by_worked_minutes(login_status, total_minutes, s_start, s_end, min_half_minutes=None)
+# Returns "Full Day", "Late - Full Day", "Half Day" or "Absent"
+# Logic: total_minutes >= 75% of the shift → Full Day / Late - Full Day;
+# >= the half-day minimum (company setting, default 3 h) → Half Day; else Absent
 
 class TestClassifyByWorkedMinutes:
     S_START = datetime.time(9, 0)
@@ -35,9 +36,45 @@ class TestClassifyByWorkedMinutes:
         result = self._classify("Normal", 540)
         assert result == "Full Day"
 
-    def test_zero_minutes_is_half_day(self):
-        result = self._classify("Normal", 0)
-        assert result == "Half Day"
+    def test_zero_minutes_is_absent(self):
+        assert self._classify("Normal", 0) == "Absent"
+
+    def test_exactly_three_hours_is_half_day(self):
+        assert self._classify("Normal", 180) == "Half Day"
+
+    def test_just_under_three_hours_is_absent(self):
+        assert self._classify("Normal", 179) == "Absent"
+        assert self._classify("Late Login", 179) == "Absent"
+
+    def test_minimum_follows_the_company_setting(self, mocker):
+        mocker.patch("utils.config._settings", return_value={"half_day_min_hours": 4})
+        assert self._classify("Normal", 239) == "Absent"
+        assert self._classify("Normal", 240) == "Half Day"
+
+    def test_explicit_minimum_wins(self):
+        from utils.attendance_utils import classify_by_worked_minutes
+        assert classify_by_worked_minutes("Normal", 60, self.S_START, self.S_END, min_half_minutes=60) == "Half Day"
+        assert classify_by_worked_minutes("Normal", 59, self.S_START, self.S_END, min_half_minutes=60) == "Absent"
+
+    def test_overnight_shift_uses_its_real_length(self):
+        from utils.attendance_utils import classify_by_worked_minutes
+        start, end = datetime.time(22, 0), datetime.time(6, 0)       # 480-minute night shift
+        assert classify_by_worked_minutes("Normal", 360, start, end) == "Full Day"
+        assert classify_by_worked_minutes("Normal", 200, start, end) == "Half Day"
+        assert classify_by_worked_minutes("Normal", 100, start, end) == "Absent"
+
+
+class TestHalfDayMinMinutes:
+    def test_default_is_three_hours(self, mocker):
+        import utils.config as cfg
+        mocker.patch("utils.config._settings", return_value={})
+        assert cfg.half_day_min_minutes() == 180
+
+    def test_bad_or_out_of_range_values(self, mocker):
+        import utils.config as cfg
+        for raw, want in (("abc", 180), (None, 180), (-2, 0), (99, 720), ("2.5", 150)):
+            mocker.patch("utils.config._settings", return_value={"half_day_min_hours": raw})
+            assert cfg.half_day_min_minutes() == want, raw
 
 
 # ── get_working_days ──────────────────────────────────────────────────────────

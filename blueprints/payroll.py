@@ -297,6 +297,7 @@ def salary_report():
                            months=months, years=years,
                            late_rate=pct_label(rules.late_deduction_rate),
                            half_rate=pct_label(rules.half_day_rate),
+                           half_min_hours="%g" % (cfg.half_day_min_minutes() / 60),
                            email_configured=email_cfg is not None,
                            is_locked=is_locked,
                            lock_info=lock_info,

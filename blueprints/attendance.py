@@ -38,6 +38,7 @@ from utils.attendance_utils import (
 from utils.face_utils import face_recognition, _face_recognition_available, _get_known_face_encoding
 from utils.webauthn_utils import _wa_fingerprint_recently_verified
 from utils import punch_integrity as pi
+import utils.config as cfg_rules
 from utils.data_cache import data_cache
 
 attendance_bp = Blueprint("attendance", __name__)
@@ -88,11 +89,14 @@ def today_absent():
     _co, _co_args = co_scope_column(active_cid, alias="e")
     _hr, _hr_args = hr_scope_column(alias="e")
     _args = (today,) + _co_args + _hr_args
+    # Everyone without a check-in today -- the dashboard's Absent card is
+    # total - present, so a day row with no check-in (approved leave, a
+    # half-day leave) is listed here too, with its day type.
     cursor.execute(f"""
-        SELECT e.employee_id, e.name, e.role
+        SELECT e.employee_id, e.name, e.role, a.attendance_type
         FROM employees e
         LEFT JOIN attendance a ON e.employee_id = a.employee_id AND a.date = %s
-        WHERE a.employee_id IS NULL {_co} {_hr}
+        WHERE a.login_time IS NULL {_co} {_hr}
         ORDER BY e.name
     """, _args)  # nosec B608
     rows = cursor.fetchall()
@@ -485,6 +489,7 @@ def monthly_report():
                            months=months, years=years,
                            holiday_count=len(holidays),
                            total_working=len([d for d in working_days if d <= today and d not in holidays]),
+                           half_min_hours="%g" % (cfg_rules.half_day_min_minutes() / 60),
                            )
 
 

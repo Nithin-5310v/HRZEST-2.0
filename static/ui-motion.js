@@ -135,7 +135,12 @@
     var els = document.querySelectorAll(COUNT);
     if (!els.length || !('IntersectionObserver' in window)) return;
     var io = new IntersectionObserver(function (entries) {
-      entries.forEach(function (e) { if (e.isIntersecting) { countUp(e.target); io.unobserve(e.target); } });
+      entries.forEach(function (e) {
+        if (!e.isIntersecting) return;
+        // live-counts.js rolls these itself (from the dashboard's number)
+        if (!e.target.closest('[data-live-stat], [data-live-count]')) countUp(e.target);
+        io.unobserve(e.target);
+      });
     }, {threshold: 0.4});
     els.forEach(function (el) { io.observe(el); });
   }

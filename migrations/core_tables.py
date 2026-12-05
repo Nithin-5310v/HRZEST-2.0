@@ -826,6 +826,7 @@ def _init_core_tables(cursor, db):
             session_timeout    INT DEFAULT 30,
             late_deduction_pct DECIMAL(5,2) DEFAULT 10.00,
             half_day_deduction_pct DECIMAL(5,2) DEFAULT 50.00,
+            half_day_min_hours DECIMAL(4,2) DEFAULT 3.00,
             grace_minutes      INT DEFAULT 15,
             holiday_pay        VARCHAR(20) DEFAULT 'paid' CHECK (holiday_pay IN ('paid','unpaid')),
             leave_pay          VARCHAR(20) DEFAULT 'exclude' CHECK (leave_pay IN ('exclude','absent')),

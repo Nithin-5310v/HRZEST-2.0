@@ -586,6 +586,7 @@ def _seed_sqlite_db(raw_conn):
             compoff_min_ot_minutes INTEGER DEFAULT 120,
             late_deduction_pct REAL DEFAULT 10.00,
             half_day_deduction_pct REAL DEFAULT 50.00,
+            half_day_min_hours REAL DEFAULT 3.00,
             grace_minutes INTEGER DEFAULT 15,
             holiday_pay TEXT DEFAULT 'paid',
             leave_pay TEXT DEFAULT 'exclude',

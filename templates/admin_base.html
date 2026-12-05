@@ -283,6 +283,9 @@
   {# 3D motion & depth layer (static/ui-motion.*): loaded in <head>, no defer #}
   <link rel="stylesheet" href="{{ static_url('ui-motion.css') }}" />
   <script src="{{ static_url('ui-motion.js') }}"></script>
+  {# Dashboard card -> page navigation, rolling live counts, self-refreshing pages #}
+  <link rel="stylesheet" href="{{ static_url('live-counts.css') }}" />
+  <script src="{{ static_url('live-counts.js') }}" defer></script>
   <link rel="stylesheet" href="{{ static_url('dashboard-unify.css') }}" />
 </head>
 <body>
@@ -347,7 +350,7 @@
      granted. #}
   {% if can_access('overtime') %}
   <a class="nav-item {{ 'active' if active_nav == 'overtime' }}" href="{{ tpath('/overtime') }}" {{ 'aria-current=page' if active_nav == 'overtime' }}>
-    <span class="nav-icon"><i class="ti ti-clock-bolt"></i></span>OT &amp; Comp-off
+    <span class="nav-icon"><i class="ti ti-clock-bolt"></i></span>OT &amp; Comp-off{% if pending_overtime|default(0) > 0 %}<span class="badge-count">{{ pending_overtime }}</span>{% endif %}
   </a>
   {% endif %}
   {% if can_access('performance') %}

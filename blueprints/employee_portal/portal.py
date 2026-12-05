@@ -374,9 +374,10 @@ def _build_portal_context(emp_id):
 
     try:
         cursor.execute(
-            "SELECT date, shift_end, actual_logout, ot_minutes, ot_pay, status FROM overtime_records "
-            "WHERE employee_id=%s AND EXTRACT(YEAR FROM date)=%s ORDER BY date DESC LIMIT 20",
-            (emp_id, today.year)
+            "SELECT date, shift_end, actual_logout, ot_minutes, ot_pay, status, "
+            "COALESCE(requested_by_employee, 0), employee_reason, requested_minutes, notes "
+            "FROM overtime_records WHERE employee_id=%s AND date >= %s ORDER BY date DESC LIMIT 30",
+            (emp_id, today - datetime.timedelta(days=365))
         )
         my_overtime = cursor.fetchall()
     except Exception:
@@ -462,6 +463,11 @@ def _build_portal_context(emp_id):
         "my_resignation": my_resignation,
         "my_tickets": my_tickets,
         "leave_sent": request.args.get("leave_sent") == "1",
+        # The Overtime form's result (blueprints/leave.py request_overtime).
+        "ot_form_msg": session.pop("ot_form_msg", None),
+        "ot_today": today.isoformat(),
+        "ot_min_date": (today - datetime.timedelta(days=7)).isoformat(),
+        "ot_max_date": (today + datetime.timedelta(days=30)).isoformat(),
         "resigned": request.args.get("resigned") == "1",
         "ticket_sent": request.args.get("ticket_sent") == "1",
         "month_name": datetime.date(year, month, 1).strftime("%B %Y"),

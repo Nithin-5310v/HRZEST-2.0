@@ -19,6 +19,7 @@ from extensions import app_log
 from database import get_db_connection
 from utils.attendance_utils import is_company_working_day, scan_overtime
 from utils import overtime as ot
+from utils import overtime_requests as otr
 from utils.auth import (
     admin_required, employee_required, any_user_required, api_required, employee_api_required, api_role_required,
     require_access, MANAGER_ROLE, role_required,
@@ -1418,47 +1419,56 @@ def cancel_leave_web(lid):
     return redirect(tpath("/employee_portal?tab=leave#leave-history"))
 
 
+def _submit_ot_request(emp_id, date_raw, hours_raw, reason_raw):
+    """One overtime request from the web portal or the mobile app (see
+    utils/overtime_requests.py). -> (record id, None) or (None, "Type: reason")."""
+    try:
+        day, minutes, reason = otr.parse_request(date_raw, hours_raw, reason_raw, company_today())
+    except otr.RequestError as exc:
+        return None, str(exc)
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    try:
+        oid = otr.submit(cursor, emp_id, day, minutes, reason, encrypt_amount, cfg.shift_rules().end)
+        cursor.execute("SELECT name FROM employees WHERE employee_id=%s", (emp_id,))
+        name_row = cursor.fetchone()
+        db.commit()
+    except otr.RequestError as exc:
+        db.rollback()
+        return None, str(exc)
+    finally:
+        cursor.close()
+        db.close()
+    invalidate_pending_counts_cache()
+    _audit("request_overtime", "overtime_records", str(oid),
+           f"Employee {emp_id} asked for {ot.describe(minutes)} of overtime on {day}")
+    otr.notify_approvers(emp_id, name_row[0] if name_row else "", day, minutes, reason)
+    return oid, None
+
+
 @leave_bp.route("/api/employee/request_overtime", methods=["POST"])
 @employee_api_required
 def api_employee_request_overtime():
-    emp_id = g.api_emp_id
-    data = request.get_json() or {}
-    ot_date = data.get("date", str(company_today()))
-    reason = (data.get("reason") or "").strip()
-    if not reason:
-        return jsonify({"ok": False, "msg": "Reason is required."}), 400
-    try:
-        ot_date = datetime.date.fromisoformat(ot_date)
-    except ValueError:
-        return jsonify({"ok": False, "msg": "Invalid date."}), 400
-    if ot_date < company_today():
-        return jsonify({"ok": False, "msg": "Cannot request OT for a past date."}), 400
+    data = request.get_json(silent=True) or {}
+    oid, err = _submit_ot_request(g.api_emp_id, data.get("date"), data.get("hours"), data.get("reason"))
+    if err:
+        return jsonify({"ok": False, "msg": err}), 400
+    return jsonify({"ok": True, "id": oid,
+                    "msg": "Overtime request sent. Admin and HR have been notified."})
 
-    db = get_db_connection()
-    cursor = db.cursor(buffered=True)
-    cursor.execute("SELECT id FROM overtime_records WHERE employee_id=%s AND date=%s", (emp_id, ot_date))
-    if cursor.fetchone():
-        cursor.close()
-        db.close()
-        return jsonify({"ok": False, "msg": "An overtime record already exists for that date."}), 400
 
-    cursor.execute("SELECT s.end_time FROM shifts s JOIN employees e ON e.shift_id=s.id WHERE e.employee_id=%s", (emp_id,))
-    shift_row = cursor.fetchone()
-    shift_end = shift_row[0] if shift_row else cfg.shift_rules().end
-
-    cursor.execute("""
-        INSERT INTO overtime_records (employee_id, date, shift_end, actual_logout, ot_minutes, ot_pay,
-                                      status, requested_by_employee, employee_reason)
-        VALUES (%s, %s, %s, %s, 0, %s, 'Pending', 1, %s) RETURNING id
-    """, (emp_id, ot_date, shift_end, shift_end, encrypt_amount(0), reason))
-    oid = cursor.fetchone()[0]
-    db.commit()
-    cursor.close()
-    db.close()
-    _audit("request_overtime", "overtime_records", emp_id, f"Employee requested OT for {ot_date}: {reason}")
-    _create_notification("admin", "Overtime Request",
-                         f"Employee {emp_id} has requested overtime on {ot_date}.")
-    return jsonify({"ok": True, "msg": "Overtime request submitted.", "id": oid})
+@leave_bp.route("/request_overtime", methods=["POST"])
+@any_user_required
+def request_overtime():
+    """The web portal's Earnings -> Overtime form."""
+    emp_id = self_service_emp_id()
+    if not emp_id:
+        return redirect(tpath("/login"))
+    _oid, err = _submit_ot_request(emp_id, request.form.get("ot_date"), request.form.get("ot_hours"),
+                                   request.form.get("ot_reason"))
+    session["ot_form_msg"] = ["error", err] if err else [
+        "ok", "Overtime request sent. Admin and HR have been notified; only approved overtime is paid."]
+    return redirect(self_service_return_path("#earnings"))
 
 
 @leave_bp.route("/api/employee/my_overtime", methods=["GET"])
@@ -1469,7 +1479,8 @@ def api_employee_my_overtime():
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
     cursor.execute("""
-        SELECT id, date, ot_minutes, ot_pay, status, notes, requested_by_employee, employee_reason
+        SELECT id, date, ot_minutes, ot_pay, status, notes, requested_by_employee, employee_reason,
+               requested_minutes
         FROM overtime_records WHERE employee_id=%s ORDER BY date DESC LIMIT 30
     """, (emp_id,))
     rows = cursor.fetchall()
@@ -1479,7 +1490,8 @@ def api_employee_my_overtime():
         "ok": True,
         "records": [
             {"id": r[0], "date": str(r[1]), "ot_minutes": r[2], "ot_pay": float(r[3] or 0),
-             "status": r[4], "notes": r[5], "self_requested": bool(r[6]), "reason": r[7]}
+             "status": r[4], "notes": r[5], "self_requested": bool(r[6]), "reason": r[7],
+             "requested_minutes": r[8]}
             for r in rows
         ]
     })
@@ -1523,7 +1535,8 @@ def api_overtime():
     cursor = db.cursor(buffered=True)
     cursor.execute(f"""
         SELECT o.id, o.employee_id, e.name, e.department, o.date, o.shift_end,
-               o.actual_logout, o.ot_minutes, o.ot_pay, o.status, o.notes, o.created_at
+               o.actual_logout, o.ot_minutes, o.ot_pay, o.status, o.notes, o.created_at,
+               COALESCE(o.requested_by_employee, 0), o.employee_reason, o.requested_minutes
         FROM overtime_records o
         LEFT JOIN employees e ON o.employee_id = e.employee_id
         WHERE 1=1 {_mgr_join}
@@ -1549,6 +1562,9 @@ def api_overtime():
             "status": r[9] or "Pending",
             "notes": r[10] or "",
             "created_at": str(r[11]) if r[11] else "",
+            "self_requested": bool(r[12]),
+            "reason": r[13] or "",
+            "requested_minutes": r[14],
         })
     return jsonify({"ok": True, "overtime": records})
 
@@ -1571,41 +1587,21 @@ def api_overtime_action(oid):
 
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
-    cursor.execute("SELECT employee_id, ot_minutes, status FROM overtime_records WHERE id=%s", (oid,))
-    ot_row = cursor.fetchone()
-    if not ot_row:
+    result, row = _decide_overtime(
+        cursor, oid, status, notes,
+        lambda emp: _api_manager_scope_denied(emp) or _api_approving_own_record(emp))
+    if result != "ok":
+        db.rollback()
         cursor.close()
         db.close()
-        return jsonify({"ok": False, "msg": "Overtime record not found."}), 404
-    if _api_manager_scope_denied(ot_row[0]) or _api_approving_own_record(ot_row[0]):
-        cursor.close()
-        db.close()
-        return jsonify({"ok": False, "msg": "Overtime record not found."}), 404
-
-    cursor.execute(
-        "UPDATE overtime_records SET status=%s, notes=%s WHERE id=%s",
-        (status, notes or None, oid)
-    )
+        if result == "same":
+            return jsonify({"ok": False, "msg": f"Already {status.lower()}: this overtime was decided before."}), 409
+        return jsonify({"ok": False, "msg": "Not found: that overtime record doesn't exist."}), 404
     db.commit()
-
-    credited_minutes = 0
-    if status == "Approved" and ot_row[2] != "Approved":
-        emp_id, ot_minutes = ot_row[0], ot_row[1]
-        cursor.execute("SELECT COALESCE(compoff_min_ot_minutes,120) FROM company_settings LIMIT 1")
-        min_row = cursor.fetchone()
-        min_ot = int(min_row[0]) if min_row else 120
-        if ot_minutes >= min_ot:
-            cursor.execute("""
-                INSERT INTO compoff_balance (employee_id, earned_minutes, used_minutes)
-                VALUES (%s, %s, 0)
-                ON CONFLICT (employee_id) DO UPDATE SET
-                    earned_minutes = compoff_balance.earned_minutes + %s
-            """, (emp_id, ot_minutes, ot_minutes))
-            db.commit()
-            credited_minutes = ot_minutes
     cursor.close()
     db.close()
-    return jsonify({"ok": True, "status": status, "compoff_minutes_credited": credited_minutes})
+    _after_ot_decision(oid, row, status, notes)
+    return jsonify({"ok": True, "status": status, "compoff_minutes_credited": max(0, row["compoff_delta"])})
 
 
 @leave_bp.route("/api/compoff", methods=["GET"])
@@ -1676,18 +1672,23 @@ def overtime():
     _mgr, _mgr_args = manager_scope_column(alias="e")
     cursor.execute(f"""
         SELECT o.id, o.employee_id, e.name, o.date, o.shift_end, o.actual_logout,
-               o.ot_minutes, o.ot_pay, o.status, o.notes
+               o.ot_minutes, o.ot_pay, o.status, o.notes,
+               COALESCE(o.requested_by_employee, 0), o.employee_reason, o.requested_minutes
         FROM overtime_records o JOIN employees e ON e.employee_id=o.employee_id
-        WHERE EXTRACT(MONTH FROM o.date)=%s AND EXTRACT(YEAR FROM o.date)=%s {_hr} {_mgr}
-        ORDER BY o.date DESC
+        WHERE ((EXTRACT(MONTH FROM o.date)=%s AND EXTRACT(YEAR FROM o.date)=%s) OR o.status='Pending')
+              {_hr} {_mgr}
+        ORDER BY (o.status = 'Pending') DESC, o.date DESC
     """, (month, year) + _hr_args + _mgr_args)  # nosec B608
+    # Every pending record is listed whatever its month -- a request can be
+    # for next month -- so nothing waits unseen; the totals are the month's.
     records = cursor.fetchall()
+    in_month = [r for r in records if r[3] and r[3].month == month and r[3].year == year]
 
-    total_ot_minutes = sum(r[6] for r in records)
+    total_ot_minutes = sum(r[6] for r in in_month)
     total_ot_hours = round(total_ot_minutes / 60, 1)
-    total_ot_pay = sum(float(r[7] or 0) for r in records)
+    total_ot_pay = sum(float(r[7] or 0) for r in in_month)
     pending_count = sum(1 for r in records if r[8] == 'Pending')
-    approved_count = sum(1 for r in records if r[8] == 'Approved')
+    approved_count = sum(1 for r in in_month if r[8] == 'Approved')
 
     # Comp-off settings
     cursor.execute(
@@ -1747,6 +1748,48 @@ def overtime():
                            )
 
 
+def _decide_overtime(cursor, oid, status, notes, denied):
+    """Approve or reject one overtime record -- the single path for the web
+    and mobile decisions. The row is locked first, so approving twice can't
+    credit comp-off twice. -> (result, row): result is "ok", "missing",
+    "denied" (denied(employee_id) said so) or "same" (already that status).
+    The caller commits."""
+    cursor.execute("""
+        SELECT o.employee_id, o.ot_minutes, o.status, o.date, o.requested_minutes,
+               e.name, e.email, COALESCE(e.email_alerts_enabled, 1)
+        FROM overtime_records o LEFT JOIN employees e ON e.employee_id = o.employee_id
+        WHERE o.id=%s FOR UPDATE OF o
+    """, (oid,))
+    found = cursor.fetchone()
+    if not found:
+        return "missing", None
+    row = dict(zip(("emp_id", "minutes", "old_status", "date", "requested", "name", "email", "alerts"), found))
+    if denied(row["emp_id"]):
+        return "denied", row
+    if row["old_status"] == status:
+        return "same", row
+    cursor.execute(
+        "UPDATE overtime_records SET status=%s, notes=%s, decided_by=%s, decided_at=NOW() WHERE id=%s",
+        (status, notes or None, admin_actor()[0], oid))
+    min_ot = _compoff_min_minutes(cursor)
+    minutes = int(row["minutes"] or 0)
+    row["compoff_delta"] = (_compoff_credit(minutes, status, min_ot)
+                            - _compoff_credit(minutes, row["old_status"], min_ot))
+    row["min_ot"] = min_ot
+    _adjust_compoff(cursor, row["emp_id"], row["compoff_delta"])
+    return "ok", row
+
+
+def _after_ot_decision(oid, row, status, notes):
+    """Badges, audit trail and the employee's notice after a decision.
+    -> True when an email to the employee was queued."""
+    invalidate_pending_counts_cache()
+    _audit(f"overtime_{status.lower()}", "overtime_records", str(oid),
+           f"Employee {row['emp_id']} overtime on {row['date']} -- {status}")
+    return otr.notify_employee(row["emp_id"], row["name"], row["email"], row["alerts"], row["date"],
+                               status, int(row["minutes"] or 0), row["requested"], notes)
+
+
 @leave_bp.route("/overtime_action/<int:oid>", methods=["POST"])
 @admin_required
 @require_access("overtime", "edit")
@@ -1759,56 +1802,36 @@ def overtime_action(oid):
     status = 'Approved' if action == 'approve' else 'Rejected'
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
-
-    # Fetch OT record before updating
-    cursor.execute("SELECT employee_id, ot_minutes, status FROM overtime_records WHERE id=%s", (oid,))
-    ot_row = cursor.fetchone()
-    if ot_row and (hr_scope_denied(ot_row[0]) or manager_scope_denied(ot_row[0])
-                   or _approving_own_record(ot_row[0])):
+    result, row = _decide_overtime(
+        cursor, oid, status, notes,
+        lambda emp: hr_scope_denied(emp) or manager_scope_denied(emp) or _approving_own_record(emp))
+    if result != "ok":
+        db.rollback()
         cursor.close()
         db.close()
-        return "Forbidden", 403
-
-    cursor.execute(
-        "UPDATE overtime_records SET status=%s, notes=%s WHERE id=%s",
-        (status, notes or None, oid)
-    )
+        if result == "denied":
+            return "Forbidden", 403
+        flash(f"Already {status.lower()}: this overtime was decided before." if result == "same"
+              else "Not found: that overtime record doesn't exist.", "warning")
+        return redirect(tpath("/overtime?tab=ot"))
     db.commit()
-
-    # Credit comp-off balance when approving
-    if status == 'Approved' and ot_row and ot_row[2] != 'Approved':
-        emp_id = ot_row[0]
-        ot_minutes = ot_row[1]
-        # Get compoff threshold settings
-        cursor.execute("SELECT COALESCE(compoff_min_ot_minutes,120) FROM company_settings LIMIT 1")
-        min_row = cursor.fetchone()
-        min_ot = int(min_row[0]) if min_row else 120
-        if ot_minutes >= min_ot:
-            cursor.execute("""
-                INSERT INTO compoff_balance (employee_id, earned_minutes, used_minutes)
-                VALUES (%s, %s, 0)
-                ON CONFLICT (employee_id) DO UPDATE SET
-                    earned_minutes = compoff_balance.earned_minutes + %s
-            """, (emp_id, ot_minutes, ot_minutes))
-            db.commit()
-            flash(f"Overtime approved. {ot_minutes} OT minutes credited to comp-off balance.", "success")
-        else:
-            flash(f"Overtime approved. OT below threshold ({min_ot} min) -- no comp-off credited.", "success")
-    elif status == 'Rejected' and ot_row and ot_row[2] == 'Approved':
-        # Reverse comp-off if previously approved
-        emp_id = ot_row[0]
-        ot_minutes = ot_row[1]
-        cursor.execute("""
-            UPDATE compoff_balance SET earned_minutes = GREATEST(0, earned_minutes - %s)
-            WHERE employee_id=%s
-        """, (ot_minutes, emp_id))
-        db.commit()
-        flash("Overtime rejected and comp-off balance reversed.", "success")
-    else:
-        flash(f"Overtime record {status.lower()}.", "success")
-
     cursor.close()
     db.close()
+    emailed = _after_ot_decision(oid, row, status, notes)
+    delta, minutes = row["compoff_delta"], int(row["minutes"] or 0)
+    if status == "Approved" and delta > 0:
+        msg = f"Overtime approved. {minutes} OT minutes credited to comp-off balance."
+    elif status == "Approved" and minutes == 0:
+        msg = ("Overtime approved. It is paid once the employee works it: the time past the shift, "
+               "up to the hours asked for, is filled in at check-out.")
+    elif status == "Approved":
+        msg = f"Overtime approved. OT below threshold ({row['min_ot']} min) -- no comp-off credited."
+    elif delta < 0:
+        msg = "Overtime rejected and comp-off balance reversed."
+    else:
+        msg = "Overtime record rejected."
+    flash(msg + (" The employee has been notified." if emailed else " The employee sees it in their notifications."),
+          "success")
     return redirect(tpath("/overtime?tab=ot"))
 
 
