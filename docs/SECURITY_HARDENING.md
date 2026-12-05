@@ -107,6 +107,34 @@ have revealed tampering.
    verification. The runtime role has no DDL, can only `INSERT`/`SELECT` the
    audit tables, and cannot read the chain head (the chain trigger is
    `SECURITY DEFINER`).
+6. **Retention for `security_events`** (`utils/event_retention.py`; off until
+   `SECURITY_EVENTS_RETENTION_DAYS` and `SECURITY_EVENTS_ARCHIVE_DIR` are set).
+   Nightly at 03:15, one worker, the oldest calendar month that ended before the
+   cut-off goes in four steps:
+   - its rows are walked in chain order from the chain's start, and each one must
+     still hash to its stored `row_hash`. A row that doesn't stops the run, and
+     nothing is deleted.
+   - they are written to `security_events-<YYYY-MM>-<ids>.jsonl.gz` with a
+     `.manifest.json` (counts, ids, the chain hash before and after, the file's
+     SHA-256).
+   - the file is read back and checked.
+   - in one owner-role transaction, the append-only trigger is switched off for
+     that transaction only, exactly those rows are deleted, and
+     `audit_chain_head.start_hash` is set to the last archived row's hash.
+
+   The verifier then walks from that start instead of the genesis value. Old
+   off-box anchors that now point into an archive count as present with
+   `scripts/verify_audit_chain.py --anchors … --archive-dir <dir>`.
+   - **Floor.** Nothing younger than 180 days is ever deleted (the CERT-In
+     directions' log-retention period for India), whatever the setting.
+   - **No new capability.** The trigger is unchanged, and deleting still needs
+     the table owner. Under the role split the runtime role can't do it.
+   - **Storage.** Keep the archive folder on a disk that is backed up, and
+     ideally copied off the server (in India). The app writes it and never
+     deletes it.
+   - **By hand.** `scripts/security_events_archive.py status | run [--all] | verify`.
+   - **In the console.** Retention appears under Posture, and each run is a
+     security event (`audit.retention_archived` / `audit.retention_failed`).
 
 **Roll-out.**
 ```bash

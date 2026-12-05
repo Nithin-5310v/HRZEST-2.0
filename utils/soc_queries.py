@@ -1406,9 +1406,28 @@ def posture():
         add("loki", "Log pipeline (Loki)", "info", "LOKI_URL is not set; the Logs tab is hidden.",
             "Set LOKI_URL to query shipped logs from the console.")
     _firewall_check(add)
+    _retention_check(add)
     order = {"fail": 0, "warn": 1, "info": 2, "pass": 3}
     checks.sort(key=lambda c: order[c["status"]])
     return {"checks": checks, "summary": {s: sum(1 for c in checks if c["status"] == s) for s in order}}
+
+
+def _retention_check(add):
+    """Is security_events retention on, and when did it last archive a month?
+    Read from the settings and the archive folder: no database privilege needed."""
+    from utils import event_retention as er
+    title = "Security event retention"
+    fix = ("Set SECURITY_EVENTS_RETENTION_DAYS (at least %d) and SECURITY_EVENTS_ARCHIVE_DIR on a backed-up "
+           "disk: old months are archived, checked and then removed (docs/SECURITY_HARDENING.md)." % er.MIN_RETENTION_DAYS)
+    cfg = er.config()
+    if not cfg["on"]:
+        add("retention", title, "warn", f"Off: {cfg['reason']}. The table only grows.", fix)
+        return
+    archives = er.list_archives(cfg["dir"])
+    last = archives[-1] if archives else None
+    add("retention", title, "pass",
+        f"Keeps {cfg['days']} days; " + (f"last archived {last['month']} ({last['rows']:,} rows) on {last['archived_at'][:10]}"
+                                         if last else "nothing old enough to archive yet") + ".", fix)
 
 
 def _firewall_check(add):
