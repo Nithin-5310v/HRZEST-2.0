@@ -1,4 +1,4 @@
-import { localISODate, parseISODate } from '../dates';
+import { localISODate, parseISODate, addDaysISO } from '../dates';
 
 describe('dates', () => {
   it("uses the phone's own calendar day, not UTC's", () => {
@@ -15,5 +15,10 @@ describe('dates', () => {
     const d = parseISODate('2026-11-15');
     expect([d.getFullYear(), d.getMonth(), d.getDate(), d.getHours()]).toEqual([2026, 10, 15, 0]);
     expect(Number.isNaN(parseISODate('nope').getTime())).toBe(true);
+  });
+
+  it('adds days across month ends', () => {
+    expect(addDaysISO(1, new Date(2026, 10, 30, 23, 50))).toBe('2026-12-01');
+    expect(addDaysISO(30, new Date(2026, 0, 31, 0, 10))).toBe('2026-03-02');
   });
 });

@@ -18,3 +18,10 @@ export const parseISODate = (iso) => {
   const [y, m, d] = String(iso || "").split("-").map(Number);
   return y && m && d ? new Date(y, m - 1, d) : new Date(NaN);
 };
+
+// Today + n days, as "YYYY-MM-DD" in the phone's time zone.
+export const addDaysISO = (n, from = new Date()) => {
+  const d = new Date(from.getFullYear(), from.getMonth(), from.getDate());
+  d.setDate(d.getDate() + n);
+  return localISODate(d);
+};
