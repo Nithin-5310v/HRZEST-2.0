@@ -420,9 +420,10 @@ class TestOrganizationProfileForm:
         cur.execute("SELECT logo_url, company_code, address FROM company_settings")
         before, before_code, before_address = cur.fetchone()
         cur.execute(
-            "INSERT INTO admin_users (username, password, role, display_name) "
-            "VALUES ('org_admin', 'x', 'admin', NULL) "
-            "ON CONFLICT (username) DO UPDATE SET role='admin', display_name=NULL"
+            # Already the form's email: changing it needs a password (own tests below).
+            "INSERT INTO admin_users (username, password, role, display_name, email) "
+            "VALUES ('org_admin', 'x', 'admin', NULL, 'asha@example.com') "
+            "ON CONFLICT (username) DO UPDATE SET role='admin', display_name=NULL, email='asha@example.com'"
         )
         cur.execute("UPDATE company_settings SET logo_url=NULL, company_code='OLD'")
         db_engine.commit()
@@ -456,6 +457,29 @@ class TestOrganizationProfileForm:
         name = cur.fetchone()[0]
         cur.execute("SELECT logo_url FROM company_settings")
         return name, cur.fetchone()[0]
+
+    def test_changing_your_work_email_needs_your_password_and_tells_the_old_address(self, client, org_admin,
+                                                                                    monkeypatch):
+        """The work email is where sign-in codes and password resets go
+        (utils/account_email.py): the Organization form changes it only with the
+        password, and nothing else on the form is saved without it."""
+        from utils import email_utils
+        from utils.auth import generate_password_hash
+        sent = []
+        monkeypatch.setattr(email_utils, "get_email_config", lambda: {"host": "smtp.test"})
+        monkeypatch.setattr(email_utils, "send_email_async", lambda to, subject, body, cfg: sent.append(to))
+        org_admin.execute("UPDATE admin_users SET password=%s WHERE username='org_admin'",
+                          (generate_password_hash("Org#Pass2026x"),))
+        self._post(client, email="someone.else@evil.example")
+        org_admin.execute("SELECT email, display_name FROM admin_users WHERE username='org_admin'")
+        assert org_admin.fetchone() == ("asha@example.com", None)            # nothing saved
+        self._post(client, email="someone.else@evil.example", current_password="wrong-password")
+        org_admin.execute("SELECT email FROM admin_users WHERE username='org_admin'")
+        assert org_admin.fetchone()[0] == "asha@example.com" and sent == []
+        self._post(client, email="asha.new@example.com", current_password="Org#Pass2026x")
+        org_admin.execute("SELECT email, display_name FROM admin_users WHERE username='org_admin'")
+        assert org_admin.fetchone() == ("asha.new@example.com", "Asha Rao")
+        assert sent == ["asha@example.com"]
 
     def test_saves_all_three_and_shows_them(self, client, org_admin):
         self._post(client, name="  Asha   Rao ")
@@ -537,9 +561,10 @@ class TestNewCompanyGate:
         cur.execute("SELECT logo_url, company_code, address FROM company_settings")
         before = cur.fetchone()
         cur.execute(
-            "INSERT INTO admin_users (username, password, role, display_name) "
-            "VALUES ('gate_admin', 'x', 'admin', NULL) "
-            "ON CONFLICT (username) DO UPDATE SET role='admin', display_name=NULL"
+            # Already the form's email: changing it needs a password (own tests below).
+            "INSERT INTO admin_users (username, password, role, display_name, email) "
+            "VALUES ('gate_admin', 'x', 'admin', NULL, 'asha@example.com') "
+            "ON CONFLICT (username) DO UPDATE SET role='admin', display_name=NULL, email='asha@example.com'"
         )
         cur.execute("UPDATE company_settings SET org_profile_pending=1, logo_url=NULL")
         db_engine.commit()

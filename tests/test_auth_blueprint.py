@@ -155,7 +155,7 @@ class TestAdminSetRecoveryEmail:
     def test_sets_recovery_email_and_redirects(self, client, seed_admin, db_engine):
         _admin_session(client, seed_admin)
         rv = client.post("/admin_set_recovery_email", data={
-            "recovery_email": "recovery@test.local"
+            "recovery_email": "recovery@test.local", "current_password": seed_admin["password"],
         })
         assert rv.status_code == 302
         assert "email_ok=1" in rv.headers["Location"]
@@ -176,7 +176,8 @@ class TestAdminSetRecoveryEmail:
         cur = db_engine.cursor()
         cur.execute("SELECT COALESCE(MAX(id), 0) FROM security_events")
         mark = cur.fetchone()[0]
-        client.post("/admin_set_recovery_email", data={"recovery_email": "new-recovery@test.local"})
+        client.post("/admin_set_recovery_email", data={"recovery_email": "new-recovery@test.local",
+                                                       "current_password": seed_admin["password"]})
         cur.execute("SELECT identifier, level, message, extra_json FROM security_events "
                     "WHERE id > %s AND event_type='auth.recovery_email_changed'", (mark,))
         [(identifier, level, message, extra)] = cur.fetchall()

@@ -33,7 +33,7 @@ from utils.helpers.crypto import encrypt_contact
 from utils.helpers.db import _audit, _db
 from utils.leave_utils import assign_leave_balances_for_employee
 from utils.own_profile import OWNER_ROLE, linked_employee_id
-from utils import employee_ids
+from utils import account_email, employee_ids
 from extensions import app_log
 from utils.storage import save_upload
 from utils.tenant_files import face_photo_path
@@ -352,6 +352,15 @@ def profile_details_save():
         except employee_ids.EmployeeIdClash as exc:
             flash(f"Organization profile not saved. {exc}", "error")
             return redirect(tpath("/profile"))
+        old_email = account_email.current(cursor, session.get("admin_username"))
+    # Your work email is where sign-in codes and password resets go: changing it
+    # needs your password, and the old address is told (utils/account_email.py).
+    email_changed = account_email.is_change(old_email, text["email"])
+    if email_changed and not account_email.confirm_password(session.get("admin_username"),
+                                                            request.form.get("current_password", "")):
+        flash("Organization profile not saved. To change your work email, also enter your current password or "
+              "a code from your authenticator app (it is where sign-in codes and password resets go).", "error")
+        return redirect(tpath("/profile"))
     photo_path = admin_photo_path()
 
     img = None
@@ -409,6 +418,8 @@ def profile_details_save():
     finally:
         cursor.close()
         db.close()
+    if email_changed:
+        account_email.after_change(session.get("admin_username"), old_email, text["email"])
     save_org_fields(org_updates)
     invalidate_settings_cache()
     flash("Organization profile saved." + employee_ids.renamed_message(renames, emailed), "success")

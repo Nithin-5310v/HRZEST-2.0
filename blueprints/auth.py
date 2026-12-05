@@ -14,7 +14,6 @@ from flask import (
 
 from extensions import app, limiter, app_log, log_security_event
 from database import get_db_connection
-from utils.auth import _account_key
 from utils.auth import (
     generate_password_hash, check_password_hash, password_needs_rehash,
     _check_login_lockout, _record_login_failure, _clear_login_failures,
@@ -1061,30 +1060,42 @@ def api_change_admin_password():
 
 @auth_bp.route("/admin_set_recovery_email", methods=["POST"])
 @admin_required
+@limiter.limit("10 per 15 minutes", methods=["POST"])
 def admin_set_recovery_email():
+    """Where sign-in codes and password resets go: changing it needs the password
+    this session signed in with, and the replaced address is told
+    (utils/account_email.py)."""
+    from utils import account_email
     email = request.form.get("recovery_email", "").strip()
     username = session.get("admin_username", "admin")
-    if email:
-        db = get_db_connection()
-        cursor = db.cursor(buffered=True)
-        cursor.execute("UPDATE admin_users SET email=%s WHERE username=%s", (email, username))
-        db.commit()
-        cursor.close()
-        db.close()
-        # Where sign-in codes and password resets go: a security setting. The SOC
-        # sees the change (sensitive_admin_change, account_takeover_pattern); the
-        # address itself is not logged.
-        _audit("update_recovery_email", "admin_users", username, "recovery email changed")
-        log_security_event("auth.recovery_email_changed", "Admin recovery email changed",
-                           level="WARNING", identifier=username, account_key=_account_key(username))
     # return_to lets the Profile page's Company Info tab reuse this same
     # route for its own admin-contact-email field instead of re-implementing
     # it -- defaults to the original hardcoded redirect so every existing
     # caller (templates/settings.html's form has no such field) is unaffected.
-    return_to = request.form.get("return_to", "").strip()
-    if return_to == "profile":
-        return redirect(tpath("/profile?tab=company&email_ok=1"))
-    return redirect(tpath("/settings?tab=email&email_ok=1#password-management"))
+    on_profile = request.form.get("return_to", "").strip() == "profile"
+
+    def back(arg):
+        return redirect(tpath(f"/profile?tab=company&{arg}" if on_profile
+                              else f"/settings?tab=email&{arg}#password-management"))
+    if not email:
+        return back("email_ok=1")
+    if not account_email.valid(email):
+        return back("email_error=invalid")
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    try:
+        old = account_email.current(cursor, username)
+        if not account_email.is_change(old, email):
+            return back("email_ok=1")
+        if not account_email.confirm_password(username, request.form.get("current_password", "")):
+            return back("email_error=password")
+        cursor.execute("UPDATE admin_users SET email=%s WHERE username=%s", (email, username))
+        db.commit()
+    finally:
+        cursor.close()
+        db.close()
+    account_email.after_change(username, old, email)
+    return back("email_ok=1")
 
 
 # Was 1 hour -- widened after reports of links "expiring" almost
