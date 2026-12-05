@@ -223,7 +223,7 @@ def api_admin_search():
         f"ORDER BY e.name LIMIT 8",
         (like, like, like, like, contact_lookup_keys("email", q), contact_lookup_keys("phone", q)) + _co_args
     )
-    for eid, name, email, role in cursor.fetchall():
+    for eid, name, _email, role in cursor.fetchall():
         results.append({
             "type": "employee", "icon": "user",
             "label": name, "sub": eid + (f" · {role}" if role else ""),
@@ -238,7 +238,7 @@ def api_admin_search():
         f"ORDER BY t.created_at DESC LIMIT 6",
         (like, like, like) + _tk_args
     )
-    for tid, subject, status, emp_name in cursor.fetchall():
+    for _tid, subject, status, emp_name in cursor.fetchall():
         results.append({
             "type": "ticket", "icon": "ticket",
             "label": subject, "sub": f"{emp_name} · {status}",
@@ -253,7 +253,7 @@ def api_admin_search():
         f"ORDER BY lr.created_at DESC LIMIT 6",
         (like, like) + _lv_args
     )
-    for lid, leave_date, status, emp_name in cursor.fetchall():
+    for _lid, leave_date, status, emp_name in cursor.fetchall():
         results.append({
             "type": "leave", "icon": "calendar-event",
             "label": f"{emp_name} -- {leave_date}", "sub": status,

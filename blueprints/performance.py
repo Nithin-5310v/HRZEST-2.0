@@ -144,7 +144,7 @@ def api_performance():
     """
     hr_user = _acting_hr_username()
     hr_filter = "AND e.assigned_hr_username = %s" if hr_user else ""
-    with _db() as (cursor, conn):
+    with _db() as (cursor, _conn):
         cursor.execute(f"""
             SELECT e.employee_id, e.name, COALESCE(e.role,'Employee'), COALESCE(e.department,'General'),
                    pr.id, COALESCE(pr.overall_rating, 0.0), COALESCE(pr.status, 'Pending Review'),

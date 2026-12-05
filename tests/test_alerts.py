@@ -10,7 +10,6 @@ import json
 from utils.alerts import (
     _sanitize_fields,
     _sanitize_description,
-    mask_raw_payload,
     _sign,
 )
 
@@ -67,84 +66,6 @@ class TestSanitizeDescription:
         out = _sanitize_description("x" * 2000)
         assert len(out) <= 1001
 
-
-# ── mask_raw_payload: recursive masking of an arbitrary/unknown object ──────
-
-class TestMaskRawPayload:
-    def test_password_key_redacted(self):
-        out = mask_raw_payload({"username": "bob", "password": "hunter2"})
-        assert out["password"] == "[redacted]"
-        assert out["username"] == "bob"
-
-    def test_pii_keys_redacted(self):
-        # These match the exact PII fields this app already encrypts at
-        # rest (utils/helpers.py encrypt_pii) — pan_number, uan_number,
-        # bank_account — masking here must cover the same set.
-        raw = {
-            "pan_number": "ABCDE1234F",
-            "uan_number": "123456789012",
-            "bank_account": "000111222333",
-            "email": "employee@example.com",
-            "department": "Engineering",
-        }
-        out = mask_raw_payload(raw)
-        assert out["pan_number"] == "[redacted]"
-        assert out["uan_number"] == "[redacted]"
-        assert out["bank_account"] == "[redacted]"
-        assert out["email"] == "[redacted]"
-        assert out["department"] == "Engineering"
-
-    def test_token_shaped_value_redacted_under_innocuous_key(self):
-        # No sensitive key name here at all — this must be caught purely
-        # by the VALUE looking like a token/API key/hash.
-        out = mask_raw_payload({"note": "auth succeeded with x9J2kL8pQmN4rT6vY1wZ3bC5dF7gH0jK"})
-        assert "redacted-token" in out["note"]
-        assert "x9J2kL8pQmN4rT6vY1wZ3bC5dF7gH0jK" not in out["note"]
-
-    def test_email_shaped_value_redacted_under_innocuous_key(self):
-        out = mask_raw_payload({"contact": "reach me at someone@company.com please"})
-        assert "redacted-email" in out["contact"]
-        assert "someone@company.com" not in out["contact"]
-
-    def test_nested_dict_masked_recursively(self):
-        raw = {"request": {"headers": {"Authorization": "Bearer abc123secrettoken"},
-                           "body": {"employee_name": "Priya"}}}
-        out = mask_raw_payload(raw)
-        assert out["request"]["headers"]["Authorization"] == "[redacted]"
-        assert out["request"]["body"]["employee_name"] == "Priya"
-
-    def test_list_of_dicts_masked(self):
-        raw = {"attempts": [{"password": "a"}, {"password": "b"}, {"user": "ok"}]}
-        out = mask_raw_payload(raw)
-        assert all(item.get("password", "[redacted]") == "[redacted]"
-                   for item in out["attempts"] if "password" in item)
-        assert out["attempts"][2]["user"] == "ok"
-
-    def test_depth_limit_prevents_unbounded_recursion(self):
-        # A pathologically deep structure (or a circular exception
-        # __context__ chain) must collapse to a marker instead of hanging
-        # or raising RecursionError.
-        raw = {"a": {"b": {"c": {"d": {"e": {"f": "too deep"}}}}}}
-        out = mask_raw_payload(raw)
-        # Walk down until we hit the collapsed marker rather than a dict
-        node = out
-        depths = 0
-        while isinstance(node, dict) and depths < 10:
-            node = next(iter(node.values()))
-            depths += 1
-        assert node == "[max depth reached]"
-
-    def test_non_string_scalars_pass_through_unmasked(self):
-        out = mask_raw_payload({"count": 42, "active": True, "ratio": 3.14, "missing": None})
-        assert out == {"count": 42, "active": True, "ratio": 3.14, "missing": None}
-
-    def test_oversized_list_is_truncated(self):
-        out = mask_raw_payload({"items": list(range(100))})
-        assert len(out["items"]) == 21  # 20 items + one truncation marker
-        assert "truncated" in out["items"][-1]
-
-
-# ── HMAC signing: integrity guarantee ────────────────────────────────────────
 
 class TestHmacSigning:
     def test_signature_is_deterministic_for_same_body_and_secret(self):

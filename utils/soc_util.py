@@ -66,9 +66,5 @@ def iso(dt):
     return dt
 
 
-def row_dict(columns, row):
-    return {c: iso(v) for c, v in zip(columns, row)}
-
-
 def percent(part, whole):
     return round(100.0 * part / whole, 1) if whole else 0.0

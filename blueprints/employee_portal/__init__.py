@@ -30,55 +30,6 @@ def _fmt_t(t):
 from . import profile, qr_id_card, portal, checkin, self_service_api, assistant  # noqa: E402,F401
 
 # Re-exported so `blueprints.employee_portal.<name>` keeps resolving for existing callers.
-from .profile import (  # noqa: E402,F401
-    add_education_entry,
-    add_experience,
-    delete_education_entry,
-    delete_experience,
-    update_my_bank_details,
-    update_my_photo,
-    update_my_profile,
-)
-from .qr_id_card import (  # noqa: E402,F401
-    _generate_and_persist_qr,
-    api_my_qr,
-    my_id_card,
-    my_qr,
-)
 from .portal import (  # noqa: E402,F401
-    api_employee_change_password,
-    api_employee_portal,
     employee_portal,
-    my_attendance,
-    my_leaves,
-    my_profile,
-    my_salary,
-)
-from .checkin import (  # noqa: E402,F401
-    _mobile_location_enforced,
-    api_employee_auth_config,
-    api_employee_checkin,
-    api_employee_qr_face_checkin,
-    api_employee_sync_punches,
-)
-from .self_service_api import (  # noqa: E402,F401
-    api_add_my_education,
-    api_add_my_experience,
-    api_delete_my_education,
-    api_delete_my_experience,
-    api_employee_attendance,
-    api_employee_my_id_card,
-    api_employee_profile,
-    api_employee_salary,
-    api_employee_upload_photo,
-    api_list_my_education,
-    api_list_my_experience,
-    api_update_my_bank_details,
-    api_update_my_profile,
-    api_update_notification_preferences,
-)
-from .assistant import (  # noqa: E402,F401
-    _DEVICE_RISK_KILL_WEIGHT,
-    api_employee_chat,
-    api_employee_device_risk,
 )

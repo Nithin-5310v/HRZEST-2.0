@@ -103,13 +103,17 @@ class TestEmployeePortalStoredXssEscaping:
         assert "escHtml(result.name)" in body
         assert "+ result.name +" not in body
 
-    def test_incentive_details_are_escaped(self, client, seed_employee):
+    def test_incentive_details_are_not_spliced_unescaped(self, client, seed_employee):
+        """Incentive titles/notes were only rendered into HTML by the payslip
+        modal's loadPayslip(), which nothing opened and which was removed;
+        the inline payslip shows just the amount and the Earnings view uses
+        auto-escaped Jinja. If page JS renders them again, it must escape."""
         _emp_session(client, seed_employee)
         rv = client.get("/employee_portal")
         assert rv.status_code == 200
         body = with_local_scripts(rv.data.decode("utf-8"))   # + static/js the page loads
-        assert "escHtml(i.title)" in body
-        assert "escHtml(i.notes)" in body
+        for field in ("i.title", "i.notes"):
+            assert body.count(field) == body.count(f"escHtml({field})")
 
 
 class TestShowViewClosesSidebarSafely:

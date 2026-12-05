@@ -122,7 +122,7 @@ def download_onboarding_document(task_id):
 def api_onboarding():
     """API endpoint to fetch real onboarding records from database."""
     _scope_sql, _scope_args = hr_scope_column("e")   # team-scoped token: its team only
-    with _db() as (cursor, conn):
+    with _db() as (cursor, _conn):
         cursor.execute(f"""
             SELECT eo.id, e.employee_id, e.name, COALESCE(e.role,'Role'), COALESCE(e.department,'General'),
                    ot.name AS template_name, eo.assigned_date, eo.due_date, COALESCE(eo.status,'In Progress'),
@@ -168,12 +168,12 @@ def api_onboarding_tasks(ob_id):
     summarizes as tasksCompleted/totalTasks counts."""
     # Same team scope as the web page (onboarding_detail): a team-scoped
     # token only reads its own people's checklists.
-    with _db() as (cursor, conn):
+    with _db() as (cursor, _conn):
         cursor.execute("SELECT employee_id FROM employee_onboarding WHERE id=%s", (ob_id,))
         owner = cursor.fetchone()
     if not owner or hr_scope_denied(owner[0]):
         return jsonify({"ok": False, "msg": "Onboarding not found."}), 404
-    with _db() as (cursor, conn):
+    with _db() as (cursor, _conn):
         cursor.execute("""
             SELECT id, task_title, task_description, requires_document, due_days,
                    status, completed_at, admin_notes, employee_note
@@ -1533,7 +1533,7 @@ def offer_letter_respond(token, action):
         return trusted_html("""<html><body style="font-family:Segoe UI,sans-serif;text-align:center;padding:60px;color:#374151;">
           <h2 style="color:#dc2626;">Invalid or expired link.</h2>
           <p>This offer letter link is not valid. Please contact HR.</p></body></html>"""), 404
-    letter_id, emp_id, existing_response, status = row
+    letter_id, _emp_id, existing_response, _status = row
     if existing_response:
         label = "accepted" if existing_response == "accept" else "declined"
         color = "#16a34a" if existing_response == "accept" else "#dc2626"

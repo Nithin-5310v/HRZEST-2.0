@@ -657,7 +657,7 @@ def people_hierarchy():
     the Administrator); plain employees with nobody above them are listed as
     unattached (only whole-company roles see them)."""
     roles = {r["role_key"]: r for r in list_roles() if not r["is_system"]}
-    with _db() as (cur, conn):
+    with _db() as (cur, _conn):
         cur.execute(
             "SELECT employee_id, name, COALESCE(department,''), COALESCE(role,''), COALESCE(access_role,''), "
             "manager_id, assigned_hr_username FROM employees WHERE COALESCE(is_active,1)=1 ORDER BY name"
@@ -712,7 +712,7 @@ def team_of(employee_id):
     """employee_ids attached to employee_id (Reporting manager or Assigned
     HR) at any depth, not including themself."""
     from .scoping import TEAM_SUBQUERY
-    with _db() as (cur, conn):
+    with _db() as (cur, _conn):
         cur.execute(f"SELECT id FROM ({TEAM_SUBQUERY}) t", (employee_id, employee_id))  # nosec B608 -- fixed SQL
         return {r[0] for r in cur.fetchall()} - {employee_id}
 

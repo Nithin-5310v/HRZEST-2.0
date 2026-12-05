@@ -913,7 +913,7 @@ def bulk_leave_action():
         row = cursor.fetchone()
         if not row:
             continue
-        emp_id, leave_date, reason, emp_name, emp_email, email_alerts_enabled = row
+        emp_id, leave_date, _reason, emp_name, emp_email, email_alerts_enabled = row
         # Same guards as a single approval, including no self-approval for
         # HR/manager sessions, which the bulk path used to skip (QA SEC-11).
         if hr_scope_denied(emp_id) or manager_scope_denied(emp_id) or _approving_own_record(emp_id):

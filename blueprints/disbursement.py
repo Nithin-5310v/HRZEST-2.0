@@ -468,7 +468,7 @@ def _run_disbursement_prep():
     cur.close()
     conn.close()
 
-    for tenant_id, company_name, subdomain, db_name in rows:
+    for _tenant_id, _company_name, subdomain, db_name in rows:
         try:
             _prepare_one_tenant(db_name)
         except Exception:

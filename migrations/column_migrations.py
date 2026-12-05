@@ -1476,7 +1476,7 @@ def _run_company_policies_seed_v2(cursor, db):
         cursor.execute("SELECT 1 FROM _applied_migrations WHERE name='company_policies_seed_v2'")
         if cursor.fetchone():
             return
-        for category, title, body in _POLICY_SEED_CONTENT:
+        for category, _title, body in _POLICY_SEED_CONTENT:
             legacy_body = _POLICY_SEED_CONTENT_V1_LEGACY.get(category)
             if legacy_body is None:
                 continue

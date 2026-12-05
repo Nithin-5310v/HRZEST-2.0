@@ -247,7 +247,7 @@ def _api_admin_login(username, password):
     locked, _until = _check_login_lockout(username)
     if locked:
         return jsonify({"ok": False, "msg": "Too many failed attempts. Try again later."}), 429
-    with _db() as (cursor, conn):
+    with _db() as (cursor, _conn):
         # role + is_active added: this never checked either before, so a
         # terminated HR account (blueprints/admin_views.py's
         # api_hr_accounts_set_status_bearer -- the very deactivate action
@@ -757,7 +757,7 @@ def _hr_employee_signin(emp_id, employee_result):
     plain employee. A job title of "HR" alone grants nothing. Their own
     employee view is one tap away (/api/hr/my_employee_session).
     Returns the admin answer, or None to keep the employee one."""
-    resp, status = employee_result if isinstance(employee_result, tuple) else (employee_result, 200)
+    resp, _status = employee_result if isinstance(employee_result, tuple) else (employee_result, 200)
     body = resp.get_json(silent=True) or {}
     if not body.get("ok"):
         return None
