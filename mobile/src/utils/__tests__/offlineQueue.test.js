@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
-  queuePunch, getPendingPunches, clearQueue, removeFromQueue, removePunches,
+  queuePunch, getPendingPunches, removePunches,
   setQueueOwner, pruneQueue, syncPendingPunches,
 } from '../offlineQueue';
 
@@ -46,15 +46,6 @@ describe('offlineQueue', () => {
     expect((await getPendingPunches()).map((p) => p.id)).toEqual([first.id, second.id]);
   });
 
-  it('removeFromQueue removes only the matching punch', async () => {
-    const first = await queuePunch();
-    const second = await queuePunch();
-    await removeFromQueue(first.id);
-    const pending = await getPendingPunches();
-    expect(pending).toHaveLength(1);
-    expect(pending[0].id).toBe(second.id);
-  });
-
   describe('owners', () => {
     it('shows each person only their own punches', async () => {
       await queuePunch(1, 1);
@@ -69,16 +60,6 @@ describe('offlineQueue', () => {
     it('has nothing to send while signed out, and keeps the punches', async () => {
       await queuePunch();
       setQueueOwner(null);
-      expect(await getPendingPunches()).toEqual([]);
-      setQueueOwner(ME);
-      expect(await getPendingPunches()).toHaveLength(1);
-    });
-
-    it("clearQueue clears only the signed-in person's punches", async () => {
-      await queuePunch();
-      setQueueOwner(OTHER);
-      await queuePunch();
-      await clearQueue();
       expect(await getPendingPunches()).toEqual([]);
       setQueueOwner(ME);
       expect(await getPendingPunches()).toHaveLength(1);

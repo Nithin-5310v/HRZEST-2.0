@@ -7,8 +7,6 @@
 
 export const PHOTO_MAX_MB = 5;
 export const PHOTO_MIN_PX = 200;
-export const PHOTO_RULES_HINT =
-  `JPG, PNG, WEBP or BMP · up to ${PHOTO_MAX_MB} MB · at least ${PHOTO_MIN_PX} × ${PHOTO_MIN_PX} px`;
 
 export const sizeText = (bytes) =>
   bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
