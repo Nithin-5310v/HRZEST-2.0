@@ -238,7 +238,7 @@ def brief_for(kind, value):
         title, sub, mitre = cls["label"], cls["family_label"] + " · " + value, cls["mitre"]
         if value.startswith("detection."):
             rule = value.split(".", 1)[1]
-            label, _, meaning = tax.DETECTIONS.get(rule, (cls["label"], [], ""))
+            _label, _, meaning = tax.DETECTIONS.get(rule, (cls["label"], [], ""))
             base = KPI["detections"][1]
             b = _b(meaning or base["what"], base["why"], base["check"], base["respond"])
         else:

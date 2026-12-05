@@ -249,7 +249,7 @@ def view_employees():
 @data_cache("employees")
 def api_departments():
     """API endpoint to fetch real departments and headcounts from database."""
-    with _db() as (cursor, conn):
+    with _db() as (cursor, _conn):
         cursor.execute("""
             SELECT department, COUNT(*) AS count
             FROM employees

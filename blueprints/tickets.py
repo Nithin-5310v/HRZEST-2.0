@@ -109,7 +109,7 @@ def ticket_action(tid):
     msg = ""
     msg_type = "success"
     if row and admin_response:
-        subject_text, category, priority, description, emp_name, emp_email, _emp_id = row
+        subject_text, category, priority, _description, emp_name, emp_email, _emp_id = row
         if emp_email:
             _ecfg = get_email_config()
             if _ecfg:

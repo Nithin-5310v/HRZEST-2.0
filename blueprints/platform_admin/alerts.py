@@ -153,7 +153,7 @@ def platform_admin_bulk_block_duplicate_alerts():
         return redirect(_ALERTS_URL)
     conn = get_master_db()
     cur = conn.cursor(buffered=True)
-    found, added = _block_alerts(cur, alert_ids, True, False, "")
+    found, _added = _block_alerts(cur, alert_ids, True, False, "")
     conn.commit()
     cur.close()
     conn.close()
