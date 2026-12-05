@@ -14,6 +14,7 @@ so one company's rules were silently applied to another (QA BUG-01). Never
 reintroduce process-wide mutable state here.
 """
 import datetime
+import math
 from collections import namedtuple
 
 # Default geofence radius. The office location itself is per company
@@ -69,14 +70,41 @@ def shift_rules():
     )
 
 
+def deduction_pct(value, default, name):
+    """A deduction percentage from Settings, as a number from 0 to 100.
+
+    Unset -> the default (the column default, as before). A value that is not
+    a percentage (text, NaN, below 0 or above 100 -- only possible by editing
+    the database, since both settings forms clamp) is never applied: it falls
+    back to the default and is logged as an error naming the stored value, so
+    a bad value can't quietly take most of a day's pay."""
+    if value is None or value == "":
+        return default
+    try:
+        pct = float(value)
+    except (TypeError, ValueError):
+        pct = math.nan
+    if not math.isfinite(pct) or not 0.0 <= pct <= 100.0:
+        from extensions import app_log  # local import: extensions imports far more than config
+        app_log.error("Settings: %s is %r, which is not a percentage from 0 to 100; using %s%% instead",
+                      name, value, default)
+        return default
+    return pct
+
+
 def salary_rules():
-    """The current company's payroll rules (rates as fractions, e.g. 0.10)."""
+    """The current company's payroll rules (rates as fractions, e.g. 0.10).
+
+    The one place payroll reads Settings -> Payroll Rules (company_settings,
+    via get_company_settings(), which is cached and invalidated on save), so
+    a change applies to the next report, payslip or payout."""
     co = _settings()
-    late = co.get("late_deduction_pct")
-    half = co.get("half_day_deduction_pct")
+    late = deduction_pct(co.get("late_deduction_pct"), DEFAULT_LATE_DEDUCTION_PCT, "late_deduction_pct")
+    half = deduction_pct(co.get("half_day_deduction_pct"), DEFAULT_HALF_DAY_DEDUCTION_PCT,
+                         "half_day_deduction_pct")
     return SalaryRules(
-        late_deduction_rate=(float(late) if late is not None else DEFAULT_LATE_DEDUCTION_PCT) / 100.0,
-        half_day_rate=(float(half) if half is not None else DEFAULT_HALF_DAY_DEDUCTION_PCT) / 100.0,
+        late_deduction_rate=late / 100.0,
+        half_day_rate=half / 100.0,
         holiday_pay=co.get("holiday_pay") or DEFAULT_HOLIDAY_PAY,
         leave_pay=co.get("leave_pay") or DEFAULT_LEAVE_PAY,
     )

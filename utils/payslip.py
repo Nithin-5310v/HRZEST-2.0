@@ -184,10 +184,21 @@ def build_model(entry, employee, company, year, month, payroll_cfg=None, payment
         "net_words": in_words(e.get("net") or 0),
         "employer_pf": round(float(e.get("pf_employer") or 0), 2) if pc.get("pf_enabled", True) else None,
         "pay_lost": round(float(e.get("attendance_ded") or 0), 2),
+        "late_note": _late_note(e),
         "payment": {"status": payment.get("status") or "Not paid yet", "date": payment.get("date") or "",
                     "mode": payment.get("mode") or "", "reference": payment.get("reference") or ""},
         "generated_on": (generated_on or _company_today()).strftime("%d %B %Y"),
     }
+
+
+def _late_note(e):
+    """", including 2 late logins at 10% of the day's pay: ₹200.00" -- the
+    late-login part of the pay lost, as payroll worked it out (late_ded)."""
+    days, ded = int(e.get("late_days") or 0), float(e.get("late_ded") or 0)
+    if not days or not ded:
+        return ""
+    logins = "late login" if days == 1 else "late logins"
+    return f", including {days} {logins} at {e.get('late_pct') or ''}% of the day's pay: ₹{inr(ded)}"
 
 
 def filename(model):
@@ -282,7 +293,8 @@ def render_html(model, style_nonce="", download_url=None):
 
     employer = (f'<div class="note">Employer PF contribution: Rs. {inr(model["employer_pf"])} -- the company\'s '
                 "share, not deducted from your pay.</div>") if model.get("employer_pf") else ""
-    lost = (f'<div class="note">Pay lost to absences, late and half days: Rs. {inr(model["pay_lost"])} -- '
+    lost = (f'<div class="note">Pay lost to absences, late and half days: Rs. {inr(model["pay_lost"])}'
+            f'{esc(model.get("late_note", "").replace("₹", "Rs. "))} -- '
             "already reflected in the earnings.</div>") if model.get("pay_lost") else ""
     pay_items = [("Payment Status", f'<span class="status {_status_class(pay["status"])}">{esc(pay["status"])}</span>'),
                  ("Payment Date", esc(pay["date"]) or "—"), ("Payment Mode", esc(pay["mode"]) or "—"),
@@ -446,7 +458,8 @@ def render_pdf(model):
     if model.get("employer_pf"):
         notes.append(f"Employer PF contribution: ₹{inr(model['employer_pf'])} (the company's share, not deducted).")
     if model.get("pay_lost"):
-        notes.append(f"Pay lost to absences, late and half days: ₹{inr(model['pay_lost'])} (already in the earnings).")
+        notes.append(f"Pay lost to absences, late and half days: ₹{inr(model['pay_lost'])}"
+                     f"{model.get('late_note', '')} (already in the earnings).")
     if notes:
         story += [Spacer(1, 2 * mm), P("<br/>".join(esc(n) for n in notes), s_small)]
 

@@ -138,20 +138,37 @@ class TestSaveSalaryRules:
                     "grace_minutes=15, holiday_pay='paid', leave_pay='exclude'")
         cur.close()
 
-    def test_valid_values_saved_scoped_to_company(self, client, seed_admin, temp_company, db_engine):
+    def test_with_a_company_selected_rules_still_go_where_payroll_reads(
+            self, client, seed_admin, temp_company, db_engine):
+        """Payroll, attendance and payslips read the rules only from
+        company_settings. Saving them per company (company_feature_settings)
+        made Settings show one percentage while payroll deducted another."""
         _admin_session(client, seed_admin["username"])
         with client.session_transaction() as sess:
             sess["active_company_id"] = temp_company
-        resp = client.post("/save_salary_rules", data={
-            "late_deduction_pct": "20", "half_day_deduction_pct": "40",
-            "grace_minutes": "5", "holiday_pay": "paid", "leave_pay": "exclude",
-            "shift_start": "09:00", "shift_half": "13:00", "shift_end": "18:00",
-        }, follow_redirects=False)
-        assert resp.status_code == 302
-        cur = db_engine.cursor()
-        cur.execute("SELECT grace_minutes FROM company_feature_settings WHERE company_id=%s", (temp_company,))
-        assert cur.fetchone()[0] == 5
-        cur.close()
+        try:
+            resp = client.post("/save_salary_rules", data={
+                "late_deduction_pct": "20", "half_day_deduction_pct": "40",
+                "grace_minutes": "5", "holiday_pay": "paid", "leave_pay": "exclude",
+                "shift_start": "09:00", "shift_half": "13:00", "shift_end": "18:00",
+            }, follow_redirects=False)
+            assert resp.status_code == 302
+            cur = db_engine.cursor()
+            cur.execute("SELECT late_deduction_pct, half_day_deduction_pct, grace_minutes "
+                        "FROM company_settings LIMIT 1")
+            assert tuple(float(v) for v in cur.fetchone()) == (20.0, 40.0, 5.0)
+            cur.execute("SELECT COUNT(*) FROM company_feature_settings WHERE company_id=%s "
+                        "AND late_deduction_pct IS NOT NULL AND late_deduction_pct <> 10", (temp_company,))
+            assert cur.fetchone()[0] == 0
+            cur.close()
+            # ...and the page shows the value payroll uses, company selected or not
+            page = client.get("/settings?tab=payroll").get_data(as_text=True)
+            assert 'name="late_deduction_pct"     id="hid_late"        value="20"' in page
+        finally:
+            cur = db_engine.cursor()
+            cur.execute("UPDATE company_settings SET late_deduction_pct=10, half_day_deduction_pct=50, "
+                        "grace_minutes=15")
+            cur.close()
 
 
 class TestToggleAuthMethod:

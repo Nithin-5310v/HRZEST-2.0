@@ -19,6 +19,12 @@
       // sink. Mirrors the escape helper already used in admin.html and
       // _admin_chat_widget.html.
       function escHtml(s) { return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#x27;'); }
+      // "−₹100.00 (10% late deduction)" next to the late row: the amount shown is
+      // what the late days paid, so say what was taken off (payroll's late_ded).
+      function lateNote(d) {
+        if (!d || !(Number(d.late_ded) > 0)) return "";
+        return ` <span class="u-fs-11 u-c-dc2626">−₹${Number(d.late_ded).toFixed(2)} (${escHtml(String(d.late_pct))}% late deduction)</span>`;
+      }
       // Server values for HTML built in template literals below come from the
       // #portal-data JSON block and are inserted with escHtml(). Never splice a
       // server value straight into a `...` literal: a backtick or ${ in it would
@@ -55,7 +61,7 @@
                   <span class="u-ta-right u-c-1e293b">₹${d.full_earn.toFixed(2)}</span>
                 </div>
                 <div class="u-d-grid u-gtc-1fr-auto-auto u-p-14-18 u-fs-14 u-bdt-1-solid-e2e8f0 u-bg-fefce8 u-ai-center">
-                  <span class="u-d-flex u-ai-center u-gap-8"><span class="u-w-10 u-h-10 u-br-50pct u-bg-d97706 u-d-inline-block"></span><span class="u-c-d97706 u-fw-600">Late – Full Day</span></span>
+                  <span class="u-d-flex u-ai-center u-gap-8"><span class="u-w-10 u-h-10 u-br-50pct u-bg-d97706 u-d-inline-block"></span><span class="u-c-d97706 u-fw-600">Late – Full Day</span>${lateNote(d)}</span>
                   <span class="u-ta-center u-pr-28 u-c-1e293b u-fw-600">${Number(d.late_days)}</span>
                   <span class="u-ta-right u-c-1e293b">₹${d.late_earn.toFixed(2)}</span>
                 </div>
@@ -487,7 +493,7 @@
                     <span class="u-ta-right u-fs-13 u-c-1e293b">₹${d.full_earn.toFixed(2)}</span>
                   </div>
                   <div class="u-p-12-0 u-d-grid u-gtc-1fr-80-110 u-ai-center u-bdb-1-solid-f1f5f9 u-bg-fefce8">
-                    <span class="u-d-flex u-ai-center u-gap-8 u-pl-2"><span class="u-w-8 u-h-8 u-br-50pct u-bg-d97706 u-d-inline-block"></span><span class="u-fs-13 u-c-d97706 u-fw-600">Late – Full Day</span></span>
+                    <span class="u-d-flex u-ai-center u-gap-8 u-pl-2"><span class="u-w-8 u-h-8 u-br-50pct u-bg-d97706 u-d-inline-block"></span><span class="u-fs-13 u-c-d97706 u-fw-600">Late – Full Day</span>${lateNote(d)}</span>
                     <span class="u-ta-center u-fs-13 u-fw-700 u-c-1e293b">${Number(d.late_days)}</span>
                     <span class="u-ta-right u-fs-13 u-c-1e293b">₹${d.late_earn.toFixed(2)}</span>
                   </div>
