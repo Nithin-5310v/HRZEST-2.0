@@ -127,6 +127,7 @@ else:
         from utils.detections import run_detections
         from utils.privacy_jobs import run_retention_purge
         from utils.audit_jobs import emit_anchors, run_full_verification
+        from utils.event_retention import run_scheduled as run_security_events_retention
         from utils.firewall_events import purge_old_events as purge_firewall_events
         from utils.soc_digest import JOB_ID as _SOC_DIGEST_JOB, digest_hour, send_daily_digest
         from utils.http_telemetry import purge_old as purge_http_telemetry
@@ -233,6 +234,16 @@ else:
                 replace_existing=True,
                 max_instances=1,
                 coalesce=True,
+            )
+            # Old security_events months: archived, checked, then removed
+            # (utils/event_retention.py). Off until SECURITY_EVENTS_RETENTION_DAYS and
+            # SECURITY_EVENTS_ARCHIVE_DIR are set; before the 03:45 chain verification.
+            _scheduler.add_job(
+                func=_scheduled_job("security_events_retention", run_security_events_retention),
+                trigger="cron",
+                hour=3, minute=15,
+                id="security_events_retention",
+                replace_existing=True,
             )
             _scheduler.add_job(
                 func=_scheduled_job("audit_chain_verify", run_full_verification),
