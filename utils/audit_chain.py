@@ -89,9 +89,13 @@ def list_chained_schemas(cursor):
     return [r[0] for r in cursor.fetchall()]
 
 
-def verify_table(cursor, schema, table, anchors=None, deadline=None):
+def verify_table(cursor, schema, table, anchors=None, deadline=None, archived=None):
     """-> report dict. `anchors` is an optional iterable of head hashes (as
-    previously emitted by emit_anchor) that must still be on the chain.
+    previously emitted by emit_anchor) that must still be on the chain -- or,
+    when `archived` (row hashes from the retention archives,
+    utils/event_retention.archived_hashes) holds them, in an archive.
+    Once old rows have been archived the walk starts at the recorded chain start
+    (audit_chain_head.start_hash) instead of the genesis value.
     `deadline` (time.monotonic() value) raises VerificationTimeout when passed.
     Memory stays flat whatever the table size (see BATCH / PENDING_LIMIT)."""
     if table not in CHAINED_TABLES:
@@ -111,19 +115,21 @@ def verify_table(cursor, schema, table, anchors=None, deadline=None):
     else:
         legacy = total
 
-    cursor.execute(f"SELECT head FROM {_q(schema, 'audit_chain_head')} WHERE tbl = %s", (table,))  # nosec B608
+    cursor.execute(f"SELECT * FROM {_q(schema, 'audit_chain_head')} WHERE tbl = %s", (table,))  # nosec B608
     head_row = cursor.fetchone()
-    recorded_head = head_row[0] if head_row else None
+    head_rec = dict(zip([d[0] for d in cursor.description], head_row)) if head_row else {}
+    recorded_head = head_rec.get("head")
+    start_hash = head_rec.get("start_hash") or GENESIS_HASH
 
     violations, modified, forks = [], [], []
     pending = {}                    # prev_hash -> [(id, row_hash)] waiting for their predecessor
     waiting = 0
     recent, recent_set = deque(), set()
-    anchors_left = {(a or "").strip() for a in (anchors or ())} - {"", GENESIS_HASH}
+    anchors_left = {(a or "").strip() for a in (anchors or ())} - {"", GENESIS_HASH, start_hash} - set(archived or ())
     orphan_count, orphan_ids = 0, []
     rows_chained = 0
     walking = True
-    cur = GENESIS_HASH
+    cur = start_hash
 
     def orphan(id_):
         nonlocal orphan_count
@@ -214,6 +220,9 @@ def verify_table(cursor, schema, table, anchors=None, deadline=None):
         "unchained_legacy_rows": legacy,
         "unchained_rows_after_chain_start": unchained_after,
         "head": recorded_head,
+        "chain_start": ({"hash": start_hash, "after_id": head_rec.get("start_id"),
+                         "archived_rows": head_rec.get("archived_rows") or 0}
+                        if start_hash != GENESIS_HASH else None),
         "ok": not violations,
         "warnings": (["unchained rows inserted after the chain started (chaining failed for them)"]
                      if unchained_after else []),
@@ -221,9 +230,10 @@ def verify_table(cursor, schema, table, anchors=None, deadline=None):
     }
 
 
-def verify_schema(cursor, schema, anchors_by_table=None, deadline=None):
+def verify_schema(cursor, schema, anchors_by_table=None, deadline=None, archived=None):
     anchors_by_table = anchors_by_table or {}
-    return [verify_table(cursor, schema, t, anchors_by_table.get(t), deadline) for t in CHAINED_TABLES]
+    return [verify_table(cursor, schema, t, anchors_by_table.get(t), deadline,
+                         archived if t == "security_events" else None) for t in CHAINED_TABLES]
 
 
 def build_anchor(report):

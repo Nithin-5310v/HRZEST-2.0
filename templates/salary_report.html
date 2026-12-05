@@ -208,8 +208,8 @@
         <div>
           <h1><span class="page-icon"><i class="ti ti-currency-rupee"></i></span>Salary Report <span class="month-tag">— {{ month_name }}</span></h1>
           <p>
-            <span class="rule-chip"><i class="ti ti-clock-hour-4 hz-ico" aria-hidden="true"></i> Late Login {{ late_rate }}%</span>
-            <span class="rule-chip"><i class="ti ti-clock" aria-hidden="true"></i> Half Day {{ half_rate }}%</span>
+            <span class="rule-chip"><i class="ti ti-clock-hour-4 hz-ico" aria-hidden="true"></i> Late login deduction {{ late_rate }}%</span>
+            <span class="rule-chip"><i class="ti ti-clock" aria-hidden="true"></i> Half day deduction {{ half_rate }}%</span>
             <span class="rule-chip"><i class="ti ti-circle-x" aria-hidden="true"></i> Absent 100%</span>
           </p>
         </div>
@@ -384,11 +384,12 @@
                   ₹{{ "%.2f" | format(e.full_earn) }}
                 </td>
                 <td class="amt-late"
-                  title="{{ e.late_days }} days × ₹{{ '%.2f'|format(e.spd) }} × {{ 100 - late_rate }}%">
+                  title="{{ e.late_days }} late days × ₹{{ '%.2f'|format(e.spd) }}, less the {{ e.late_pct }}% late-login deduction (₹{{ '%.2f'|format(e.late_ded) }})">
                   ₹{{ "%.2f" | format(e.late_earn) }}
+                  {% if e.late_ded %}<div class="u-fs-11 u-c-dc2626">−₹{{ "%.2f" | format(e.late_ded) }} ({{ e.late_pct }}%)</div>{% endif %}
                 </td>
                 <td class="amt-late"
-                  title="{{ e.half_days }} days × ₹{{ '%.2f'|format(e.spd) }} × {{ 100 - half_rate }}%">
+                  title="{{ e.half_days }} half days × ₹{{ '%.2f'|format(e.spd) }}, less the {{ e.half_pct }}% half-day deduction (₹{{ '%.2f'|format(e.half_ded) }})">
                   ₹{{ "%.2f" | format(e.half_earn) }}
                 </td>
                 {% if (e.incentive | default(0)) > 0 %}

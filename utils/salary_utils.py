@@ -183,6 +183,21 @@ def build_salary_slip_html(emp_name, emp_id, emp_email, month_name, year, month,
     return payslip.render_html(model, style_nonce=style_nonce, download_url=download_url)
 
 
+def late_login_deduction(daily_salary, deduction_rate, days=1):
+    """Pay deducted for `days` late logins: daily salary x the Settings
+    percentage (deduction_rate is that percentage as a fraction: 0.10 for
+    10%). With 10% and a Rs. 1,000 day this is Rs. 100 -- the employee keeps
+    Rs. 900. The one place the late-login deduction is worked out:
+    compute_salary_entry() uses it, and the salary report, payslip, employee
+    portal and the app show its result."""
+    return round(float(days) * float(daily_salary) * float(deduction_rate), 2)
+
+
+def pct_label(rate):
+    """A rate (0.1) as the percentage Settings shows ("10"; "12.5")."""
+    return f"{round(float(rate) * 100, 2):g}"
+
+
 def compute_salary_entry(emp_id, name, spd, att_map, billable_past,
                          holidays_set=None, leave_dates=None):
     if holidays_set is None:
@@ -227,7 +242,10 @@ def compute_salary_entry(emp_id, name, spd, att_map, billable_past,
 
     spd_f = float(spd)
     full_earn = round(full_days * spd_f, 2)
-    late_earn = round(late_days * spd_f * (1 - rules.late_deduction_rate), 2)
+    # The deduction is worked out once and the pay is what remains, so the
+    # two always add up to the late days' full pay, to the paisa.
+    late_ded = late_login_deduction(spd_f, rules.late_deduction_rate, late_days)
+    late_earn = round(late_days * spd_f - late_ded, 2)
     half_earn = round(half_days * spd_f * (1 - rules.half_day_rate), 2)
     net = round(full_earn + late_earn + half_earn, 2)
     gross = round(spd_f * effective_billable, 2)
@@ -250,7 +268,9 @@ def compute_salary_entry(emp_id, name, spd, att_map, billable_past,
         "gross": gross,
         "absent_ded": round(absent_days * spd_f, 2),
         "half_ded": round(half_days * spd_f * rules.half_day_rate, 2),
-        "late_ded": round(late_days * spd_f * rules.late_deduction_rate, 2),
+        "late_ded": late_ded,
+        "late_pct": pct_label(rules.late_deduction_rate),
+        "half_pct": pct_label(rules.half_day_rate),
         "deduction": deduction,
         "net": net,
     }

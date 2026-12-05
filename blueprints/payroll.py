@@ -43,7 +43,7 @@ from utils.attendance_utils import (
 from utils.salary_utils import (  # noqa: F401
     build_salary_slip_html,
     compute_salary_entry, PAYROLL_CONFIG_SQL, payroll_config_from_row,
-    apply_statutory_deductions,
+    apply_statutory_deductions, pct_label,
 )
 import utils.config as cfg
 import utils.professional_tax as professional_tax
@@ -295,8 +295,8 @@ def salary_report():
                            month_name=datetime.date(year, month, 1).strftime("%B %Y"),
                            year=year, month=month,
                            months=months, years=years,
-                           late_rate=int(rules.late_deduction_rate * 100),
-                           half_rate=int(rules.half_day_rate * 100),
+                           late_rate=pct_label(rules.late_deduction_rate),
+                           half_rate=pct_label(rules.half_day_rate),
                            email_configured=email_cfg is not None,
                            is_locked=is_locked,
                            lock_info=lock_info,
@@ -868,6 +868,7 @@ def my_payslip_summary(year, month):
         "salary_per_day": e.get("spd", 0.0),
         "full_days": e.get("full_days", 0), "late_days": e.get("late_days", 0), "half_days": e.get("half_days", 0),
         "full_earn": e.get("full_earn", 0.0), "late_earn": e.get("late_earn", 0.0),
+        "late_ded": e.get("late_ded", 0.0), "late_pct": e.get("late_pct", ""),
         "half_earn": e.get("half_earn", 0.0),
         "gross": e["attendance_earned"], "pf": e["pf"], "pt": e["pt"], "tds": e["tds"],
         "statutory": e["statutory"], "incentive": e.get("incentive", 0.0),
