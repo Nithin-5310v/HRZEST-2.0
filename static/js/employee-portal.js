@@ -11,10 +11,10 @@
       const _viewKey = window.HZ_VIEW_STORAGE_KEY || 'portalView';
       const _defaultView = window.HZ_DEFAULT_VIEW || 'dashboard';
 
-      // Server-sourced strings (incentive titles/notes below, and
-      // result.name further down this same block) reach innerHTML with no
-      // escaping elsewhere in this file -- admin-set text (an incentive
-      // bonus title, an employee's own display name) rendered unescaped
+      // Server-sourced strings (break names, result.name further down this
+      // same block) reach innerHTML with no escaping elsewhere in this
+      // file -- admin-set text (a break name, an employee's own display
+      // name) rendered unescaped
       // into another employee's authenticated session is a stored-XSS
       // sink. Mirrors the escape helper already used in admin.html and
       // _admin_chat_widget.html.
@@ -37,92 +37,6 @@
       // server value straight into a `...` literal: a backtick or ${ in it would
       // break out and run as script.
       const _portalEmp = _portalData.emp;
-
-      function loadPayslip(year, month, label) {
-        const modal   = document.getElementById('payslip-modal');
-        const title   = document.getElementById('payslip-modal-title');
-        const content = document.getElementById('payslip-modal-content');
-        title.textContent = '💳 ' + label + ' — Salary Breakdown';
-        content.innerHTML = '<div class="u-ta-center u-c-94a3b8 u-p-40 u-fs-15">Loading…</div>';
-        modal.style.display = 'block';
-        document.body.style.overflow = 'hidden';
-        fetch('/my_payslip_summary/' + year + '/' + month)
-          .then(r => r.json())
-          .then(d => {
-            content.innerHTML = `
-              <div class="u-bg-f0f7ff u-br-12 u-p-16-20 u-mb-20 u-d-flex u-ai-center u-gap-14">
-                <div class="u-fs-36">👤</div>
-                <div>
-                  <div class="u-fs-16 u-fw-700 u-c-1e293b">${escHtml(_portalEmp.name)}</div>
-                  <div class="u-fs-13 u-c-64748b">${escHtml(_portalEmp.role)} &nbsp;|&nbsp; ${escHtml(label)}</div>
-                  <div class="u-fs-12 u-c-94a3b8 u-mt-2">Daily Rate: ₹${d.salary_per_day.toFixed(2)}</div>
-                </div>
-              </div>
-              <div class="u-bd-1-solid-dbeafe u-br-14 u-ov-hidden u-mb-20">
-                <div class="u-d-grid u-gtc-1fr-auto-auto u-gap-0 u-p-12-18 u-bg-1e3a8a u-fs-12 u-fw-700 u-c-bfdbfe u-ttr-uppercase u-ls-d05em">
-                  <span>Description</span><span class="u-ta-center u-pr-28">Days</span><span class="u-ta-right">Amount</span>
-                </div>
-                <div class="u-d-grid u-gtc-1fr-auto-auto u-p-14-18 u-fs-14 u-bdt-1-solid-e2e8f0 u-ai-center">
-                  <span class="u-d-flex u-ai-center u-gap-8"><span class="u-w-10 u-h-10 u-br-50pct u-bg-16a34a u-d-inline-block"></span><span class="u-c-16a34a u-fw-600">Full Day Present</span></span>
-                  <span class="u-ta-center u-pr-28 u-c-1e293b u-fw-600">${Number(d.full_days)}</span>
-                  <span class="u-ta-right u-c-1e293b">₹${d.full_earn.toFixed(2)}</span>
-                </div>
-                <div class="u-d-grid u-gtc-1fr-auto-auto u-p-14-18 u-fs-14 u-bdt-1-solid-e2e8f0 u-bg-fefce8 u-ai-center">
-                  <span class="u-d-flex u-ai-center u-gap-8"><span class="u-w-10 u-h-10 u-br-50pct u-bg-d97706 u-d-inline-block"></span><span class="u-c-d97706 u-fw-600">Late – Full Day</span>${lateNote(d) ? ` <span class="u-fs-11 u-c-dc2626">${escHtml(lateNote(d))}</span>` : ''}</span>
-                  <span class="u-ta-center u-pr-28 u-c-1e293b u-fw-600">${Number(d.late_days)}</span>
-                  <span class="u-ta-right u-c-1e293b">₹${d.late_earn.toFixed(2)}</span>
-                </div>
-                <div class="u-d-grid u-gtc-1fr-auto-auto u-p-14-18 u-fs-14 u-bdt-1-solid-e2e8f0 u-ai-center">
-                  <span class="u-d-flex u-ai-center u-gap-8"><span class="u-w-10 u-h-10 u-br-50pct u-bg-f97316 u-d-inline-block"></span><span class="u-c-f97316 u-fw-600">Half Day (×0.5)</span></span>
-                  <span class="u-ta-center u-pr-28 u-c-1e293b u-fw-600">${Number(d.half_days)}</span>
-                  <span class="u-ta-right u-c-1e293b">₹${d.half_earn.toFixed(2)}</span>
-                </div>
-                ${earlyNote(d) ? `<div class="u-d-grid u-gtc-1fr-auto-auto u-p-14-18 u-fs-14 u-bdt-1-solid-e2e8f0 u-bg-fef2f2 u-ai-center">
-                  <span class="u-d-flex u-ai-center u-gap-8"><span class="u-w-10 u-h-10 u-br-50pct u-bg-dc2626 u-d-inline-block"></span><span class="u-c-dc2626 u-fw-600">Early logout</span> <span class="u-fs-11 u-c-dc2626">${escHtml(earlyNote(d))}</span></span>
-                  <span class="u-ta-center u-pr-28 u-c-1e293b u-fw-600">${Number(d.early_days)}</span>
-                  <span class="u-ta-right u-c-dc2626">−₹${Number(d.early_ded).toFixed(2)}</span>
-                </div>` : ''}
-                <div class="u-d-grid u-gtc-1fr-auto-auto u-p-14-18 u-fs-14 u-fw-700 u-bdt-2-solid-dbeafe u-bg-f0f7ff u-ai-center">
-                  <span class="u-c-1e3a8a">Gross Pay</span><span></span>
-                  <span class="u-ta-right u-c-1e3a8a u-fs-16">₹${d.gross.toFixed(2)}</span>
-                </div>
-                <div class="u-d-grid u-gtc-1fr-auto-auto u-p-14-18 u-fs-14 u-bdt-1-solid-e2e8f0 u-bg-fff5f5 u-ai-center">
-                  <span class="u-c-dc2626 u-fw-600">PF, PT &amp; TDS</span><span></span>
-                  <span class="u-ta-right u-c-dc2626">−₹${d.statutory.toFixed(2)}</span>
-                </div>
-                ${(d.incentive && d.incentive > 0) ? `
-                <div class="u-d-grid u-gtc-1fr-auto-auto u-p-14-18 u-fs-14 u-bdt-1-solid-e2e8f0 u-bg-f0fdf4 u-ai-center">
-                  <div>
-                    <span class="u-c-16a34a u-fw-700">🏆 Incentive Bonus</span>
-                    ${d.incentive_details && d.incentive_details.length ? '<div class="u-fs-11 u-c-64748b u-mt-4">' + d.incentive_details.map(function(i){return escHtml(i.title) + (i.notes?' — '+escHtml(i.notes):'');}).join(' &nbsp;·&nbsp; ') + '</div>' : ''}
-                  </div>
-                  <span></span>
-                  <span class="u-ta-right u-c-16a34a u-fw-700">+₹${d.incentive.toFixed(2)}</span>
-                </div>` : ''}
-                <div class="u-d-grid u-gtc-1fr-auto-auto u-p-18-18 u-fs-18 u-fw-700 u-bdt-2-solid-16a34a u-bg-linear-gradien16a897 u-ai-center">
-                  <span class="u-c-15803d">💰 Net Pay</span><span></span>
-                  <span class="u-ta-right u-c-15803d">₹${d.net.toFixed(2)}</span>
-                </div>
-              </div>
-              <div class="u-d-flex u-gap-12 u-fxw-wrap">
-                <a class="u-fx-1 u-minw-160 u-d-inline-flex u-ai-center u-jc-center u-gap-8 u-p-13-24 u-bg-linear-gradiene7a6cb u-c-fff u-br-11 u-fs-14 u-fw-600 u-tdec-none u-shad-0-4-14-rgba37_e838f4" href="/view_payslip/${encodeURIComponent(_portalEmp.id)}/${Number(year)}/${Number(month)}">
-                  🖨️ Open & Print Full Slip
-                </a>
-                <button class="u-fx-1 u-minw-120 u-p-13-24 u-bg-f1f5f9 u-bd-1-solid-e2e8f0 u-c-475569 u-br-11 u-fs-14 u-fw-600 u-cur-pointer" data-on-click="closePayslipModal()">
-                  Close
-                </button>
-              </div>`;
-          })
-          .catch(() => { content.innerHTML = '<div class="u-c-dc2626 u-p-20 u-ta-center">Failed to load. Please try again.</div>'; });
-      }
-
-      function closePayslipModal() {
-        document.getElementById('payslip-modal').style.display = 'none';
-        document.body.style.overflow = '';
-      }
-      document.getElementById('payslip-modal').addEventListener('click', function(e) {
-        if (e.target === this) closePayslipModal();
-      });
 
       // (date + time now shown in the blue top banner -- static/employee-topbar.js)
 
