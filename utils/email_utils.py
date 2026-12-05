@@ -475,6 +475,59 @@ def build_new_ip_login_email(display_name, identifier, ip_address, login_time_st
 </div>"""
 
 
+def build_email_changed_email(username, new_email_masked, ip_address, when_str):
+    """To the address that was just replaced: where the account's sign-in codes
+    and password resets go has changed. Every value is escaped; the new address
+    is shown masked."""
+    _id = _html.escape(str(username))
+    _new = _html.escape(str(new_email_masked))
+    _ip = _html.escape(str(ip_address or "unknown"))
+    _when = _html.escape(str(when_str))
+    return f"""
+<div style="font-family:Segoe UI,sans-serif;max-width:540px;margin:auto;background:#f8fafc;border-radius:16px;overflow:hidden;border:1px solid #fecaca;">
+  <div style="background:#991b1b;padding:24px 28px;color:white;">
+    <div style="font-size:20px;font-weight:700;">Your account email was changed</div>
+    <div style="font-size:13px;opacity:0.8;margin-top:4px;">HRzest.com</div>
+  </div>
+  <div style="padding:28px;">
+    <p style="color:#475569;font-size:14px;">The email address of the admin account <strong>{_id}</strong> was changed
+      from this address to <strong>{_new}</strong>. Sign-in codes and password-reset links now go there.</p>
+    <table style="width:100%;border-collapse:collapse;font-size:14px;margin:16px 0;">
+      <tr style="background:#f1f5f9;"><td style="padding:10px 14px;color:#555;font-weight:600;width:120px;">Changed from</td>
+          <td style="padding:10px 14px;">{_ip}</td></tr>
+      <tr><td style="padding:10px 14px;color:#555;font-weight:600;">Time</td><td style="padding:10px 14px;">{_when}</td></tr>
+    </table>
+    <div style="background:#fee2e2;border-left:4px solid #dc2626;border-radius:8px;padding:16px 18px;margin:20px 0;">
+      <p style="margin:0;font-size:13px;color:#991b1b;font-weight:700;">Did you make this change?</p>
+      <p style="margin:8px 0 0;font-size:13px;color:#7f1d1d;">If yes, nothing else is needed.</p>
+      <p style="margin:10px 0 0;font-size:13px;color:#7f1d1d;font-weight:700;">If not, someone may have your password:</p>
+      <ol style="margin:6px 0 0;padding-left:18px;font-size:13px;color:#7f1d1d;">
+        <li>Sign in and change your password, then set your email back (Settings, Admin Recovery Email).</li>
+        <li>If you can no longer sign in, contact HRZEST support from this address straight away.</li>
+      </ol>
+    </div>
+    <p style="font-size:12px;color:#94a3b8;margin-top:20px;">This is an automated security notification -- replies aren't monitored.</p>
+  </div>
+</div>"""
+
+
+def notify_email_changed(old_email, username, new_email, ip_address):
+    """Tell the address that was replaced (utils/account_email.py). Best-effort:
+    a mail failure is logged, never raised, and never undoes the change."""
+    if not old_email or (old_email or "").strip().lower() == (new_email or "").strip().lower():
+        return
+    try:
+        cfg = get_email_config()
+        if not cfg:
+            app_log.warning("email-changed notice for %s not sent: email is not configured", username)
+            return
+        when = _dt.datetime.now().strftime("%d %b %Y, %I:%M %p")
+        send_email_async(old_email, "Your HRZEST account email was changed",
+                         build_email_changed_email(username, _mask_email(new_email), ip_address, when), cfg)
+    except Exception as e:
+        app_log.error("email-changed notice for %s failed: %s", username, e)
+
+
 def _log_new_login_ip(identifier, attempt_type, ip_address, known_ips):
     """Tell the SOC an account signed in from an address it has never used (it has
     a history: the first sign-in has nothing to compare with). With the GeoIP

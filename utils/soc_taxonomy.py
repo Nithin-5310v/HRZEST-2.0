@@ -95,6 +95,7 @@ _EXACT = {
     "auth.2fa_enroll_failed": ("auth", "MFA enrolment failed", []),
     "auth.password_changed": ("auth", "Password changed", ["T1098"]),
     "auth.recovery_email_changed": ("auth", "Recovery email changed", ["T1098"]),
+    "auth.recovery_email_change_refused": ("auth", "Recovery email change refused (wrong password)", ["T1098"]),
     "auth.new_login_ip": ("auth", "Sign-in from a new address", ["T1078"]),
     "auth.admin_login_success": ("auth", "Admin login", ["T1078"]),
     "auth.platform_admin_login_success": ("auth", "Platform-admin login", ["T1078"]),

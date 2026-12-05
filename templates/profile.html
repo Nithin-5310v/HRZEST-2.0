@@ -483,7 +483,12 @@
           <div class="zf-f">
             <label class="zf-label" for="p-email">Work email <span class="zf-req">*</span></label>
             <input class="p-input zf-input" type="email" id="p-email" name="email" value="{{ admin_email }}" maxlength="150" autocomplete="email" required>
-            <span class="zf-hint">Used for account emails. Your login stays the same.</span>
+            <span class="zf-hint">Used for account emails, sign-in codes and password resets. Your login stays the same.</span>
+          </div>
+          <div class="zf-f">
+            <label class="zf-label" for="p-email-password">Current password or authenticator code</label>
+            <input class="p-input zf-input" type="password" id="p-email-password" name="current_password" maxlength="128" autocomplete="current-password">
+            <span class="zf-hint">Needed only if you change your work email (signed in with Google? use your authenticator code). The old address is told.</span>
           </div>
           <div class="zf-f">
             <label class="zf-label" for="p-mobile">Mobile number <span class="zf-req">*</span></label>

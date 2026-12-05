@@ -8,19 +8,39 @@
   <title>Sign in</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/socperson/assets/login.css">
+  {% if step == "code" %}
+  {#- The glass code card (templates/_glass_otp.html), its look only: this
+      page runs no script, so the code box is drawn as six CSS slots. #}
+  <link rel="stylesheet" href="/static/glass-otp.css">
+  {% endif %}
 </head>
 <body>
   <main class="wrap">
+    {% if step == "code" %}
+    {% set gotp_action = "/socperson/login" %}
+    {% set gotp_resend = "/socperson/login" %}
+    {% set gotp_field = "code" %}
+    {% set gotp_maxlen = 7 %}
+    {% set gotp_pattern = "[0-9 ]*" %}
+    {% set gotp_hidden = {"action": "code"} %}
+    {% set gotp_resend_hidden = {"action": "resend"} %}
+    {% set gotp_restart_form = {"action": "restart"} %}
+    {% set gotp_restart_label = "Use a different email" %}
+    {% set gotp_user = email %}
+    {% set gotp_sub = "Check your email: if this address may sign in, a 6-digit code is on its way. It expires in " ~ minutes ~ " minutes." %}
+    {% set gotp_go = "Continue" %}
+    {% set gotp_brand = "Security Operations" %}
+    {% set gotp_auto = True %}
+    {% set gotp_solo = True %}
+    {% include "_glass_otp.html" %}
+    {% else %}
     <section class="card" aria-labelledby="h">
       <div class="brand" aria-hidden="true">
         <span class="hz-tile"><img src="/static/brand/hrzest-mark.svg" alt=""></span>
         <span>Security Operations</span>
       </div>
 
-      {% if step == "code" %}
-        <h1 id="h">Check your email</h1>
-        <p class="sub">If <strong>{{ email }}</strong> may sign in, a 6-digit code is on its way. It expires in {{ minutes }} minutes.</p>
-      {% elif step == "password" and mode == "set" %}
+      {% if step == "password" and mode == "set" %}
         <h1 id="h">Set your password</h1>
         <p class="sub">One more step, once: choose a password for <strong>{{ email }}</strong> ({{ min_password }} characters or more). From now on, every sign-in asks for it after the emailed code.</p>
       {% elif step == "password" %}
@@ -61,26 +81,6 @@
       <p class="hint">Forgot it? Another SOC admin can reset it from Users &amp; audit; you then set a new one at your next sign-in.</p>
       {% endif %}
 
-      {% elif step == "code" %}
-      <form method="post" action="/socperson/login" autocomplete="off">
-        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-        <input type="hidden" name="action" value="code">
-        <label for="c">6-digit code</label>
-        <input id="c" name="code" type="text" inputmode="numeric" pattern="[0-9 ]*" maxlength="7" autocomplete="one-time-code" required autofocus>
-        <button type="submit">Continue</button>
-      </form>
-
-      <form method="post" action="/socperson/login" class="restart">
-        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-        <input type="hidden" name="action" value="resend">
-        <button type="submit" class="link">Send a new code</button>
-      </form>
-      <form method="post" action="/socperson/login" class="restart">
-        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-        <input type="hidden" name="action" value="restart">
-        <button type="submit" class="link">Use a different email</button>
-      </form>
-
       {% else %}
       <form method="post" action="/socperson/login" autocomplete="on">
         <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
@@ -91,6 +91,7 @@
       </form>
       {% endif %}
     </section>
+    {% endif %}
   </main>
 </body>
 </html>

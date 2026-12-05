@@ -364,6 +364,7 @@ def settings_page():
                            onboarding_templates=onboarding_templates,
                            late_deduction_pct=round(pr["late_deduction_pct"], 1),
                            half_day_deduction_pct=round(pr["half_day_deduction_pct"], 1),
+                           half_day_min_hours=cfg.half_day_min_minutes() / 60,
                            grace_minutes=pr["grace_minutes"],
                            holiday_pay=pr["holiday_pay"],
                            leave_pay=pr["leave_pay"],
@@ -402,6 +403,8 @@ def save_salary_rules():
         # parse_finite_float: a "nan" here used to be clamped to 100% (QA SEC-13).
         late_pct = max(0.0, min(100.0, parse_finite_float(request.form.get("late_deduction_pct", 10))))
         half_pct = max(0.0, min(100.0, parse_finite_float(request.form.get("half_day_deduction_pct", 50))))
+        half_min_h = max(0.5, min(8.0, parse_finite_float(
+            request.form.get("half_day_min_hours", cfg.DEFAULT_HALF_DAY_MIN_HOURS))))
         grace_min = max(0, min(120, int(request.form.get("grace_minutes", 15))))
     except (ValueError, TypeError):
         flash("Invalid values.", "error")
@@ -433,8 +436,8 @@ def save_salary_rules():
     cursor = db.cursor(buffered=True)
     cursor.execute(
         "UPDATE company_settings SET late_deduction_pct=%s, half_day_deduction_pct=%s, "
-        "grace_minutes=%s, holiday_pay=%s, leave_pay=%s, working_days=%s",
-        (late_pct, half_pct, grace_min, holiday_pay, leave_pay, w_days)
+        "grace_minutes=%s, holiday_pay=%s, leave_pay=%s, working_days=%s, half_day_min_hours=%s",
+        (late_pct, half_pct, grace_min, holiday_pay, leave_pay, w_days, half_min_h)
     )
     if shift_start_raw and shift_half_raw and shift_end_raw:
         cursor.execute(
@@ -798,10 +801,12 @@ def api_settings_save_salary_rules():
     data = request.get_json(silent=True) or {}
     try:
         late_pct = max(0.0, min(100.0, float(data.get("late_deduction_pct", 10))))
-        half_pct = max(0.0, min(100.0, float(data.get("half_day_deduction_pct", 50))))
+        half_pct = max(0.0, min(100.0, parse_finite_float(data.get("half_day_deduction_pct", 50))))
+        half_min_h = max(0.5, min(8.0, parse_finite_float(
+            data.get("half_day_min_hours", cfg.DEFAULT_HALF_DAY_MIN_HOURS))))
         grace_min = max(0, min(120, int(data.get("grace_minutes", 15))))
     except (ValueError, TypeError):
-        return jsonify({"ok": False, "msg": "Invalid values."}), 400
+        return jsonify({"ok": False, "msg": "Validation error: the salary rule values are not valid numbers."}), 400
     holiday_pay = data.get("holiday_pay", "paid")
     leave_pay = data.get("leave_pay", "exclude")
     if holiday_pay not in ("paid", "unpaid"):
@@ -813,8 +818,8 @@ def api_settings_save_salary_rules():
     cursor = db.cursor(buffered=True)
     cursor.execute(
         "UPDATE company_settings SET late_deduction_pct=%s, half_day_deduction_pct=%s, "
-        "grace_minutes=%s, holiday_pay=%s, leave_pay=%s",
-        (late_pct, half_pct, grace_min, holiday_pay, leave_pay)
+        "grace_minutes=%s, holiday_pay=%s, leave_pay=%s, half_day_min_hours=%s",
+        (late_pct, half_pct, grace_min, holiday_pay, leave_pay, half_min_h)
     )
     db.commit()
     cursor.close()

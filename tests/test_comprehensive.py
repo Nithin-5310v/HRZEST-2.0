@@ -599,14 +599,17 @@ class TestClassifyByWorkedMinutes:
     def test_full_shift_is_full_day(self):
         assert self._classify("Normal", 540) == "Full Day"
 
-    def test_zero_minutes_is_half_day(self):
-        assert self._classify("Normal", 0) == "Half Day"
+    def test_zero_minutes_is_absent(self):
+        assert self._classify("Normal", 0) == "Absent"
 
-    def test_1min_is_half_day(self):
-        assert self._classify("Normal", 1) == "Half Day"
+    def test_1min_is_absent(self):
+        assert self._classify("Normal", 1) == "Absent"
 
-    def test_late_below_threshold_is_half_day(self):
-        assert self._classify("Late Login", 100) == "Half Day"
+    def test_late_under_three_hours_is_absent(self):
+        assert self._classify("Late Login", 100) == "Absent"
+
+    def test_late_three_hours_is_half_day(self):
+        assert self._classify("Late Login", 200) == "Half Day"
 
 
 # ===========================================================================

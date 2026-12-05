@@ -223,11 +223,20 @@ def _flag_login_success(response):
     static/login-loader.js shows the HRZest loader on the dashboard it lands
     on -- and never after a rejected attempt, which re-renders the form (200)
     or redirects back to login/MFA. Readable by JS on purpose (the script
-    deletes it); it carries no data."""
-    if (request.method == "POST" and response.status_code in (301, 302, 303)
+    deletes it); it carries no data. The glass code page (static/glass-otp.js)
+    verifies with fetch() and gets {"ok": true, "redirect": ...} instead of
+    the redirect: that counts the same."""
+    if (request.method == "POST"
             and request.path.rstrip("/").rsplit("/", 1)[-1] in ("login", "mfa_verify")
             and (session.get("admin_logged_in") or session.get("employee_id"))):
-        landing = urlsplit(response.headers.get("Location", "")).path.rstrip("/").rsplit("/", 1)[-1]
+        target = ""
+        if response.status_code in (301, 302, 303):
+            target = response.headers.get("Location", "")
+        elif response.status_code == 200 and response.is_json:
+            body = response.get_json(silent=True)
+            if isinstance(body, dict) and body.get("ok") is True:
+                target = str(body.get("redirect") or "")
+        landing = urlsplit(target).path.rstrip("/").rsplit("/", 1)[-1]
         if landing in _LOGIN_LOADER_LANDINGS:
             response.set_cookie("hrz_login_ok", "1", max_age=30, path="/", samesite="Lax",
                                 secure=request.is_secure)

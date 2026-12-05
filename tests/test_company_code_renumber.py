@@ -25,7 +25,8 @@ from utils.helpers import encrypt_amount
 
 ORG_FORM = {"company_code": "NEW", "display_name": "Owner", "job_title": "Director", "email": "owner@test.local",
             "mobile": "9876543210", "industry": "Information Technology", "company_size": "1-10",
-            "address": "1 Main Road", "city": "", "state": "", "postal_code": "", "country": ""}
+            "address": "1 Main Road", "city": "", "state": "", "postal_code": "", "country": "",
+            "current_password": "Test@1234"}        # the email changes: seed_admin's password confirms it
 
 
 def _one(cur, sql, args=()):

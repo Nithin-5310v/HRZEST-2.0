@@ -11,6 +11,7 @@
               <input type="hidden" name="grace_minutes"          id="hid_grace"       value="{{ grace_minutes }}">
               <input type="hidden" name="late_deduction_pct"     id="hid_late"        value="{{ late_deduction_pct|int }}">
               <input type="hidden" name="half_day_deduction_pct" id="hid_half_ded"    value="{{ half_day_deduction_pct|int }}">
+              <input type="hidden" name="half_day_min_hours"     id="hid_half_min"    value="{{ (half_day_min_hours|default(3))|int }}">
               <input type="hidden" name="holiday_pay"            id="hid_holiday"     value="{{ holiday_pay }}">
               <input type="hidden" name="leave_pay"              id="hid_leave"       value="{{ leave_pay }}">
 
@@ -198,6 +199,19 @@
                     <button type="button" class="py-seg-btn" data-val="30" data-on-click="pSeg(this,'seg_gr','hid_grace')">30 m</button>
                   </div>
                 </div>
+                <div class="py-row">
+                  <div class="py-info">
+                    <div class="py-label">Minimum for Half Day</div>
+                    <div class="py-hint">Hours worked to earn a Half Day. Less than this is Absent</div>
+                  </div>
+                  <div class="py-seg" id="seg_hm">
+                    <div class="py-seg-track"></div>
+                    <button type="button" class="py-seg-btn" data-val="2" data-on-click="pSeg(this,'seg_hm','hid_half_min')">2 h</button>
+                    <button type="button" class="py-seg-btn" data-val="3" data-on-click="pSeg(this,'seg_hm','hid_half_min')">3 h</button>
+                    <button type="button" class="py-seg-btn" data-val="4" data-on-click="pSeg(this,'seg_hm','hid_half_min')">4 h</button>
+                    <button type="button" class="py-seg-btn" data-val="5" data-on-click="pSeg(this,'seg_hm','hid_half_min')">5 h</button>
+                  </div>
+                </div>
               </div>
 
               {# Card: Working Days -- which weekdays this company treats as
@@ -270,7 +284,7 @@
                 <div class="py-row">
                   <div class="py-info">
                     <div class="py-label">Half Day</div>
-                    <div class="py-hint">Very late arrival or early departure</div>
+                    <div class="py-hint">Worked at least the half-day minimum, but under 75% of the shift</div>
                   </div>
                   <div class="py-seg" id="seg_hd">
                     <div class="py-seg-track"></div>
@@ -283,7 +297,7 @@
                 <div class="py-row">
                   <div class="py-info">
                     <div class="py-label">Absent</div>
-                    <div class="py-hint">No attendance record for the day</div>
+                    <div class="py-hint">No attendance, or worked under the half-day minimum</div>
                   </div>
                   <div class="py-badge">
                     <i class="ti ti-lock py-badge-lock"></i>
@@ -375,6 +389,7 @@
                 initSeg('seg_gr','hid_grace');
                 initSeg('seg_lt','hid_late');
                 initSeg('seg_hd','hid_half_ded');
+                initSeg('seg_hm','hid_half_min');
                 pTog(document.getElementById('chk_holiday'),'hid_holiday','paid','unpaid','lbl_hol_on','lbl_hol_off');
                 pTog(document.getElementById('chk_leave'),  'hid_leave',  'exclude','absent','lbl_lv_on','lbl_lv_off');
               });

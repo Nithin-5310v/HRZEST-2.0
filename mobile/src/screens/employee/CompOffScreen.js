@@ -14,6 +14,7 @@ import CompOffHeaderCard from "../../components/compoff/CompOffHeaderCard";
 import CompOffStatsGrid from "../../components/compoff/CompOffStatsGrid";
 import CompOffInfoCard from "../../components/compoff/CompOffInfoCard";
 import OvertimeHistoryCard from "../../components/compoff/OvertimeHistoryCard";
+import RequestOvertimeCard from "../../components/compoff/RequestOvertimeCard";
 import ProfileHeader from "../../components/profile/ProfileHeader";
 import { reportError } from "../../utils/crashReporting";
 
@@ -66,7 +67,9 @@ export default function CompOffScreen() {
   const historyItems = overtimeRecords.map((r) => ({
     ...r,
     day: r.date ? new Date(r.date).toLocaleDateString("en-US", { weekday: "short" }) : "",
-    hours: r.ot_minutes ? (r.ot_minutes / 60).toFixed(1) : "0.0",
+    hours: r.ot_minutes ? (r.ot_minutes / 60).toFixed(1)
+      : (r.self_requested ? "Not worked yet" : "0.0"),
+    asked: r.requested_minutes ? `${(r.requested_minutes / 60).toFixed(1)} h` : "",
   }));
 
   return (
@@ -100,6 +103,8 @@ export default function CompOffScreen() {
       />
 
       <CompOffInfoCard />
+
+      <RequestOvertimeCard onSubmitted={onRefresh} />
 
       <OvertimeHistoryCard
         records={historyItems}

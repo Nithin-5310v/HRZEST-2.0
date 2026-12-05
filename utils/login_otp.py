@@ -15,9 +15,11 @@ and the schema name is also folded into the HMAC as a second binding.
 """
 import hashlib
 import hmac
+import math
 import secrets
+import time
 
-from flask import current_app
+from flask import current_app, request
 from utils.tokens import waf_safe_token
 
 MAX_ATTEMPTS = 5
@@ -104,3 +106,42 @@ def verify_challenge(cursor, challenge_id: str, submitted: str, kinds):
 def discard_challenge(cursor, challenge_id: str):
     if challenge_id:
         cursor.execute("DELETE FROM login_otp_challenges WHERE id=%s", (challenge_id,))
+
+
+# "Resend code" on the code pages (templates/_glass_otp.html): a new code no
+# sooner than this after the last one, and at most this many per sign-in --
+# then the password again. Each resend replaces the code (issue_challenge),
+# so the attempt cap above still applies per code.
+RESEND_AFTER_SEC = 60
+MAX_RESENDS = 3
+
+
+def challenge_owner(cursor, challenge_id: str):
+    """(kind, username) of a challenge that can still be answered -- not
+    expired, attempts left -- else None. Lets "Resend code" find the account
+    from the server-side row, never from the session, and tells a wrong code
+    apart from one that is used up."""
+    if not challenge_id:
+        return None
+    cursor.execute(
+        "SELECT kind, username FROM login_otp_challenges "
+        "WHERE id=%s AND expires_at > NOW() AND attempts < %s",
+        (challenge_id, MAX_ATTEMPTS),
+    )
+    row = cursor.fetchone()
+    return (row[0], row[1]) if row else None
+
+
+def resend_wait(issued_at) -> int:
+    """Whole seconds before another code may be sent (0 = now)."""
+    try:
+        since = time.time() - float(issued_at or 0)
+    except (TypeError, ValueError):
+        return 0
+    return max(0, int(math.ceil(RESEND_AFTER_SEC - since)))
+
+
+def json_requested() -> bool:
+    """The glass code page posts with Accept: application/json and wants
+    {ok, ...} back instead of a page; a plain form post (no JS) does not."""
+    return request.accept_mimetypes.best == "application/json"

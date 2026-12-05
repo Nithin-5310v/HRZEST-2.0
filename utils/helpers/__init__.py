@@ -144,6 +144,7 @@ from .notifications import (  # noqa: E402,F401
     _pending_counts_cache,
     get_employee_sidebar_info,
     get_pending_counts,
+    get_pending_overtime_count,
     invalidate_pending_counts_cache,
     notify_new_holiday,
     post_announcement,

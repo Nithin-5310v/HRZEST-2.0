@@ -30,6 +30,8 @@ DEFAULT_SHIFT_END = datetime.time(18, 0)
 DEFAULT_GRACE_MINUTES = 15
 DEFAULT_LATE_DEDUCTION_PCT = 10.0
 DEFAULT_HALF_DAY_DEDUCTION_PCT = 50.0
+# Fewest hours worked that still earn a Half Day; under it the day is Absent.
+DEFAULT_HALF_DAY_MIN_HOURS = 3.0
 DEFAULT_HOLIDAY_PAY = "paid"    # "paid" | "unpaid"
 DEFAULT_LEAVE_PAY = "exclude"   # "exclude" | "absent"
 
@@ -90,6 +92,17 @@ def deduction_pct(value, default, name):
                       name, value, default)
         return default
     return pct
+
+
+def half_day_min_minutes():
+    """Minutes a checked-out day needs to count as Half Day (company setting
+    half_day_min_hours, default 3 h). Below it the day is Absent."""
+    hours = _settings().get("half_day_min_hours")
+    try:
+        hours = float(hours) if hours is not None else DEFAULT_HALF_DAY_MIN_HOURS
+    except (TypeError, ValueError):
+        hours = DEFAULT_HALF_DAY_MIN_HOURS
+    return int(round(max(0.0, min(hours, 12.0)) * 60))
 
 
 def salary_rules():

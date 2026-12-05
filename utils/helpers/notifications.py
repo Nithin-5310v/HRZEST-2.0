@@ -139,6 +139,7 @@ def get_employee_sidebar_info(cursor, emp_id):
 
 
 _pending_counts_cache = {}
+_pending_ot_cache = {}
 _PENDING_COUNTS_CACHE_TTL = 30  # shorter than company_settings' 60s -- these
 # counts (leave/resignation/ticket approvals) change far more often, so a
 # tighter window keeps sidebar badges from looking stale for too long.
@@ -150,7 +151,30 @@ def invalidate_pending_counts_cache():
     # not silently invalidate the wrong key).
     with _settings_lock:
         _pending_counts_cache.clear()
+        _pending_ot_cache.clear()
     _redis_clear_prefix("settings_pending")
+    _redis_clear_prefix("settings_pending_ot")
+
+
+def get_pending_overtime_count():
+    """Overtime records waiting for a decision (employee requests and the
+    ones the attendance scan found), for the OT & Comp-off menu badge.
+    Cached like get_pending_counts() and cleared with it."""
+    cached = _cache_get(_pending_ot_cache, "settings_pending_ot")
+    if cached is not _CACHE_MISS:
+        return int(cached)
+    try:
+        db = get_db_connection()
+        cursor = db.cursor(buffered=True)
+        cursor.execute("SELECT COUNT(*) FROM overtime_records WHERE status='Pending'")
+        count = int(cursor.fetchone()[0])
+        cursor.close()
+        db.close()
+    except Exception as exc:
+        app_log.warning("get_pending_overtime_count failed: %s", exc)
+        return 0
+    _cache_set(_pending_ot_cache, "settings_pending_ot", count, _PENDING_COUNTS_CACHE_TTL)
+    return count
 
 
 def get_pending_counts():
