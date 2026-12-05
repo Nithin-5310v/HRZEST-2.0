@@ -26,7 +26,6 @@ Source-address caveat: the IP-keyed rules need real client IPs. Behind a
 gateway that collapses every visitor to one address they cannot fire (see
 utils/client_ip.py) -- the app already logs that condition loudly.
 """
-import json
 import os
 from dataclasses import dataclass
 from typing import Callable, Optional
@@ -495,7 +494,3 @@ def run_detections(emit=None):
         from utils import soc_actions
         _guard("cases for detections", lambda: soc_actions.cases_for_detections(findings))
     return findings
-
-
-def dumps(findings):
-    return json.dumps(findings, indent=2, default=str)

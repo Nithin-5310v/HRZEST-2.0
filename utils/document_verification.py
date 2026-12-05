@@ -49,12 +49,6 @@ _DOC_KIND_COLUMNS = {
     "visiting_card": "doc_visiting_card",
     "name_board_photo": "doc_name_board_photo",
 }
-_DOC_KIND_LABELS = {
-    "registration_cert": "Company Registration Certificate",
-    "address_proof": "Company Address Proof",
-    "visiting_card": "Company Visiting Card",
-    "name_board_photo": "Office Name-Board Photo",
-}
 # Claude's vision input supports these -- notably NOT .bmp (a real allowed
 # upload extension for visiting_card/name_board_photo per
 # utils/helpers.py's _ALLOWED_IMG_EXT); a .bmp document is simply skipped
