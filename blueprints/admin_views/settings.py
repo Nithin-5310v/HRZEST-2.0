@@ -10,7 +10,6 @@ from utils.attendance_utils import _td_to_time, standard_working_days_per_month
 from utils.auth import api_required, api_role_required, role_required
 from utils.helpers import (
     _upsert_co_feature,
-    _upsert_co_features,
     amount,
     app_gps_checkin_allowed,
     company_today,
@@ -209,6 +208,12 @@ def settings_page():
     # Feature flags -- per-company when active, global otherwise
     _active_cid_settings = session.get("active_company_id")
     fr = get_co_features(_active_cid_settings)
+    # Payroll rules (deduction %, grace, shift times, holiday/leave pay) are
+    # company-wide: payroll, attendance and payslips read them only from
+    # company_settings (utils/config.py salary_rules()/shift_rules()), so the
+    # page shows that row even while one company is selected -- what the
+    # admin sees is what is deducted.
+    pr = get_co_features(None)
     cursor.execute(
         "SELECT COALESCE(working_days,'Mon,Tue,Wed,Thu,Fri'), COALESCE(company_name,''), "
         "COALESCE(timezone,'Asia/Kolkata'), office_lat, office_lon FROM company_settings LIMIT 1")
@@ -234,18 +239,18 @@ def settings_page():
         "standard_working_days": standard_working_days_per_month(),
         "company_name": _gset[1] if _gset else "",
         "timezone": _gset[2] if _gset else "Asia/Kolkata",
-        # salary rules from company features
-        "late_deduction_pct": fr["late_deduction_pct"],
-        "half_day_deduction_pct": fr["half_day_deduction_pct"],
-        "grace_minutes": fr["grace_minutes"],
-        "holiday_pay": fr["holiday_pay"],
-        "leave_pay": fr["leave_pay"],
-        "shift_start": fr["shift_start"],
-        "shift_half": fr["shift_half"],
-        "shift_end": fr["shift_end"],
+        # payroll rules: company-wide (pr, above)
+        "late_deduction_pct": pr["late_deduction_pct"],
+        "half_day_deduction_pct": pr["half_day_deduction_pct"],
+        "grace_minutes": pr["grace_minutes"],
+        "holiday_pay": pr["holiday_pay"],
+        "leave_pay": pr["leave_pay"],
+        "shift_start": pr["shift_start"],
+        "shift_half": pr["shift_half"],
+        "shift_end": pr["shift_end"],
     }
 
-    # Resolve salary/shift display values: company-specific overrides global
+    # The default shift shown under Payroll Rules: company-wide, like payroll (pr)
     def _td_str(v):
         if v is None:
             return None
@@ -259,9 +264,9 @@ def settings_page():
         return str(v)[:5]
 
     _default_shift = cfg.shift_rules()
-    _co_shift_start = _td_str(fr.get("shift_start")) or _default_shift.start.strftime("%H:%M")
-    _co_shift_half = _td_str(fr.get("shift_half")) or _default_shift.half.strftime("%H:%M")
-    _co_shift_end = _td_str(fr.get("shift_end")) or _default_shift.end.strftime("%H:%M")
+    _co_shift_start = _td_str(pr.get("shift_start")) or _default_shift.start.strftime("%H:%M")
+    _co_shift_half = _td_str(pr.get("shift_half")) or _default_shift.half.strftime("%H:%M")
+    _co_shift_end = _td_str(pr.get("shift_end")) or _default_shift.end.strftime("%H:%M")
 
     cursor.execute(
         "SELECT r.id, r.year, r.month, r.status, r.total_amount, r.employee_count, "
@@ -357,11 +362,11 @@ def settings_page():
                            now_year=company_today().year,
                            default_onboarding_tpl=default_onboarding_tpl,
                            onboarding_templates=onboarding_templates,
-                           late_deduction_pct=round(fr["late_deduction_pct"], 1),
-                           half_day_deduction_pct=round(fr["half_day_deduction_pct"], 1),
-                           grace_minutes=fr["grace_minutes"],
-                           holiday_pay=fr["holiday_pay"],
-                           leave_pay=fr["leave_pay"],
+                           late_deduction_pct=round(pr["late_deduction_pct"], 1),
+                           half_day_deduction_pct=round(pr["half_day_deduction_pct"], 1),
+                           grace_minutes=pr["grace_minutes"],
+                           holiday_pay=pr["holiday_pay"],
+                           leave_pay=pr["leave_pay"],
                            auth_config={
                                "face_enabled": fr["face_auth_enabled"],
                                "qr_enabled": fr["qr_enabled"],
@@ -412,10 +417,7 @@ def save_salary_rules():
     shift_end_raw = request.form.get("shift_end", "").strip()
     # Working Days lives here (Payroll Rules), not Company Profile, since it's
     # what actually drives payroll/attendance day-counting -- see
-    # utils/attendance_utils.py's company_working_weekdays(). It's a plain
-    # company_settings column, not one of the active_cid multi-company
-    # features _upsert_co_features manages, so it's updated directly in both
-    # branches below.
+    # utils/attendance_utils.py's company_working_weekdays().
     _VALID_DAYS = {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"}
     w_days_raw = request.form.getlist("working_days")
     w_days_set = set(w_days_raw)
@@ -423,38 +425,25 @@ def save_salary_rules():
         flash("Invalid working days selected.", "error")
         return redirect(tpath("/settings?tab=payroll"))
     w_days = ",".join(d for d in w_days_raw if d in _VALID_DAYS) or "Mon,Tue,Wed,Thu,Fri"
-    active_cid = session.get("active_company_id")
-    if active_cid:
-        _fields = {
-            "late_deduction_pct": late_pct, "half_day_deduction_pct": half_pct,
-            "grace_minutes": grace_min, "holiday_pay": holiday_pay, "leave_pay": leave_pay,
-        }
-        if shift_start_raw and shift_half_raw and shift_end_raw:
-            _fields.update({"shift_start": shift_start_raw, "shift_half": shift_half_raw,
-                            "shift_end": shift_end_raw})
-        _upsert_co_features(active_cid, _fields)
-        db = get_db_connection()
-        cursor = db.cursor(buffered=True)
-        cursor.execute("UPDATE company_settings SET working_days=%s", (w_days,))
-        db.commit()
-        cursor.close()
-        db.close()
-    else:
-        db = get_db_connection()
-        cursor = db.cursor(buffered=True)
+    # Always company_settings: payroll, attendance and payslips read the rules
+    # only there (utils/config.py). With a company selected this used to save
+    # to company_feature_settings instead, which nothing but this page read, so
+    # Settings showed one percentage while payroll deducted another.
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    cursor.execute(
+        "UPDATE company_settings SET late_deduction_pct=%s, half_day_deduction_pct=%s, "
+        "grace_minutes=%s, holiday_pay=%s, leave_pay=%s, working_days=%s",
+        (late_pct, half_pct, grace_min, holiday_pay, leave_pay, w_days)
+    )
+    if shift_start_raw and shift_half_raw and shift_end_raw:
         cursor.execute(
-            "UPDATE company_settings SET late_deduction_pct=%s, half_day_deduction_pct=%s, "
-            "grace_minutes=%s, holiday_pay=%s, leave_pay=%s, working_days=%s",
-            (late_pct, half_pct, grace_min, holiday_pay, leave_pay, w_days)
+            "UPDATE company_settings SET shift_start=%s, shift_half=%s, shift_end=%s",
+            (shift_start_raw, shift_half_raw, shift_end_raw)
         )
-        if shift_start_raw and shift_half_raw and shift_end_raw:
-            cursor.execute(
-                "UPDATE company_settings SET shift_start=%s, shift_half=%s, shift_end=%s",
-                (shift_start_raw, shift_half_raw, shift_end_raw)
-            )
-        db.commit()
-        cursor.close()
-        db.close()
+    db.commit()
+    cursor.close()
+    db.close()
     invalidate_settings_cache()
     flash("Salary rules saved.", "success")
     return redirect(tpath("/settings?tab=payroll"))

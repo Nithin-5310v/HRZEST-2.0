@@ -111,23 +111,33 @@ class TestSaveSalaryRules:
         assert rv.status_code == 302
         assert "settings" in rv.headers["Location"]
 
-    def test_with_active_company_id_calls_upsert(self, client, seed_admin, mocker):
-        # save_salary_rules now lives in blueprints/admin_views.py (moved during
-        # the podman-migration/master merge), which imports _upsert_co_features
-        # by name from utils.helpers — patch admin_views' own bound reference.
-        mock_upsert = mocker.patch("blueprints.admin_views.settings._upsert_co_features")
+    def test_with_active_company_id_still_saves_company_wide(self, client, seed_admin, db_engine):
+        # Payroll reads the rules only from company_settings, so a company
+        # being selected no longer sends them to company_feature_settings
+        # (where payroll never saw them).
         _admin_session(client, seed_admin)
         with client.session_transaction() as sess:
             sess["active_company_id"] = 99
-        rv = client.post("/save_salary_rules", data={
-            "late_deduction_pct": "15",
-            "half_day_deduction_pct": "50",
-            "grace_minutes": "10",
-            "holiday_pay": "paid",
-            "leave_pay": "exclude",
-        })
-        assert rv.status_code == 302
-        mock_upsert.assert_called_once()
+        try:
+            rv = client.post("/save_salary_rules", data={
+                "late_deduction_pct": "15",
+                "half_day_deduction_pct": "50",
+                "grace_minutes": "10",
+                "holiday_pay": "paid",
+                "leave_pay": "exclude",
+            })
+            assert rv.status_code == 302
+            cur = db_engine.cursor()
+            cur.execute("SELECT late_deduction_pct, grace_minutes FROM company_settings LIMIT 1")
+            late, grace = cur.fetchone()
+            cur.execute("SELECT COUNT(*) FROM company_feature_settings WHERE company_id=99")
+            assert cur.fetchone()[0] == 0
+            cur.close()
+            assert (float(late), grace) == (15.0, 10)
+        finally:
+            cur = db_engine.cursor()
+            cur.execute("UPDATE company_settings SET late_deduction_pct=10, grace_minutes=15")
+            cur.close()
 
     def test_with_shift_times_updates_shifts(self, client, seed_admin):
         _admin_session(client, seed_admin)
