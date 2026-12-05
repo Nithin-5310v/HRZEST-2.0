@@ -4,9 +4,6 @@ import { API_BASE_URL } from '../config';
 import { secureGetItem } from '../utils/secureStorage';
 import { normalizeApiError } from './errors';
 
-// Screens import errorMessage from here along with the calls themselves.
-export { errorMessage } from './errors';
-
 const client = axios.create({ baseURL: API_BASE_URL, timeout: 10000 });
 
 // ── Company ──────────────────────────────────────────────────────────
@@ -186,11 +183,6 @@ export const fetchShifts = () => client.get('/api/shifts');
 export const createShift = (name, start_time, half_time, end_time) =>
   client.post('/api/shifts', { name, start_time, half_time, end_time });
 
-export const deleteShift = (sid) => client.delete(`/api/shifts/${sid}`);
-
-export const assignShift = (emp_id, shift_id) =>
-  client.post('/api/shifts/assign', { emp_id, shift_id });
-
 export const fetchMonthlyReport = (year, month) =>
   client.get('/api/monthly_report', { params: { year, month } });
 
@@ -223,16 +215,6 @@ export const fetchDepartments = () => client.get('/api/departments');
 // ── Employee API ───────────────────────────────────────────────────
 export const employeeLogin = (employee_id, password) =>
   client.post('/api/employee/login', { employee_id, password });
-
-export const employeeSignup = (employee_id, name, password, email = '', role = 'Employee', department = 'Engineering') =>
-  client.post('/api/employee/signup', {
-    employee_id,
-    name,
-    password,
-    email,
-    role,
-    department,
-  });
 
 export const changePassword = (current_password, new_password) =>
   client.post('/api/employee/change-password', { current_password, new_password });
@@ -306,9 +288,6 @@ export const uploadPhotoForEmployee = (empId, formData) =>
   client.post(`/api/employees/${encodeURIComponent(empId)}/photo`, formData,
     { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 30000 });
 
-export const qrFaceCheckin = (formData) =>
-  client.post('/api/employee/qr-face-checkin', formData, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 30000 });
-
 export const getAuthConfig = () =>
   client.get('/api/employee/auth-config');
 
@@ -326,9 +305,6 @@ export const getPhotoUrl = (empId) => `${API_BASE_URL}${withCompany(`/dataset/${
 export const employeeLogout = () => client.post('/api/employee/logout');
 
 export const fetchEmployeePortal = () => client.get('/api/employee/portal');
-
-export const employeeCheckin = (lat, lon, extra = {}) =>
-  client.post('/api/employee/checkin', { lat, lon, ...extra });
 
 // Single-use liveness challenge for a face check-in (server picks the action).
 export const getAttendanceChallenge = (employeeId) =>
@@ -445,14 +421,11 @@ export const addEmployee = (employeeData) =>
 // the backend, Bearer or session-based, and none had a mobile caller left
 // after removing the broken UI that used them.
 //
-// editEmployee/deleteEmployee/getEmployeeDetail DO have real Bearer-token
-// backends -- blueprints/employees.py's api_employee_detail (GET),
-// api_edit_employee (PUT), api_delete_employee (DELETE), all at
-// /api/employees/<emp_id> (RESTful method dispatch on one path, not a
-// /edit or /delete suffix, which is why an earlier pass here concluded
-// they didn't exist).
-export const getEmployeeDetail = (empId) => client.get(`/api/employees/${empId}`);
-
+// editEmployee/deleteEmployee DO have real Bearer-token backends --
+// blueprints/employees.py's api_edit_employee (PUT) and
+// api_delete_employee (DELETE), both at /api/employees/<emp_id> (RESTful
+// method dispatch on one path, not a /edit or /delete suffix, which is
+// why an earlier pass here concluded they didn't exist).
 export const editEmployee = (empId, employeeData) =>
   client.put(`/api/employees/${empId}`, {
     name: employeeData.name,
@@ -474,10 +447,6 @@ export const sendEmailBlast = (targetType, targetValue, subject, body) =>
   client.post('/api/admin/email-blast', { target_type: targetType, target_value: targetValue, subject, body });
 export const fetchAiHelpdeskResponse = (query) => client.post('/api/ai/hr-helpdesk', { query });
 
-export const evaluateInterview = (candidateName, position, notes) =>
-  client.post('/api/ai/evaluate-interview', { candidate_name: candidateName, position, notes });
-
-export const fetchAttritionAnalytics = () => client.get('/api/ai/attrition-analytics');
 // compoffAction/api_compoff_action removed together -- the backend route
 // referenced a compoff_balances (plural) table that is never created
 // anywhere in this codebase's schema, so it silently 500'd/no-op'd on
@@ -485,7 +454,6 @@ export const fetchAttritionAnalytics = () => client.get('/api/ai/attrition-analy
 // to wire up anyway (comp-off is credited automatically from approved
 // overtime -- see blueprints/leave.py's overtime_action()). See
 // api_compoff()'s docstring for the read-side fix.
-export const updateSettings = (settingsData) => client.post('/api/settings/update', settingsData);
 
 // ── Additional Parity APIs ──────────────────────────────────────────
 export const sendPayslipEmail = (empId, year, month) =>
@@ -561,12 +529,6 @@ export const deleteDocument = (docId) => client.delete(`/api/documents/${docId}`
 
 export const broadcastNotification = (title, message, audience = 'all') =>
   client.post('/api/notifications/broadcast', { title, message, audience });
-
-export const addDepartment = (name, code = '') =>
-  client.post('/api/departments/add', { name, code });
-
-export const deleteDepartment = (deptId) =>
-  client.post(`/api/departments/${deptId}/delete`);
 
 // ── Seats & Billing ───────────────────────────────────────────────
 // Employee-count-vs-plan-limit + monthly auto-debit status -- same

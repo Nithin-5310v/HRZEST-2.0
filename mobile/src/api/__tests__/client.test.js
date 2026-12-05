@@ -220,32 +220,6 @@ describe('auth: admin + employee login/logout', () => {
     });
   });
 
-  it('employeeSignup applies its default role/department/email when omitted', async () => {
-    mockAxiosInstance.post.mockResolvedValue({ data: {} });
-    await client.employeeSignup('EMP1', 'Alice', 'pw');
-    expect(mockAxiosInstance.post).toHaveBeenCalledWith('/api/employee/signup', {
-      employee_id: 'EMP1',
-      name: 'Alice',
-      password: 'pw',
-      email: '',
-      role: 'Employee',
-      department: 'Engineering',
-    });
-  });
-
-  it('employeeSignup forwards explicit role/department/email when given', async () => {
-    mockAxiosInstance.post.mockResolvedValue({ data: {} });
-    await client.employeeSignup('EMP1', 'Alice', 'pw', 'a@x.com', 'Manager', 'Sales');
-    expect(mockAxiosInstance.post).toHaveBeenCalledWith('/api/employee/signup', {
-      employee_id: 'EMP1',
-      name: 'Alice',
-      password: 'pw',
-      email: 'a@x.com',
-      role: 'Manager',
-      department: 'Sales',
-    });
-  });
-
   it('changePassword POSTs current/new password', async () => {
     mockAxiosInstance.post.mockResolvedValue({ data: {} });
     await client.changePassword('old', 'new');
@@ -279,15 +253,6 @@ describe('attendance check-in / check-out', () => {
     mockAxiosInstance.post.mockReset();
   });
 
-  it('employeeCheckin POSTs lat/lon to /api/employee/checkin', async () => {
-    mockAxiosInstance.post.mockResolvedValue({ data: {} });
-    await client.employeeCheckin(12.34, 56.78);
-    expect(mockAxiosInstance.post).toHaveBeenCalledWith('/api/employee/checkin', {
-      lat: 12.34,
-      lon: 56.78,
-    });
-  });
-
   it('attendanceCheckin (QR/face check-in+out) POSTs FormData with multipart headers and a 30s timeout', async () => {
     mockAxiosInstance.post.mockResolvedValue({ data: {} });
     const formData = new FormData();
@@ -298,17 +263,6 @@ describe('attendance check-in / check-out', () => {
       '/api/employee/qr-face-checkin',
       formData,
       { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 30000 }
-    );
-  });
-
-  it('qrFaceCheckin hits the same endpoint as attendanceCheckin', async () => {
-    mockAxiosInstance.post.mockResolvedValue({ data: {} });
-    const formData = new FormData();
-    await client.qrFaceCheckin(formData);
-    expect(mockAxiosInstance.post).toHaveBeenCalledWith(
-      '/api/employee/qr-face-checkin',
-      formData,
-      expect.objectContaining({ timeout: 30000 })
     );
   });
 
@@ -327,10 +281,10 @@ describe('attendance check-in / check-out', () => {
     expect(mockAxiosInstance.post).toHaveBeenCalledWith('/api/employee/sync_punches', { punches, device_id: 'dev-123' });
   });
 
-  it('propagates a network failure from employeeCheckin (offline) untouched', async () => {
+  it('propagates a network failure from attendanceCheckin (offline) untouched', async () => {
     const networkError = new Error('Network Error');
     mockAxiosInstance.post.mockRejectedValueOnce(networkError);
-    await expect(client.employeeCheckin(1, 2)).rejects.toBe(networkError);
+    await expect(client.attendanceCheckin(new FormData())).rejects.toBe(networkError);
   });
 
   it('propagates a non-2xx failure from attendanceCheckin (e.g. face mismatch) untouched', async () => {

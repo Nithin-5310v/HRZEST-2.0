@@ -70,7 +70,7 @@ export default function OnboardingScreen({ navigation }) {
     try {
       const res = await fetchOnboardingTasks(item.id);
       setTasks(res?.data?.ok && Array.isArray(res.data.tasks) ? res.data.tasks : []);
-    } catch (e) {
+    } catch {
       setTasks([]);
     } finally {
       setTasksLoading(false);

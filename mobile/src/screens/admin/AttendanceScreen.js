@@ -114,7 +114,7 @@ export default function AttendanceScreen({ navigation }) {
         setEmployees([]);
         loadedMonth.current = key;
       }
-    } catch (e) {
+    } catch {
       if (loadedMonth.current !== key) {
         setEmployees([]);
         setSummary({ employees: 0, workingDays: 26, attendance: 0, holidays: 0 });

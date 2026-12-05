@@ -6,7 +6,6 @@ import {
   StyleSheet,
   TouchableOpacity,
   Modal,
-  TextInput,
   Alert,
   ActivityIndicator,
   RefreshControl,
@@ -45,7 +44,7 @@ export default function DocumentsScreen() {
     try {
       const res = await fetchEmployeeDocuments();
       setDocs(res?.data?.ok && Array.isArray(res.data.documents) ? res.data.documents : []);
-    } catch (e) {
+    } catch {
       setDocs([]);
     } finally {
       setLoading(false);

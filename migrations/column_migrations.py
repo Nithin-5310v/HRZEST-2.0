@@ -33,6 +33,7 @@ def _run_schema_migrations(cursor, db):
     _run_pf_switch_and_state_pt_migration(cursor, db)
     _run_employee_id_cascade_migration(cursor, db)
     _run_overtime_rules_migration(cursor, db)
+    _run_early_logout_pay_migration(cursor, db)
     _run_payslip_emails_migration(cursor, db)
 
 
@@ -82,6 +83,44 @@ def _run_overtime_rules_migration(cursor, db):
     except Exception as exc:
         db.rollback()
         app_log.warning("Migration 'overtime_rules' failed: %s", exc, exc_info=True)
+
+
+def _company_month_start(cursor):
+    """The 1st of the current month in this company's timezone
+    (company_settings.timezone; Asia/Kolkata when unset or unknown, as
+    utils/helpers/settings.py's company_today() does). A migration runs
+    outside a request, so it reads the setting itself."""
+    import datetime
+    import pytz
+    cursor.execute("SELECT timezone FROM company_settings LIMIT 1")
+    row = cursor.fetchone()
+    try:
+        tz = pytz.timezone(((row[0] if row else None) or "Asia/Kolkata").strip())
+    except Exception:
+        tz = pytz.timezone("Asia/Kolkata")
+    return datetime.datetime.now(pytz.utc).astimezone(tz).date().replace(day=1)
+
+
+def _run_early_logout_pay_migration(cursor, db):
+    """Early logout paid by the hour (owner's decision, 2026-12-05; see
+    utils/config.py's early_logout_rule): on for every company.
+
+    early_logout_from is the first day it applies -- for a company that
+    already exists, the 1st of the month this migration first runs, so
+    months already paid keep their pay. Both are filled only where still
+    NULL, so a company's later choice is kept; a company created after this
+    gets it on from its first day (early_logout_from stays NULL)."""
+    try:
+        cursor.execute("ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS early_logout_hourly SMALLINT")
+        cursor.execute("ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS early_logout_from DATE")
+        cursor.execute("UPDATE company_settings SET early_logout_hourly = 1, "
+                       "early_logout_from = COALESCE(early_logout_from, %s) "
+                       "WHERE early_logout_hourly IS NULL", (_company_month_start(cursor),))
+        cursor.execute("ALTER TABLE company_settings ALTER COLUMN early_logout_hourly SET DEFAULT 1")
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        app_log.warning("Migration 'early_logout_pay' failed: %s", exc, exc_info=True)
 
 
 _FK_REFERENCES_RE = re.compile(r"(REFERENCES\s+\S+?\([^)]*\)(?:\s+MATCH\s+\w+)?)", re.I)
@@ -1437,7 +1476,7 @@ def _run_company_policies_seed_v2(cursor, db):
         cursor.execute("SELECT 1 FROM _applied_migrations WHERE name='company_policies_seed_v2'")
         if cursor.fetchone():
             return
-        for category, title, body in _POLICY_SEED_CONTENT:
+        for category, _title, body in _POLICY_SEED_CONTENT:
             legacy_body = _POLICY_SEED_CONTENT_V1_LEGACY.get(category)
             if legacy_body is None:
                 continue

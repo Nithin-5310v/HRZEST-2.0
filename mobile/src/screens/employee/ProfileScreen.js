@@ -36,7 +36,6 @@ export default function ProfileScreen() {
   const styles = React.useMemo(() => makeStyles(colors), [colors]);
 
   const [refreshing, setRefreshing] = useState(false);
-  const [loading, setLoading] = useState(false);
   const [editModalVisible, setEditModalVisible] = useState(false);
   const [showIdCard, setShowIdCard] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -147,7 +146,6 @@ export default function ProfileScreen() {
       }
     } catch (e) { reportError(e, { where: "ProfileScreen" }); }
     setRefreshing(false);
-    setLoading(false);
   };
 
   useFocusEffect(

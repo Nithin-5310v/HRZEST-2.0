@@ -37,7 +37,6 @@ export default function LeavesHolidaysScreen({ navigation }) {
 
   // Leaves state
   const [leaves, setLeaves] = useState([]);
-  const [selectedLeave, setSelectedLeave] = useState(null);
 
   // Comp-off state
   const [compoffs, setCompoffs] = useState([]);
@@ -47,7 +46,6 @@ export default function LeavesHolidaysScreen({ navigation }) {
   const [addHolidayModalVisible, setAddHolidayModalVisible] = useState(false);
   const [holidayName, setHolidayName] = useState("");
   const [holidayDate, setHolidayDate] = useState("");
-  const [holidayType, setHolidayType] = useState("Public");
 
   const loadData = async () => {
     try {
@@ -66,7 +64,7 @@ export default function LeavesHolidaysScreen({ navigation }) {
         if (res?.data?.holidays) setHolidays(res.data.holidays);
         else if (Array.isArray(res?.data)) setHolidays(res.data);
       }
-    } catch (e) {
+    } catch {
       // Keep existing data or load default fallback
     } finally {
       setLoading(false);

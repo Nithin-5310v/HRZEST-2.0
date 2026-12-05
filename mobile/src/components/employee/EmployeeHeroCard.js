@@ -14,16 +14,10 @@ export default function EmployeeHeroCard({
   employeeName,
   designation,
   employeeId,
-  date,
   attendance,
   onCheckIn,
   checking,
-  onMenu,
-  onLogout,
   photoUrl,
-  onScanQR,
-  onOpenIdCard,
-  onOpenAiHelpdesk,
 }) {
   const { user } = useAuth();
 

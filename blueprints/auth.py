@@ -402,7 +402,7 @@ def _get_employee_access_role(employee_id):
     """The RBAC access role assigned to this employee (a role_key from the roles
     table), or '' -- read separately from their free-text job title
     (employees.role). Login routing uses this, not the job title."""
-    with _db() as (cursor, db):
+    with _db() as (cursor, _conn):
         cursor.execute("SELECT COALESCE(access_role,'') FROM employees WHERE employee_id=%s", (employee_id,))
         row = cursor.fetchone()
         return row[0] if row else ""
@@ -691,7 +691,7 @@ def admin_login():
         will_need_captcha = turnstile_enabled() and (current_failed_count + 1) >= CAPTCHA_AFTER_ATTEMPTS
 
         # Try admin credentials first
-        with _db() as (cursor, db):
+        with _db() as (cursor, _conn):
             cursor.execute(
                 "SELECT password, COALESCE(role,'admin'), email, COALESCE(is_active,1) FROM admin_users WHERE username=%s",
                 (identifier,)
@@ -760,7 +760,7 @@ def admin_login():
                 dest = redirect(tpath("/admin"))
             return dest
         # Try employee credentials
-        with _db() as (cursor, db):
+        with _db() as (cursor, _conn):
             cursor.execute(
                 "SELECT employee_id, name, role, password, COALESCE(force_pin_change,0), email, "
                 "COALESCE(must_change_password,0) FROM employees WHERE employee_id=%s",
@@ -849,7 +849,7 @@ def _complete_mfa_login(kind, username):
     the account's landing page (or the leaver page _finish_employee_login
     renders)."""
     if kind == "employee":
-        with _db() as (cursor, db):
+        with _db() as (cursor, _conn):
             cursor.execute(
                 "SELECT employee_id, name, role, COALESCE(force_pin_change,0), email, "
                 "COALESCE(must_change_password,0) FROM employees WHERE employee_id=%s", (username,)
@@ -859,7 +859,7 @@ def _complete_mfa_login(kind, username):
             session.clear()
             return redirect(tpath("/login"))
         return _finish_employee_login(row[0], row[1], row[2], bool(row[3] or row[5]), row[4])
-    with _db() as (cursor, db):
+    with _db() as (cursor, _conn):
         cursor.execute("SELECT role, email FROM admin_users WHERE username=%s", (username,))
         row = cursor.fetchone()
     if not row:

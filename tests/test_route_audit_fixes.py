@@ -97,7 +97,8 @@ class TestOfficeNetworks:
 
 class TestDeactivatedAdminSession:
     def test_session_of_a_deactivated_admin_is_refused(self, client, db_engine, seed_admin):
-        """resolve_admin_identity() now runs the full session_account_ok()."""
+        """A deactivated admin's still-open session is refused by the AI
+        routes' guard (utils.auth.session_or_bearer_required)."""
         _admin_session(client)
         cur = db_engine.cursor()
         cur.execute("UPDATE admin_users SET is_active=0 WHERE username='test_admin'")

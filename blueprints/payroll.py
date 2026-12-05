@@ -157,9 +157,11 @@ def compute_salary_data_for_month(year, month, active_cid=None, employee_ids=Non
     cursor.execute(f"""
         SELECT e.employee_id, e.name, e.email, s.salary_per_day,
                COALESCE(e.role,''), COALESCE(e.phone,''),
-               s.monthly_ctc, s.basic_pct, COALESCE(e.department,''), e.gender
+               s.monthly_ctc, s.basic_pct, COALESCE(e.department,''), e.gender,
+               sh.start_time, sh.end_time
         FROM employees e
         LEFT JOIN salary_config s ON e.employee_id = s.employee_id
+        LEFT JOIN shifts sh ON sh.id = e.shift_id
         {_where}
         ORDER BY e.name
     """, _params)  # nosec B608 -- _where is built from fixed literals gated by active_cid/employee_ids booleans, never user input
@@ -235,12 +237,17 @@ def compute_salary_data_for_month(year, month, active_cid=None, employee_ids=Non
         app_log.warning("Overtime pay couldn't be read for %s-%02d", year, month, exc_info=True)
         overtime_map = {}
 
+    # Early logout pay (utils/config.py): read once; each employee's own
+    # shift (none assigned = the company's default) sets the hourly rate.
+    early_rule = cfg.early_logout_rule()
     salary_data = []
-    for emp_id, name, email, spd, role, phone, monthly_ctc, basic_pct, dept, gender in employees:
+    for (emp_id, name, email, spd, role, phone, monthly_ctc, basic_pct, dept, gender,
+         sh_start, sh_end) in employees:
         spd, monthly_ctc, basic_pct = amount(spd), amount(monthly_ctc), amount(basic_pct, 50)
         entry = compute_salary_entry(emp_id, name, spd, att_map, billable_past,
                                      holidays_set=holidays_set,
-                                     leave_dates=leave_map.get(emp_id, set()))
+                                     leave_dates=leave_map.get(emp_id, set()),
+                                     shift=(sh_start, sh_end), early_rule=early_rule)
         entry["incentive"] = incentive_map.get(emp_id, 0.0)
         entry["ot_minutes"], entry["overtime"] = overtime_map.get(emp_id, (0, 0.0))
         entry["overtime"] = round(entry["overtime"], 2)
@@ -288,6 +295,10 @@ def salary_report():
 
     email_cfg = get_email_config()
     rules = cfg.salary_rules()
+    early = cfg.early_logout_rule()
+    # The early-logout rule only counts from the day it was switched on.
+    early_since = (early.since.strftime("%d %b %Y")
+                   if early.since and early.since > datetime.date(year, month, 1) else "")
 
     audit_read("view_salary_report", "payroll", f"{year}-{month:02d}", employees=len(salary_data))
     return render_template("salary_report.html",
@@ -298,6 +309,9 @@ def salary_report():
                            late_rate=pct_label(rules.late_deduction_rate),
                            half_rate=pct_label(rules.half_day_rate),
                            half_min_hours="%g" % (cfg.half_day_min_minutes() / 60),
+                           early_on=early.enabled,
+                           early_since=early_since,
+                           grace_minutes=early.grace_minutes,
                            email_configured=email_cfg is not None,
                            is_locked=is_locked,
                            lock_info=lock_info,
@@ -328,7 +342,7 @@ def _build_salary_report_workbook(year, month, active_cid=None):
 
     headers = ["#", "Employee ID", "Name", "Role", "Department",
                "Salary/Day", "Billable Days", "Present", "Absent",
-               "Deduction", "Incentive", "OT Pay", "PF/PT/TDS", "Net Salary"]
+               "Deduction", "Early Logout", "Incentive", "OT Pay", "PF/PT/TDS", "Net Salary"]
     for col, h in enumerate(headers, 1):
         cell = ws.cell(row=1, column=col, value=h)
         cell.fill = hdr_fill
@@ -336,7 +350,7 @@ def _build_salary_report_workbook(year, month, active_cid=None):
         cell.alignment = center
         cell.border = thin_border
 
-    col_widths = [5, 16, 22, 16, 16, 12, 14, 10, 10, 12, 12, 12, 12, 14]
+    col_widths = [5, 16, 22, 16, 16, 12, 14, 10, 10, 12, 13, 12, 12, 12, 14]
     for i, w in enumerate(col_widths, 1):
         ws.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
 
@@ -345,7 +359,10 @@ def _build_salary_report_workbook(year, month, active_cid=None):
         row_data = [
             idx, entry["emp_id"], entry["name"], entry["role"], entry["department"],
             entry["spd"], entry["billable"], present_days,
-            entry["absent"], entry["attendance_ded"], entry["incentive"], entry.get("overtime", 0.0),
+            # Deduction already includes the early-logout pay; its own
+            # column shows how much of it that was.
+            entry["absent"], entry["attendance_ded"], entry.get("early_ded", 0.0),
+            entry["incentive"], entry.get("overtime", 0.0),
             entry["statutory"], entry["net"]
         ]
         fill = alt_fill if idx % 2 == 0 else None
@@ -871,6 +888,8 @@ def my_payslip_summary(year, month):
         "full_earn": e.get("full_earn", 0.0), "late_earn": e.get("late_earn", 0.0),
         "late_ded": e.get("late_ded", 0.0), "late_pct": e.get("late_pct", ""),
         "half_earn": e.get("half_earn", 0.0),
+        "early_days": e.get("early_days", 0), "early_hours": e.get("early_hours", 0),
+        "early_ded": e.get("early_ded", 0.0), "hourly_rate": e.get("hourly_rate", 0.0),
         "gross": e["attendance_earned"], "pf": e["pf"], "pt": e["pt"], "tds": e["tds"],
         "statutory": e["statutory"], "incentive": e.get("incentive", 0.0),
         "incentive_details": incentive_details, "ot_pay": ot_pay, "net": e["net"]

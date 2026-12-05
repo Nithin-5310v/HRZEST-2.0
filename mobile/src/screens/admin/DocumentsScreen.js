@@ -55,7 +55,7 @@ export default function DocumentsScreen({ navigation }) {
         const list = empRes?.data?.employees || (Array.isArray(empRes?.data) ? empRes.data : []);
         setEmployees(list);
       }
-    } catch (e) {
+    } catch {
       setDocs([]);
     } finally {
       setLoading(false);

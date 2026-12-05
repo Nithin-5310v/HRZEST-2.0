@@ -3,8 +3,6 @@ import {
   ScrollView,
   View,
   Text,
-  ActivityIndicator,
-  RefreshControl,
   StyleSheet,
   TouchableOpacity,
 } from "react-native";
@@ -37,8 +35,6 @@ export default function HolidaysScreen() {
   // client-side against this rather than re-fetching (there's nothing
   // server-side to filter by).
   const [allHolidays, setAllHolidays] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
 
   const loadHolidays = async () => {
     try {
@@ -52,9 +48,6 @@ export default function HolidaysScreen() {
       }
     } catch (_) {
       setAllHolidays([]);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
     }
   };
 

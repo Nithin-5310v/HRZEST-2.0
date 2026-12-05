@@ -5,7 +5,6 @@ import {
   RefreshControl,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
-import { useNavigation } from "@react-navigation/native";
 import { fetchMyOvertime, fetchEmployeeProfile } from "../../api/client";
 import { useAuth } from "../../store/AuthContext";
 import { useTheme } from "../../store/ThemeContext";
@@ -21,8 +20,7 @@ import { reportError } from "../../utils/crashReporting";
 export default function CompOffScreen() {
   const { user } = useAuth();
   const { colors } = useTheme();
-  const styles = React.useMemo(() => makeStyles(colors), [colors]);
-  const [loading, setLoading] = React.useState(false);
+  const styles = React.useMemo(() => makeStyles(), []);
   const [refreshing, setRefreshing] = React.useState(false);
   const [overtimeRecords, setOvertimeRecords] = React.useState([]);
   const [profile, setProfile] = React.useState(null);
@@ -43,8 +41,7 @@ export default function CompOffScreen() {
   };
 
   React.useEffect(() => {
-    setLoading(true);
-    load().finally(() => setLoading(false));
+    load();
   }, []);
 
   const onRefresh = async () => {
@@ -116,7 +113,7 @@ export default function CompOffScreen() {
 );
 }
 
-const makeStyles = (colors) => StyleSheet.create({
+const makeStyles = () => StyleSheet.create({
   container: {
     flex: 1,
   },

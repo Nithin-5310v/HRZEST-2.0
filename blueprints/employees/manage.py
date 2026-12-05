@@ -218,7 +218,7 @@ def employee_profile(emp_id):
     if _hr_scope_denied(emp_id):
         return "Employee not found", 404
     today = company_today()
-    with _db() as (cursor, db):
+    with _db() as (cursor, _conn):
         cursor.execute("""
             SELECT employee_id, name, email, role, phone, gender, dob, blood_group,
                    date_of_joining, department, manager_name, work_mode,

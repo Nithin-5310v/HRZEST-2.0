@@ -678,7 +678,7 @@ def platform_log_text(hours=24, max_bytes=None, max_events=PLATFORM_LOG_MAX_EVEN
                     ep + [hours, max_events])
         rows = cur.fetchall()
     lines, size = [], 0
-    for eid, et, level, msg, ident, ip, path, method, extra, ts, _tenant in rows:      # newest first
+    for _eid, et, level, msg, ident, ip, path, method, extra, ts, _tenant in rows:     # newest first
         rec = {"created_at": iso(ts), "ip": ip, "method": method, "path": path, "event_type": et,
                "level": level, "identifier": ident if ident not in (None, "", "None") else None, "message": msg}
         x = _extra(extra)           # parse whole: cutting first breaks the JSON and loses the UA

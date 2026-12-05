@@ -554,7 +554,7 @@ def employee_attendance_detail(emp_id, year, month):
         row = att_map.get(date)
 
         if row:
-            _, login_t, logout_t, status, logout_status, att_type = row
+            _, login_t, logout_t, status, _logout_status, att_type = row
             final = att_type if att_type else infer_type_legacy(status, login_t, logout_t)
             login_str = _td_to_time(login_t).strftime("%I:%M %p") if login_t else "--"
             logout_str = _td_to_time(logout_t).strftime("%I:%M %p") if logout_t else "--"

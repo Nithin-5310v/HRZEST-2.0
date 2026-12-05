@@ -248,6 +248,7 @@ def settings_page():
         "shift_start": pr["shift_start"],
         "shift_half": pr["shift_half"],
         "shift_end": pr["shift_end"],
+        "early_logout_hourly": cfg.early_logout_rule().enabled,
     }
 
     # The default shift shown under Payroll Rules: company-wide, like payroll (pr)
@@ -365,6 +366,7 @@ def settings_page():
                            late_deduction_pct=round(pr["late_deduction_pct"], 1),
                            half_day_deduction_pct=round(pr["half_day_deduction_pct"], 1),
                            half_day_min_hours=cfg.half_day_min_minutes() / 60,
+                           early_logout_hourly=cfg.early_logout_rule().enabled,
                            grace_minutes=pr["grace_minutes"],
                            holiday_pay=pr["holiday_pay"],
                            leave_pay=pr["leave_pay"],
@@ -394,6 +396,23 @@ def save_default_onboarding_template():
     db.close()
     flash("Default onboarding template saved.", "success")
     return redirect(tpath("/onboarding?tab=templates"))
+
+
+def _save_early_logout_switch(cursor, value):
+    """Settings -> Payroll Rules -> Early Logout (utils/config.py's
+    early_logout_rule). Not sent (an app or page from before the switch)
+    leaves it as it is. Switching it on starts it from the 1st of this
+    month, so a month already paid keeps its pay."""
+    if value is None:
+        return
+    on = str(value).strip().lower() in ("1", "true", "on", "yes")
+    if on:
+        cursor.execute(
+            "UPDATE company_settings SET early_logout_from = CASE WHEN COALESCE(early_logout_hourly, 0) = 1 "
+            "THEN early_logout_from ELSE %s END, early_logout_hourly = 1",
+            (company_today().replace(day=1),))
+    else:
+        cursor.execute("UPDATE company_settings SET early_logout_hourly = 0")
 
 
 @admin_views_bp.route("/save_salary_rules", methods=["POST"])
@@ -444,6 +463,7 @@ def save_salary_rules():
             "UPDATE company_settings SET shift_start=%s, shift_half=%s, shift_end=%s",
             (shift_start_raw, shift_half_raw, shift_end_raw)
         )
+    _save_early_logout_switch(cursor, request.form.get("early_logout_hourly"))
     db.commit()
     cursor.close()
     db.close()
@@ -821,6 +841,9 @@ def api_settings_save_salary_rules():
         "grace_minutes=%s, holiday_pay=%s, leave_pay=%s, half_day_min_hours=%s",
         (late_pct, half_pct, grace_min, holiday_pay, leave_pay, half_min_h)
     )
+    if "early_logout_hourly" in data:
+        _save_early_logout_switch(cursor, "1" if data.get("early_logout_hourly") in (True, 1, "1", "true", "on")
+                                  else "0")
     db.commit()
     cursor.close()
     db.close()

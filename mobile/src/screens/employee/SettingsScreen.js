@@ -50,7 +50,7 @@ export default function SettingsScreen({ navigation }) {
     try {
       const res = await updateNotificationPreferences(value);
       if (!res?.data?.ok) throw new Error("failed");
-    } catch (e) {
+    } catch {
       setEmailAlerts(!value);
       Alert.alert("Update Failed", "Could not update your email alert preference.");
     }

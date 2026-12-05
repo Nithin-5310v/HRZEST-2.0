@@ -17,7 +17,6 @@ import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 
 import AdminHeader from "../../components/admin/AdminHeader";
-import THEME from "../../constants/theme";
 import { useAuth } from "../../store/AuthContext";
 import { useTheme } from "../../store/ThemeContext";
 import {
@@ -64,7 +63,6 @@ export default function SettingsScreen({ navigation, route }) {
   const [companyCode, setCompanyCode] = useState("");
   const [timezone, setTimezone] = useState("Asia/Kolkata");
   const [workingDays, setWorkingDays] = useState("Mon - Fri");
-  const [settingsLoading, setSettingsLoading] = useState(true);
   const [savingCompany, setSavingCompany] = useState(false);
   const [savingAttendance, setSavingAttendance] = useState(false);
   const [changingPassword, setChangingPassword] = useState(false);
@@ -79,7 +77,6 @@ export default function SettingsScreen({ navigation, route }) {
   // hardcoded 3-shift list this used to show regardless of what actually
   // existed in the database.
   const [shifts, setShifts] = useState([]);
-  const [shiftsLoading, setShiftsLoading] = useState(false);
   const [gracePeriod, setGracePeriod] = useState("15");
   const [savingShiftRules, setSavingShiftRules] = useState(false);
 
@@ -97,9 +94,7 @@ export default function SettingsScreen({ navigation, route }) {
   const [faceRecog, setFaceRecog] = useState(false);
 
   // Form States - Security
-  const [twoFactorActive, setTwoFactorActive] = useState(true);
   const [sessionTimeout, setSessionTimeout] = useState("30");
-  const [ipWhitelist, setIpWhitelist] = useState(false);
   const [currentPass, setCurrentPass] = useState("");
   const [newPass, setNewPass] = useState("");
   const [confirmPass, setConfirmPass] = useState("");
@@ -170,7 +165,6 @@ export default function SettingsScreen({ navigation, route }) {
   };
 
   const loadSettingsAndProfile = async () => {
-    setSettingsLoading(true);
     try {
       const [settingsRes, profileRes] = await Promise.all([
         fetchSettings().catch(() => null),
@@ -206,8 +200,6 @@ export default function SettingsScreen({ navigation, route }) {
       }
     } catch (_) {
       // Fail quiet -- fields just stay at their neutral defaults.
-    } finally {
-      setSettingsLoading(false);
     }
   };
 
@@ -320,14 +312,12 @@ export default function SettingsScreen({ navigation, route }) {
   };
 
   const loadShifts = async () => {
-    setShiftsLoading(true);
     try {
       const res = await fetchShifts();
       if (res?.data?.ok && Array.isArray(res.data.shifts)) {
         setShifts(res.data.shifts);
       }
     } catch (e) { reportError(e, { where: "SettingsScreen" }); }
-    setShiftsLoading(false);
   };
 
   useEffect(() => {
