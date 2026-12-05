@@ -7,9 +7,6 @@ import React, {
 import {
   ScrollView,
   StyleSheet,
-  ActivityIndicator,
-  RefreshControl,
-  View,
   Alert,
 } from "react-native";
 import SafeAreaView from "../../components/SafeAreaView";
@@ -65,8 +62,6 @@ export default function CompOffScreen({
 
   const [overtimeData, setOvertimeData] = useState([]);
   const [balancesData, setBalancesData] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
 
   const loadData = async () => {
@@ -88,9 +83,6 @@ export default function CompOffScreen({
     } catch {
       setOvertimeData([]);
       setBalancesData([]);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
     }
   };
 
@@ -137,11 +129,6 @@ export default function CompOffScreen({
       .reduce((acc, curr) => acc + Number(curr.hours || 0), 0);
     return { averageHours, approvalRate, weeklyHours, monthlyHours };
   }, [overtimeData, compOffSummary, selectedMonth, selectedYear]);
-
-  const onRefresh = () => {
-    setRefreshing(true);
-    loadData();
-  };
 
   const filteredHistory = useMemo(() => {
     return overtimeData.filter((item) => {

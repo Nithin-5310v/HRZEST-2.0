@@ -49,7 +49,7 @@ export default function AiHelpdeskModal({ visible, onClose }) {
         ...prev,
         { id: (Date.now() + 1).toString(), sender: "bot", text: botText },
       ]);
-    } catch (e) {
+    } catch {
       setMessages((prev) => [
         ...prev,
         {

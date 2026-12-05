@@ -26,5 +26,3 @@ export const reportError = (error, context = {}) => {
     // reporting must never break the caller
   }
 };
-
-export { Sentry };

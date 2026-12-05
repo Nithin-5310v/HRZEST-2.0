@@ -42,7 +42,7 @@ export default function SeatsBillingScreen() {
       if (res?.data?.ok) {
         setStatus(res.data);
       }
-    } catch (e) {
+    } catch {
       // Fail quiet -- same posture as other admin screens' background
       // refreshes; the last-known state (or the empty state) stays visible.
     } finally {
@@ -69,7 +69,7 @@ export default function SeatsBillingScreen() {
       } else {
         Alert.alert("Could not open", res?.data?.msg || "Please try again.");
       }
-    } catch (e) {
+    } catch {
       Alert.alert("Network error", "Could not reach the server. Please try again.");
     } finally {
       setWebviewLoading(false);

@@ -62,15 +62,6 @@ export async function removePunches(ids) {
   await writeAll((await readAll()).filter((p) => !drop.has(p.id)));
 }
 
-export async function removeFromQueue(id) {
-  await removePunches([id]);
-}
-
-// Clears the signed-in person's punches only.
-export async function clearQueue() {
-  await writeAll((await readAll()).filter((p) => !isMine(p)));
-}
-
 // On an account change: drops punches too old to sync and any saved before
 // owners were recorded (their owner is unknown, so nobody may send them).
 export async function pruneQueue(now = Date.now()) {

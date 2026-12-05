@@ -68,7 +68,7 @@ export default function LeaveRequestsScreen({ navigation }) {
       } else {
         setRequests([]);
       }
-    } catch (e) {
+    } catch {
       setRequests([]);
     } finally {
       setLoading(false);

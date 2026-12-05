@@ -285,7 +285,6 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
     const total = Math.min(10, challenge.max_frames || 10);
     for (let i = 0; i < total; i += 1) {
       try {
-        // eslint-disable-next-line no-await-in-loop
         const f = await cameraRef.current.takePictureAsync({
           quality: 0.35, skipProcessing: true, shutterSound: false,
         });

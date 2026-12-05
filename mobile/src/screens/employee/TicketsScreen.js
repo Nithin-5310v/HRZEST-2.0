@@ -4,7 +4,6 @@ import {
   StyleSheet,
   Alert,
   RefreshControl,
-  View,
 } from "react-native";
 import SafeAreaView from "../../components/SafeAreaView";
 import { useFocusEffect } from "@react-navigation/native";
@@ -48,7 +47,7 @@ export default function TicketsScreen() {
       } else {
         setTicketList([]);
       }
-    } catch (e) {
+    } catch {
       setTicketList([]);
     } finally {
       setRefreshing(false);
