@@ -153,76 +153,11 @@ def _tenant_schema_for_id(tenant_id):
 from . import auth, dashboard, applications, alerts, audit, crm, tickets, chat  # noqa: E402,F401
 
 # Re-exported so `blueprints.platform_admin.<name>` keeps resolving for existing callers.
-from .auth import (  # noqa: E402,F401
-    _complete_platform_admin_login,
-    _discard_platform_challenge,
-    platform_admin_login,
-    platform_admin_logout,
-)
 from .dashboard import (  # noqa: E402,F401
-    _SAFE_SCHEMA_NAME_RE,
-    _SUGGESTED_MARGIN_PCT,
-    _SUGGESTED_ROUND_TO_PAISE,
-    _compute_pnl,
-    _filter_tenants,
-    _get_platform_costs,
-    _load_all_tenants,
-    _recent_feedback,
-    _recent_leads,
-    _recent_payments,
     _recent_platform_activity,
-    _self_signup_tenant_ids,
-    _tenant_employee_count,
-    platform_admin_bulk_set_status,
     platform_admin_dashboard,
-    platform_admin_delete_tenant,
-    platform_admin_export_payments_csv,
-    platform_admin_export_tenants_csv,
-    platform_admin_set_costs,
-    platform_admin_set_lead_status,
-    platform_admin_set_rate,
-    platform_admin_set_status,
 )
 from .applications import (  # noqa: E402,F401
-    _APPLICATION_COLS,
     _APPLICATION_DOC_KINDS,
     _APPLICATION_DOC_SQL,
-    _APPLICATION_STATUS_COLS,
-    _fetch_application,
-    platform_admin_application_detail,
-    platform_admin_applications_queue,
-    platform_admin_approve_application,
-    platform_admin_reject_application,
-    platform_admin_view_document,
-)
-from .alerts import (  # noqa: E402,F401
-    platform_admin_acknowledge_duplicate_alert,
-    platform_admin_block_duplicate_alert,
-    platform_admin_bulk_acknowledge_duplicate_alerts,
-    platform_admin_bulk_block_duplicate_alerts,
-    platform_admin_delete_duplicate_alert,
-    platform_admin_duplicate_alerts,
-    platform_admin_unblock_signup,
-)
-from .audit import (  # noqa: E402,F401
-    platform_admin_audit_log,
-)
-from .crm import (  # noqa: E402,F401
-    _fetch_tenant,
-    _load_tenant_admins,
-    _load_tenant_notes,
-    platform_admin_add_tenant_note,
-    platform_admin_company_profile,
-    platform_admin_create_ticket,
-)
-from .tickets import (  # noqa: E402,F401
-    _fetch_ticket,
-    platform_admin_add_ticket_comment,
-    platform_admin_ticket_detail,
-    platform_admin_tickets_queue,
-    platform_admin_update_ticket,
-)
-from .chat import (  # noqa: E402,F401
-    platform_admin_chat_messages,
-    platform_admin_chat_send,
 )

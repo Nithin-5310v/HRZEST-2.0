@@ -73,76 +73,13 @@ from . import dashboard, settings, email_settings, companies, id_card_templates,
 
 # Re-exported so `blueprints.admin_views.<name>` keeps resolving for existing callers.
 from .dashboard import (  # noqa: E402,F401
-    _ACTIVITY_LOG_PER_PAGE,
-    _load_activity_log,
-    activity_log_page,
     admin,
-    admin_mfa_required_page,
-    api_admin_search,
-    attendance_chart_data,
-    dashboard_live,
 )
 from .settings import (  # noqa: E402,F401
-    api_settings_get,
-    api_settings_save_company,
-    api_settings_save_geo_radius,
-    api_settings_save_salary_rules,
     api_settings_toggle_feature,
-    save_company_code,
-    save_company_info,
-    save_default_onboarding_template,
-    save_geo_radius,
-    save_salary_rules,
-    settings_page,
     toggle_auth_method,
     toggle_feature,
-    toggle_fingerprint,
-)
-from .email_settings import (  # noqa: E402,F401
-    api_email_2fa_enable,
-    api_email_2fa_reset,
-    api_email_2fa_setup,
-    api_get_email_settings,
-    api_reveal_email_password,
-    api_save_email_settings,
-    api_settings_lock,
-    api_settings_verify_2fa,
-)
-from .companies import (  # noqa: E402,F401
-    _delete_company_image,
-    _save_company_image,
-    add_company,
-    clear_company,
-    delete_company,
-    edit_company,
-    set_company_pin,
-    switch_company,
-    view_companies,
-)
-from .id_card_templates import (  # noqa: E402,F401
-    _ID_CARD_FIELD_KEYS,
-    id_card_template_editor,
-    id_card_template_reset,
-    id_card_template_save_positions,
-    id_card_template_upload,
-)
-from .announcements import (  # noqa: E402,F401
-    announcements_admin,
-    api_expiring_documents,
-    download_announcement,
-    test_email,
 )
 from .analytics import (  # noqa: E402,F401
     analytics,
-)
-from .org_chart import (  # noqa: E402,F401
-    admin_tools,
-    api_org_chart_data,
-    org_chart_page,
-)
-from .tools import (  # noqa: E402,F401
-    _device_owner_kind,
-    api_admin_chat_messages,
-    api_admin_chat_send,
-    api_test_email,
 )
