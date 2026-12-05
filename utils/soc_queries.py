@@ -48,6 +48,10 @@ FAILED_LOGIN_TYPES = tax.LOGIN_FAILURE_EVENTS
 # "open" = not closed. The header badge counts new alerts this many days back.
 TRIAGE_FILTERS = ("new", "acknowledged", "closed", "open")
 ALERT_TRIAGE_DAYS = 7
+# The header badge is refreshed by the live feed every few seconds: a new alert
+# reaches it within this many seconds (the 45 s of the other cached counts was
+# too slow for the one number on every screen). A triage change clears it at once.
+ALERTS_NEW_TTL = 10
 _STATE_OF = "(SELECT s.status FROM att_master.soc_alert_states s WHERE s.event_id = ev.id)"
 HONEYPOT_TYPES = ("secops.honeypot_triggered", "honeypot.tcp_decoy_hit")
 WAF_BLOCK_TYPES = ("waf.sqli_blocked", "waf.xss_blocked", "waf.path_traversal_blocked")
@@ -363,7 +367,7 @@ def new_alert_count():
             cur.execute(ev + "SELECT COUNT(*) FROM ev WHERE created_at >= NOW() - (%s * INTERVAL '1 day') AND "  # nosec B608
                         + ALERT_SQL + " AND " + _STATE_OF + " IS NULL", ep + [ALERT_TRIAGE_DAYS])
             return cur.fetchone()[0]
-    return _cached(("alerts_new",), build)
+    return _cached(("alerts_new",), build, ALERTS_NEW_TTL)
 
 
 def event_totals(hours=24):
@@ -1005,11 +1009,11 @@ _cache_lock = threading.Lock()
 CACHE_SECONDS = 45
 
 
-def _cached(key, producer):
+def _cached(key, producer, ttl=None):
     now = time.monotonic()
     with _cache_lock:
         hit = _cache.get(key)
-        if hit and now - hit[0] < CACHE_SECONDS:
+        if hit and now - hit[0] < (CACHE_SECONDS if ttl is None else ttl):
             return hit[1]
     value = producer()
     with _cache_lock:

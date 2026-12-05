@@ -1972,6 +1972,14 @@ class TestAlertTriage:
         assert r.status_code == 400 and "Only alerts" in r.get_json()["msg"]
         assert "triage" not in c.get(f"/socperson/api/events/{info}").get_json()["event"]
 
+    def test_a_new_alert_reaches_the_badge_within_seconds(self, db_engine, monkeypatch):
+        before = soc_queries.new_alert_count()
+        add_event(db_engine, "detection.credential_stuffing", "ERROR", ip=PUBLIC_IP)
+        assert soc_queries.new_alert_count() == before                 # cached ...
+        later = soc_queries.time.monotonic() + soc_queries.ALERTS_NEW_TTL + 1
+        monkeypatch.setattr(soc_queries.time, "monotonic", lambda: later)
+        assert soc_queries.new_alert_count() == before + 1             # ... for seconds, not 45
+
     def test_a_viewer_cannot_triage(self, soc, db_engine):
         aid = add_event(db_engine, "detection.credential_stuffing", "ERROR", ip=PUBLIC_IP)
         c, _ = soc("vic", "viewer")

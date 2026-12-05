@@ -266,7 +266,8 @@ taken before this change are plaintext.
 every `DETECTIONS_INTERVAL_MINUTES` (5). ERROR-level rules page through the
 existing webhook/email alerting; all persist to `security_events` (SOC
 dashboard). Duplicate suppression is a per-(rule, key) cooldown claimed with an
-atomic upsert, so every gunicorn worker can schedule it.
+atomic upsert, so every gunicorn worker can schedule it. An ERROR-level rule also
+opens a case in the SOC console (one open case per rule).
 
 | Rule | Fires when |
 |---|---|
@@ -278,7 +279,10 @@ atomic upsert, so every gunicorn worker can schedule it.
 | `waf_burst_distributed` | ≥50 WAF blocks from ≥5 IPs in 5 min |
 | `pii_reveal_burst` | ≥20 masked-data reveals by one user in 10 min |
 | `mass_export` | ≥5 export/download actions by one actor in 10 min |
-| `sensitive_admin_change` | role / bank / payout / erase / payroll-unlock audit actions |
+| `sensitive_admin_change` | role / bank / payout / erase / payroll-unlock / recovery-email audit actions |
+| `mass_delete` | ≥`DETECT_MASS_DELETE_COUNT` (5) deletes (`delete_*` audit actions, `privacy.erase`) by one actor in 10 min |
+| `admin_new_country` | an admin (the admin sign-in: admins, HR, managers) signs in from a country the account never signed in from (`auth.new_login_ip`; needs the GeoIP files) |
+| `account_takeover_pattern` (ERROR) | a sign-in from an address the account never used, then within 60 min, from that address and company, **that same account's** password, MFA or recovery email changed (matched on the keyed `account_key`, so an admin resetting someone else's password is not a hit) |
 | `impossible_travel` | one employee's accepted punches ≥200 km apart within 60 min |
 | `shared_device` | one device id punched for ≥3 employees in 24 h |
 | `repeat_mock_location` / `repeat_liveness_failure` / `photo_replay` | repeated spoofing signals per employee |

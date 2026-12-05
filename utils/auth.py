@@ -215,7 +215,8 @@ def record_password_change(cursor, table: str, id_value) -> None:
     cursor.execute("DELETE FROM api_tokens WHERE identity=%s", (id_value,))
     cursor.execute("DELETE FROM mobile_bridge_tokens WHERE admin_username=%s", (id_value,))
     log_security_event("auth.password_changed", "Password changed; older sessions and API tokens revoked",
-                       level="INFO", identifier=_mask_identifier(str(id_value)), account_type=table)
+                       level="INFO", identifier=_mask_identifier(str(id_value)), account_type=table,
+                       account_key=_account_key(str(id_value)))
 
 
 def _read_password_version(table: str, id_value, use_cache: bool = False):
