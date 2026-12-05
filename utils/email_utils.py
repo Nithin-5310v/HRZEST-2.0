@@ -475,6 +475,29 @@ def build_new_ip_login_email(display_name, identifier, ip_address, login_time_st
 </div>"""
 
 
+def _log_new_login_ip(identifier, attempt_type, ip_address, known_ips):
+    """Tell the SOC an account signed in from an address it has never used (it has
+    a history: the first sign-in has nothing to compare with). With the GeoIP
+    files installed it also says whether the country is new -- what the
+    admin_new_country and account_takeover_pattern rules read
+    (utils/detections.py). Never raises."""
+    try:
+        from extensions import log_security_event
+        from utils import ip_geo
+        from utils.auth import _account_key
+
+        def country(ip):
+            return (ip_geo.lookup(ip) or {}).get("country_code")
+        here = country(ip_address)
+        before = {c for c in (country(ip) for ip in known_ips) if c}
+        log_security_event("auth.new_login_ip", "Sign-in from an address this account has not used before",
+                           level="INFO", identifier=identifier, attempt_type=attempt_type, country=here,
+                           new_country=bool(here and before and here not in before),
+                           account_key=_account_key(identifier))
+    except Exception as exc:
+        app_log.warning("new sign-in address event not recorded: %s", exc)
+
+
 def notify_if_new_login_ip(identifier, attempt_type, ip_address, display_name, to_email):
     """Record ip_address for this account; queue a 'new sign-in' security
     email to the account owner only if it's genuinely new against an
@@ -494,10 +517,11 @@ def notify_if_new_login_ip(identifier, attempt_type, ip_address, display_name, t
         db = get_db_connection()
         cur = db.cursor()
         cur.execute(
-            "SELECT COUNT(*) FROM known_login_ips WHERE identifier=%s AND attempt_type=%s",
+            "SELECT ip_address FROM known_login_ips WHERE identifier=%s AND attempt_type=%s LIMIT 500",
             (identifier, attempt_type)
         )
-        existing_count = cur.fetchone()[0]
+        known_ips = [r[0] for r in cur.fetchall()]
+        existing_count = len(known_ips)
         cur.execute(
             "SELECT 1 FROM known_login_ips WHERE identifier=%s AND attempt_type=%s AND ip_address=%s",
             (identifier, attempt_type, ip_address)
@@ -519,6 +543,7 @@ def notify_if_new_login_ip(identifier, attempt_type, ip_address, display_name, t
     is_first_ever_login = (existing_count == 0)
     if already_known or is_first_ever_login:
         return
+    _log_new_login_ip(identifier, attempt_type, ip_address, known_ips)
 
     try:
         cfg = get_email_config()

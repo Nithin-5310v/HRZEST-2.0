@@ -343,3 +343,123 @@ class TestCasesForDetections:
 def det_label(rule):
     from utils import soc_taxonomy as tax
     return tax.DETECTIONS[rule][0]
+
+
+# ── new detections: admin from a new country, account takeover, mass deletion ──
+def _sev(cur, event_type, identifier=None, ip=None, tenant=None, minutes_ago=0, level="INFO", **extra):
+    cur.execute(
+        "INSERT INTO security_events (event_type, level, message, identifier, ip, tenant, extra_json, created_at) "
+        "VALUES (%s,%s,'t',%s,%s,%s,%s, NOW() - (%s * INTERVAL '1 minute'))",
+        (event_type, level, identifier, ip, tenant, json.dumps(extra) if extra else None, minutes_ago))
+
+
+def _rules_fired(db_engine, sink, rule, scope="global", label="public"):
+    return [f for f in _run(db_engine, sink, scope, label) if f["rule"] == rule]
+
+
+class TestAdminNewCountry:
+    def test_an_admin_from_a_country_never_used_before(self, db_engine, sink):
+        cur = db_engine.cursor()
+        _sev(cur, "auth.new_login_ip", "boss", "45.33.32.200", "acme", attempt_type="admin", country="RU", new_country=True)
+        [hit] = _rules_fired(db_engine, sink, "admin_new_country")
+        event = next(e for e in sink.events if e["event_type"] == "detection.admin_new_country")
+        assert "'boss' at acme signed in from RU (45.33.32.200)" in event["message"] and event["level"] == "WARNING"
+
+    @pytest.mark.parametrize("attempt_type, new_country", [("employee", True), ("admin", False)])
+    def test_employees_and_known_countries_do_not_alert(self, db_engine, sink, attempt_type, new_country):
+        _sev(db_engine.cursor(), "auth.new_login_ip", "u1", "45.33.32.201", "acme",
+             attempt_type=attempt_type, country="IN", new_country=new_country)
+        assert _rules_fired(db_engine, sink, "admin_new_country") == []
+
+
+class TestAccountTakeoverPattern:
+    KEY, OTHER = "0123456789abcdef", "fedcba9876543210"
+
+    def _sign_in(self, cur, ip="45.33.32.210", tenant="acme", key=KEY, minutes_ago=20):
+        _sev(cur, "auth.new_login_ip", "boss", ip, tenant, minutes_ago, attempt_type="admin", account_key=key)
+
+    @pytest.mark.parametrize("change", ["auth.password_changed", "auth.2fa_reset", "auth.recovery_email_changed"])
+    def test_a_new_address_then_a_security_change_of_that_account(self, db_engine, sink, change):
+        cur = db_engine.cursor()
+        self._sign_in(cur)
+        _sev(cur, change, "bo**s", "45.33.32.210", "acme", account_key=self.KEY)
+        [hit] = _rules_fired(db_engine, sink, "account_takeover_pattern")
+        event = next(e for e in sink.events if e["event_type"] == "detection.account_takeover_pattern")
+        assert event["level"] == "ERROR" and change in event["message"] and "45.33.32.210 at acme" in event["message"]
+
+    @pytest.mark.parametrize("ip, tenant, key, change", [
+        ("45.33.32.210", "acme", OTHER, "auth.password_changed"),     # the admin reset an employee's password
+        ("45.33.32.99", "acme", KEY, "auth.password_changed"),        # changed from somewhere else
+        ("45.33.32.210", "globex", KEY, "auth.password_changed"),     # another company
+        ("45.33.32.210", "acme", KEY, "auth.2fa_enrolled"),           # turning MFA on protects the account
+    ])
+    def test_unrelated_changes_do_not_alert(self, db_engine, sink, ip, tenant, key, change):
+        cur = db_engine.cursor()
+        self._sign_in(cur)
+        _sev(cur, change, "x", ip, tenant, account_key=key)
+        assert _rules_fired(db_engine, sink, "account_takeover_pattern") == []
+
+    def test_a_change_long_after_the_sign_in_does_not_alert(self, db_engine, sink):
+        cur = db_engine.cursor()
+        self._sign_in(cur, minutes_ago=69)
+        _sev(cur, "auth.2fa_reset", "boss", "45.33.32.210", "acme", account_key=self.KEY, minutes_ago=0)
+        assert _rules_fired(db_engine, sink, "account_takeover_pattern") == []
+
+
+class TestMassDelete:
+    def test_many_deletes_by_one_person(self, db_engine, sink):
+        cur = db_engine.cursor()
+        for _ in range(4):
+            cur.execute("INSERT INTO audit_logs (actor, action) VALUES ('hr3','delete_employee')")
+        cur.execute("INSERT INTO audit_logs (actor, action) VALUES ('hr3','privacy.erase')")
+        cur.execute("INSERT INTO audit_logs (actor, action) VALUES ('hr4','delete_overtime')")
+        [hit] = _rules_fired(db_engine, sink, "mass_delete", "tenant", "acme")
+        event = next(e for e in sink.events if e["event_type"] == "detection.mass_delete")
+        assert "'hr3' deleted 5 records" in event["message"]
+
+    def test_a_few_deletes_are_not_mass_deletion(self, db_engine, sink):
+        cur = db_engine.cursor()
+        for _ in range(4):
+            cur.execute("INSERT INTO audit_logs (actor, action) VALUES ('hr5','delete_overtime')")
+        assert _rules_fired(db_engine, sink, "mass_delete", "tenant", "acme") == []
+
+
+class TestNewSignInAddressEvent:
+    """utils/email_utils.notify_if_new_login_ip already decided "this account is
+    signing in from an address it never used" (it emails the owner); now the SOC
+    hears it too, with the country when the GeoIP files are installed."""
+
+    PLACES = {"45.33.40.1": "IN", "45.33.40.2": "IN", "45.33.40.3": "RU"}
+
+    def test_first_sign_in_then_a_new_address_then_a_new_country(self, db_engine, monkeypatch):
+        import extensions
+        from utils import email_utils, ip_geo
+        cur = db_engine.cursor()
+        cur.execute("DELETE FROM known_login_ips WHERE identifier='geo-admin'")
+        db_engine.commit()
+        cur.close()
+        seen = []
+        monkeypatch.setattr(extensions, "log_security_event", lambda et, msg, **f: seen.append((et, f)))
+        monkeypatch.setattr(ip_geo, "lookup", lambda ip: {"scope": "public", "country_code": self.PLACES.get(ip)})
+        monkeypatch.setattr(email_utils, "get_email_config", lambda: None)
+        with extensions.app.app_context():          # sign-ins run inside a request: the key needs the app secret
+            for ip in ("45.33.40.1", "45.33.40.2", "45.33.40.2", "45.33.40.3"):
+                email_utils.notify_if_new_login_ip("geo-admin", "admin", ip, "Geo Admin", "geo@example.invalid")
+        assert [(f["country"], f["new_country"]) for et, f in seen if et == "auth.new_login_ip"] == \
+            [("IN", False), ("RU", True)]                 # first-ever sign-in and a known address: nothing
+        assert all(len(f["account_key"]) == 16 for _, f in seen)
+
+    def test_without_geoip_it_still_says_the_address_is_new(self, db_engine, monkeypatch):
+        import extensions
+        from utils import email_utils, ip_geo
+        cur = db_engine.cursor()
+        cur.execute("DELETE FROM known_login_ips WHERE identifier='geo-admin2'")
+        db_engine.commit()
+        cur.close()
+        seen = []
+        monkeypatch.setattr(extensions, "log_security_event", lambda et, msg, **f: seen.append(f))
+        monkeypatch.setattr(ip_geo, "lookup", lambda ip: None)
+        monkeypatch.setattr(email_utils, "get_email_config", lambda: None)
+        for ip in ("45.33.40.11", "45.33.40.12"):
+            email_utils.notify_if_new_login_ip("geo-admin2", "admin", ip, "G", "g@example.invalid")
+        assert [(f["country"], f["new_country"]) for f in seen] == [(None, False)]
