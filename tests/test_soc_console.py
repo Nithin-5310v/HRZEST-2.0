@@ -279,6 +279,27 @@ class TestLoginFlow:
             assert client.post("/socperson/login", data={"action": "code", "code": first}).status_code == 401
         assert client.post("/socperson/login", data={"action": "code", "code": second}).status_code == 303
 
+    def test_the_code_step_is_the_glass_card_without_script(self, client):
+        """The code step wears the glass card (templates/_glass_otp.html, dark
+        unless the device is in light mode) but, like every SOC sign-in screen,
+        runs no script: the six code slots are CSS, the forms post as before."""
+        email = make_user("alice")
+        request_code(client, email)
+        page = client.get("/socperson/login").get_data(as_text=True)
+        assert 'class="gotp-col gotp-auto gotp-solo"' in page and "/static/glass-otp.css" in page
+        # The glass script stays off this page (the template itself has no
+        # <script>: test_soc_frontend_static; the app's own CSRF/error
+        # helpers are added to every page).
+        assert "glass-otp.js" not in page
+        assert 'name="code"' in page and 'name="action" value="code"' in page
+        assert 'name="action" value="resend"' in page and 'name="action" value="restart"' in page
+        assert "Check your email" in page and "Signing in as <b>alice@example.com</b>" in page
+        for form in re.findall(r"<form[^>]*method=\"post\"[^>]*>.*?</form>", page, re.S):
+            assert "_csrf_token" in form
+        # The other steps keep the plain card.
+        client.post("/socperson/login", data={"action": "restart"})
+        assert "gotp" not in client.get("/socperson/login").get_data(as_text=True)
+
     def test_codes_are_stored_only_as_a_keyed_hash(self, client, db_engine):
         email = make_user("alice")
         code = request_code(client, email)

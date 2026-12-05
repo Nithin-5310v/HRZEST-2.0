@@ -80,6 +80,7 @@ ALLOWED_UNGUARDED = {
     "auth.admin_login": "login",
     "auth.api_company_resolve": "company lookup for the app's sign-in (public, like each /<company>/login page)",
     "auth.mfa_verify": "login step 2; server-side challenge",
+    "auth.mfa_resend": "login step 2 resend; needs the pending server-side challenge",
     "auth.logout": "logout (POST + CSRF)",
     "auth.employee_logout": "logout (POST + CSRF)",
     "auth.forgot_password": "password reset request (also /admin_ and /employee_forgot_password; rate-limited)",
@@ -95,6 +96,7 @@ ALLOWED_UNGUARDED = {
     "core.api_employee_logout": "revokes the presented Bearer token",
     "core.mobile_bridge_login": "single-use, 5-minute, hashed bridge token minted only for MFA'd tokens",
     "platform_admin.platform_admin_login": "super-admin login",
+    "platform_admin.platform_admin_resend_code": "super-admin login code resend; needs the pending challenge",
     "platform_admin.platform_admin_logout": "logout (POST + CSRF)",
     "soc.login": ("SOC console login: emailed code (listed addresses only) -> password, set at the first "
                   "sign-in only when none exists (rate-limited, lockout)"),
