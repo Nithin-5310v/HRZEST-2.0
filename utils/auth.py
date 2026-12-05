@@ -248,6 +248,35 @@ def _read_password_version(table: str, id_value, use_cache: bool = False):
     return row[0].isoformat() if row and row[0] else ""
 
 
+def check_own_password(password) -> bool:
+    """True when `password` is the password this session signed in with: the
+    admin's own for an admin login, the employee's for a role-holder routed
+    into the admin panel (whose admin_users password is a random value they
+    never see -- _ensure_role_admin_account). Read from the credential the
+    session recorded at login (session['_pwv'], stamp_password_version),
+    falling back to the admin login for a session that predates it. For
+    confirming a sensitive change to one's own account."""
+    if not isinstance(password, str) or not password:
+        return False
+    pwv = session.get("_pwv") or []
+    if len(pwv) >= 2 and pwv[0] in _PASSWORD_TABLES and pwv[1]:
+        table, ident = pwv[0], pwv[1]
+    else:
+        table, ident = "admin_users", session.get("admin_username")
+    if not ident:
+        return False
+    from database import get_db_connection
+    db = get_db_connection()
+    cur = db.cursor()
+    try:
+        cur.execute(f"SELECT password FROM {table} WHERE {_PASSWORD_TABLES[table]}=%s", (ident,))  # nosec B608 -- whitelisted literals
+        row = cur.fetchone()
+    finally:
+        cur.close()
+        db.close()
+    return bool(row and row[0] and check_password_hash(row[0], password))
+
+
 def stamp_password_version(table: str, id_value) -> None:
     """Record, at login, which credential this session was established
     with and its current password version. `table` is the table whose

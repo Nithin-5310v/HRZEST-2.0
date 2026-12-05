@@ -405,7 +405,8 @@ class TestChangeAdminPassword:
 class TestAdminSetRecoveryEmail:
     def test_sets_email(self, client, seed_admin, db_engine):
         _admin_session(client, seed_admin["username"])
-        resp = client.post("/admin_set_recovery_email", data={"recovery_email": "recover@test.local"},
+        resp = client.post("/admin_set_recovery_email", data={"recovery_email": "recover@test.local",
+                                                              "current_password": seed_admin["password"]},
                            follow_redirects=False)
         assert "email_ok=1" in resp.headers["Location"]
         cur = db_engine.cursor()
