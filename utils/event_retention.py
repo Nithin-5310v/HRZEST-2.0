@@ -177,7 +177,7 @@ def archive_month(cur, cfg, schema="public", now=None):
     p = plan(cur, cfg["days"], schema)
     if p is None:
         return None
-    start_hash, start_id, _ = chain_start(cur, schema)
+    start_hash, _start_id, _ = chain_start(cur, schema)
     os.makedirs(cfg["dir"], exist_ok=True)
     tmp = os.path.join(cfg["dir"], f".security_events-{p['month']}.tmp")
     count = 0

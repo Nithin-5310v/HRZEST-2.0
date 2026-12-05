@@ -849,7 +849,7 @@ def _complete_mfa_login(kind, username):
     the account's landing page (or the leaver page _finish_employee_login
     renders)."""
     if kind == "employee":
-        with _db() as (cursor, db):
+        with _db() as (cursor, _conn):
             cursor.execute(
                 "SELECT employee_id, name, role, COALESCE(force_pin_change,0), email, "
                 "COALESCE(must_change_password,0) FROM employees WHERE employee_id=%s", (username,)
