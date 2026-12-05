@@ -35,11 +35,14 @@ def is_change(old, new):
 
 def confirm_password(username, password):
     """True when `password` is the one this session signed in with
-    (utils/auth.check_own_password) or a current code from the account's
-    authenticator app. The code is the way in for an admin whose company was
-    created with Google sign-in: that account's stored password is random and
-    never known, but admin sessions must enrol an authenticator
-    (MANDATORY_ADMIN_MFA). A session alone has neither. A wrong value is a
+    (utils/auth.check_own_password) -- or, for an account that signs in with
+    Google and so has no usable password (admin_users.oauth_provider set; its
+    stored password is random), a current code from its authenticator app,
+    which admin sessions must enrol (MANDATORY_ADMIN_MFA).
+
+    The code is accepted ONLY for those accounts: a bare session can enrol an
+    authenticator on an account that has none yet (/api/settings/2fa/setup),
+    and must not be able to turn that into an email change. A wrong value is a
     security event: someone holding the session tried to take over where the
     account's resets go."""
     from extensions import log_security_event
@@ -47,7 +50,7 @@ def confirm_password(username, password):
     if check_own_password(password):
         return True
     value = (password or "").strip() if isinstance(password, str) else ""
-    if re.fullmatch(r"\d{6}", value):
+    if re.fullmatch(r"\d{6}", value) and _signs_in_with_google(username):
         from utils.totp import verify_totp_code
         try:
             if verify_totp_code(username, value, require_enabled=True):
@@ -58,6 +61,21 @@ def confirm_password(username, password):
                        "Admin email change refused: the current password was not given or not correct",
                        level="WARNING", identifier=username, account_key=_account_key(username))
     return False
+
+
+def _signs_in_with_google(username):
+    """True for an account created or linked through Google sign-in (its stored
+    password is random and unusable: migrations/column_migrations.py)."""
+    from database import get_db_connection
+    db = get_db_connection()
+    cur = db.cursor()
+    try:
+        cur.execute("SELECT oauth_provider FROM admin_users WHERE username=%s", (username,))
+        row = cur.fetchone()
+    finally:
+        cur.close()
+        db.close()
+    return bool(row and row[0])
 
 
 def after_change(username, old, new):

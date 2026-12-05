@@ -55,8 +55,8 @@ def events(monkeypatch):
 def restore_email(db_engine, seed_admin):
     yield
     cur = db_engine.cursor()
-    cur.execute("UPDATE admin_users SET email='admin@test.local', totp_secret=NULL, totp_enabled=0 WHERE username=%s",
-                (seed_admin["username"],))
+    cur.execute("UPDATE admin_users SET email='admin@test.local', totp_secret=NULL, totp_enabled=0, oauth_provider=NULL "
+                "WHERE username=%s", (seed_admin["username"],))
     db_engine.commit()
     cur.close()
 
@@ -87,19 +87,32 @@ class TestSettingsRecoveryEmail:
         assert "n***@acme.example" in body and "new.admin@acme.example" not in body
         assert "auth.recovery_email_changed" in events
 
-    def test_an_authenticator_code_works_too(self, client, seed_admin, db_engine, mail):
-        """For an admin whose company was created with Google sign-in, whose stored
-        password is random: admin sessions must have an authenticator."""
+    def _authenticator(self, db_engine, username, google):
         secret = pyotp.random_base32()
         cur = db_engine.cursor()
-        cur.execute("UPDATE admin_users SET totp_secret=%s, totp_enabled=1 WHERE username=%s",
-                    (encrypt_pii(secret), seed_admin["username"]))
+        cur.execute("UPDATE admin_users SET totp_secret=%s, totp_enabled=1, oauth_provider=%s WHERE username=%s",
+                    (encrypt_pii(secret), "google" if google else None, username))
         db_engine.commit()
         cur.close()
+        return pyotp.TOTP(secret)
+
+    def test_an_account_that_signs_in_with_google_confirms_with_its_authenticator(self, client, seed_admin,
+                                                                                  db_engine, mail):
+        """Its stored password is random and unusable; admin sessions must enrol an authenticator."""
+        totp = self._authenticator(db_engine, seed_admin["username"], google=True)
         _sign_in(client, seed_admin)
-        r = self._post(client, "otp.admin@acme.example", pyotp.TOTP(secret).now())
+        r = self._post(client, "otp.admin@acme.example", totp.now())
         assert "email_ok=1" in r.headers["Location"]
         assert _email(db_engine, seed_admin["username"]) == "otp.admin@acme.example"
+
+    def test_an_account_with_a_password_must_give_the_password(self, client, seed_admin, db_engine, mail):
+        """A bare session can enrol an authenticator on an account that has none
+        (/api/settings/2fa/setup): its code must not stand in for the password."""
+        totp = self._authenticator(db_engine, seed_admin["username"], google=False)
+        _sign_in(client, seed_admin)
+        r = self._post(client, "otp.admin@acme.example", totp.now())
+        assert "email_error=password" in r.headers["Location"]
+        assert _email(db_engine, seed_admin["username"]) == "admin@test.local" and mail == []
 
     def test_saving_the_same_address_asks_for_nothing(self, client, seed_admin, db_engine, mail):
         _sign_in(client, seed_admin)
