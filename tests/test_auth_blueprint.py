@@ -169,6 +169,24 @@ class TestAdminSetRecoveryEmail:
         rv = client.post("/admin_set_recovery_email", data={"recovery_email": ""})
         assert rv.status_code == 302
 
+    def test_the_change_is_audited_and_reaches_the_soc_without_the_address(self, client, seed_admin, db_engine):
+        """Where sign-in codes and resets go is a security setting: the SOC sees the
+        change (sensitive_admin_change, account_takeover_pattern), the address is not logged."""
+        _admin_session(client, seed_admin)
+        cur = db_engine.cursor()
+        cur.execute("SELECT COALESCE(MAX(id), 0) FROM security_events")
+        mark = cur.fetchone()[0]
+        client.post("/admin_set_recovery_email", data={"recovery_email": "new-recovery@test.local"})
+        cur.execute("SELECT identifier, level, message, extra_json FROM security_events "
+                    "WHERE id > %s AND event_type='auth.recovery_email_changed'", (mark,))
+        [(identifier, level, message, extra)] = cur.fetchall()
+        assert (identifier, level) == (seed_admin["username"], "WARNING")
+        assert "new-recovery@test.local" not in message + (extra or "") and '"account_key"' in (extra or "")
+        cur.execute("SELECT detail FROM audit_logs WHERE action='update_recovery_email' ORDER BY id DESC LIMIT 1")
+        assert "new-recovery@test.local" not in (cur.fetchone()[0] or "")
+        cur.execute("UPDATE admin_users SET email=NULL WHERE username=%s", (seed_admin["username"],))
+        cur.close()
+
 
 # ── admin_forgot_password ──────────────────────────────────────────────────────
 

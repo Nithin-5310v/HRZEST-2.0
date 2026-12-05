@@ -14,6 +14,7 @@ from flask import (
 
 from extensions import app, limiter, app_log, log_security_event
 from database import get_db_connection
+from utils.auth import _account_key
 from utils.auth import (
     generate_password_hash, check_password_hash, password_needs_rehash,
     _check_login_lockout, _record_login_failure, _clear_login_failures,
@@ -940,6 +941,12 @@ def admin_set_recovery_email():
         db.commit()
         cursor.close()
         db.close()
+        # Where sign-in codes and password resets go: a security setting. The SOC
+        # sees the change (sensitive_admin_change, account_takeover_pattern); the
+        # address itself is not logged.
+        _audit("update_recovery_email", "admin_users", username, "recovery email changed")
+        log_security_event("auth.recovery_email_changed", "Admin recovery email changed",
+                           level="WARNING", identifier=username, account_key=_account_key(username))
     # return_to lets the Profile page's Company Info tab reuse this same
     # route for its own admin-contact-email field instead of re-implementing
     # it -- defaults to the original hardcoded redirect so every existing

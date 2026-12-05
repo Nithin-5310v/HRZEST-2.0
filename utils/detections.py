@@ -94,6 +94,7 @@ def _rules():
     waf_ips = _int("DETECT_WAF_BURST_IPS", 5)
     csp_n = _int("DETECT_CSP_BURST_COUNT", 20)
     csp_sources = _int("DETECT_CSP_BURST_SOURCES", 3)
+    delete_n = _int("DETECT_MASS_DELETE_COUNT", 5)
 
     return [
         Rule(
@@ -231,6 +232,43 @@ def _rules():
             lambda r: (r[0], f"A session of '{r[1]}'{_at(r[3])} moved across {r[2]} networks in 30 minutes",
                        {"identifier": r[1], "count": int(r[2])}),
         ),
+        # A company admin (the admin sign-in: admins, HR, managers) signing in from a
+        # country the account has never signed in from: auth.new_login_ip, written by
+        # utils/email_utils.notify_if_new_login_ip, which also emails the account's
+        # owner. Needs the GeoIP files (utils/ip_geo.py); without them it never fires.
+        Rule(
+            "admin_new_country", "WARNING", 720, "global",
+            "SELECT COALESCE(tenant, '') || ':' || identifier || ':' || COALESCE(substring(extra_json from '\"country\": \"([A-Z]{2})\"'), '?'), "
+            "identifier, substring(extra_json from '\"country\": \"([A-Z]{2})\"'), MAX(tenant), (array_agg(ip ORDER BY created_at DESC))[1] "
+            "FROM security_events WHERE event_type = 'auth.new_login_ip' AND created_at > NOW() - INTERVAL '10 minutes' "
+            "AND extra_json LIKE '%%\"attempt_type\": \"admin\"%%' AND extra_json LIKE '%%\"new_country\": true%%' "
+            "GROUP BY 1, 2, 3",
+            lambda: (),
+            lambda r: (r[0], f"Admin '{r[1]}'{_at(r[3])} signed in from {r[2] or 'another country'} ({r[4]}), "
+                       f"a country this account has not signed in from before", {"identifier": r[1], "ip": r[4], "reason": r[2]}),
+        ),
+        # The usual steps of an account takeover: a sign-in from an address the account
+        # never used, then -- from that same address and company, within the hour --
+        # that same account's password, MFA or recovery email changed. The account is
+        # matched on its keyed fingerprint (extra_json.account_key, utils/auth.py), as
+        # some of these events store the name masked: an admin who signs in from a new
+        # place and resets an employee's password is not a takeover of the admin.
+        Rule(
+            "account_takeover_pattern", "ERROR", 60, "global",
+            "SELECT n.ip || ':' || COALESCE(n.tenant, ''), n.ip, MAX(n.tenant), MIN(n.identifier), "
+            "string_agg(DISTINCT c.event_type, ', ') FROM security_events n "
+            "JOIN security_events c ON c.ip = n.ip AND COALESCE(c.tenant, '') = COALESCE(n.tenant, '') "
+            "AND c.created_at >= n.created_at AND c.created_at <= n.created_at + INTERVAL '60 minutes' "
+            "AND substring(c.extra_json from '\"account_key\": \"([0-9a-f]{16})\"') = substring(n.extra_json from '\"account_key\": \"([0-9a-f]{16})\"') "
+            "WHERE n.event_type = 'auth.new_login_ip' AND n.created_at > NOW() - INTERVAL '70 minutes' AND n.ip IS NOT NULL "
+            "AND c.event_type IN ('auth.password_changed', 'auth.2fa_reset', 'auth.recovery_email_changed') "
+            "AND c.created_at > NOW() - INTERVAL '10 minutes' "
+            "GROUP BY n.ip, COALESCE(n.tenant, '')",
+            lambda: (),
+            lambda r: (r[0], f"A sign-in from a new address ({r[1]}{_at(r[2])}, account '{r[3]}') was followed by "
+                       f"{r[4]} from the same address: the usual steps of an account takeover",
+                       {"identifier": r[3], "ip": r[1], "reason": r[4]}),
+        ),
         # ── tenant-scoped ──
         Rule(
             "mass_export", "WARNING", 60, "tenant",
@@ -240,6 +278,18 @@ def _rules():
             lambda: (mass_n,),
             lambda r: (r[0], f"'{r[0]}' performed {r[1]} export/download actions in 10 minutes",
                        {"identifier": r[0]}),
+        ),
+        # Many deletes by one person in a short time (employees -- everything under the
+        # ID since utils/employee_delete.py --, overtime, privacy erasures): a
+        # mass_export for destruction. Each delete_employee is also a sensitive change.
+        Rule(
+            "mass_delete", "WARNING", 60, "tenant",
+            "SELECT actor, COUNT(*), string_agg(DISTINCT action, ', ') FROM audit_logs "
+            "WHERE (action LIKE 'delete%%' OR action = 'privacy.erase') "
+            "AND created_at > NOW() - INTERVAL '10 minutes' GROUP BY actor HAVING COUNT(*) >= %s",
+            lambda: (delete_n,),
+            lambda r: (r[0], f"'{r[0]}' deleted {r[1]} records in 10 minutes ({r[2]})",
+                       {"identifier": r[0], "reason": r[2]}),
         ),
         # Pay, payslip or bank data used outside the company's working hours
         # (company_settings: shift_start / shift_end in its time zone, working
@@ -279,7 +329,7 @@ def _rules():
             "WHERE created_at > NOW() - INTERVAL '10 minutes' "
             "AND action IN ('update_employee_role','reassign_employee_hr','admin_reset_fingerprint',"
             "'employee_password_reset','update_bank_details','save_payout_bank_config','delete_employee',"
-            "'privacy.erase','unlock_payroll')",
+            "'privacy.erase','unlock_payroll','update_recovery_email')",
             lambda: (),
             lambda r: (r[0], f"Sensitive change '{r[2]}' by '{r[1]}'", {"identifier": r[1], "reason": r[2]}),
         ),

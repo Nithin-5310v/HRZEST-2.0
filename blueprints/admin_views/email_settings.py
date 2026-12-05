@@ -3,6 +3,7 @@
 from database import get_db_connection
 from extensions import app_log, limiter, log_security_event
 from flask import jsonify, request, session
+from utils.auth import _account_key
 from utils.auth import (
     EMAIL_2FA_WINDOW_SEC,
     admin_required,
@@ -109,7 +110,7 @@ def api_email_2fa_reset():
     email_settings_step_up_clear()
     security_settings_step_up_clear()
     log_security_event("auth.2fa_reset", "Admin reset their TOTP secret for re-enrollment",
-                       level="ERROR", identifier=username)
+                       level="ERROR", identifier=username, account_key=_account_key(username))
     if admin_email:
         config = get_email_config()
         if config:
