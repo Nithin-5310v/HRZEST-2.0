@@ -97,7 +97,7 @@
                    autocomplete="off"
                    data-on-input="applyFilters()" />
           </div>
-          <span class="emp-count" id="empCount">{{ employees | length }} employee{{ 's' if employees | length != 1 }}</span>
+          <span class="emp-count lc-vt-target" id="empCount"><span data-live-count="total">{{ employees | length }}</span> employee{{ 's' if employees | length != 1 }}</span>
           <button class="btn-add" data-on-click="openModal('importModal')" title="Register many employees from an Excel sheet">
             <i class="ti ti-file-spreadsheet"></i> Import from Excel
           </button>

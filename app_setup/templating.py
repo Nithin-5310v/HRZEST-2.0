@@ -260,6 +260,19 @@ def inject_companies_context():
 
 
 @app.context_processor
+def inject_pending_overtime():
+    """Badge count for the OT & Comp-off menu item (templates/admin_base.html),
+    through get_pending_overtime_count()'s short cache."""
+    if not session.get("admin_logged_in"):
+        return {}
+    from utils.helpers import get_pending_overtime_count
+    try:
+        return {"pending_overtime": get_pending_overtime_count()}
+    except Exception:
+        return {"pending_overtime": 0}
+
+
+@app.context_processor
 def inject_overdue_onboardings():
     """Reads through get_overdue_onboarding_count()'s 20s cache rather than
     running a COUNT query on every single admin page render."""

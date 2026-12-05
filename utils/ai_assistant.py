@@ -209,6 +209,8 @@ def company_rules_lines():
         f"  Company default shift: {shift.start:%H:%M}-{shift.end:%H:%M}, half-day cutoff {shift.half:%H:%M}",
         f"  A check-in more than {shift.grace_minutes} minutes after shift start is Late; "
         "after the shift's half-day cutoff it is a Half Day",
+        f"  At check-out a day with 75% of the shift worked is a full day; at least "
+        f"{cfg.half_day_min_minutes() / 60:g} hours is a Half Day; less than that is Absent",
         f"  A Late day earns {late_pays:g}% of the day's pay; a Half Day earns {half_pays:g}%",
         "  Holidays are paid as full days" if pay.holiday_pay == "paid"
         else "  Holidays are unpaid (counted as an absence)",

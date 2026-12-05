@@ -468,8 +468,8 @@
         <ul class="rules-list">
           <li><i class="ti ti-circle-check" aria-hidden="true"></i><span><strong>Full Day</strong> — Login ≤ 9:00 AM + Logout ≥ 6:00 PM → No deduction (100% pay)</span></li>
           <li><i class="ti ti-clock-exclamation" aria-hidden="true"></i><span><strong>Late – Full Day</strong> — Login 9:00 AM–1:00 PM + Logout ≥ 6:00 PM → {{ late_rate }}% deduction</span></li>
-          <li><i class="ti ti-clock" aria-hidden="true"></i><span><strong>Half Day</strong> — Login after 1:00 PM OR Logout before 1:00 PM OR Logout 1:00–6:00 PM → {{ half_rate }}% deduction</span></li>
-          <li><i class="ti ti-circle-x" aria-hidden="true"></i><span><strong>Absent</strong> — No attendance record → 100% deduction (no pay)</span></li>
+          <li><i class="ti ti-clock" aria-hidden="true"></i><span><strong>Half Day</strong> — Worked at least {{ half_min_hours|default('3') }} h but under 75% of the shift → {{ half_rate }}% deduction</span></li>
+          <li><i class="ti ti-circle-x" aria-hidden="true"></i><span><strong>Absent</strong> — No attendance record, or under {{ half_min_hours|default('3') }} h worked → 100% deduction (no pay)</span></li>
           <li><i class="ti ti-calendar-event" aria-hidden="true"></i><span><strong>Holiday</strong> — Public holiday → Paid as Full Day (no attendance required)</span></li>
           <li><i class="ti ti-calendar-off" aria-hidden="true"></i><span><strong>Leave (Approved)</strong> — Approved leave day → Not counted as a working day (no pay, no deduction)</span></li>
           <li><i class="ti ti-receipt" aria-hidden="true"></i><span><strong>PF, PT &amp; TDS</strong> — From Payroll Settings, deducted from the earnings above → Net Payable is what is paid and what the payslip shows</span></li>

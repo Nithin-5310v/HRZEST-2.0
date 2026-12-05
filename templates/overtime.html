@@ -54,6 +54,11 @@
     tr:hover td{background:#f8fafc}
     .badge{display:inline-flex;align-items:center;padding:3px 9px;border-radius:20px;font-size:13px;font-weight:700}
     .badge-pending{background:#fefce8;color:#ca8a04}
+    .ot-req-tag{display:inline-flex;align-items:center;gap:4px;margin-top:4px;padding:2px 8px;border-radius:20px;background:#eff6ff;color:#1d4ed8;font-size:11px;font-weight:700}
+    .ot-req-reason{margin-top:4px;max-width:260px;font-size:12px;color:#475569;line-height:1.4;white-space:normal}
+    .ot-req-asked{display:block;font-size:11px;font-weight:600;color:#64748b}
+    body.dark-mode .ot-req-tag{background:#132030;color:#60a5fa}
+    body.dark-mode .ot-req-reason{color:#9ca3af}
     .badge-approved{background:#f0fdf4;color:#16a34a}
     .badge-rejected{background:#fef2f2;color:#ef4444}
     /* Buttons */
@@ -122,7 +127,10 @@
     </div>
   </div>
 
-  {# Summary stats (always visible) #}
+  {# Summary stats (always visible). #livePage (to the end of the page)
+     reloads the pending count and the OT records every 20 s
+     (static/live-counts.js). #}
+  <div id="livePage" data-live-page="20">
   <div class="stat-grid">
     <div class="stat-card">
       <div class="stat-icon u-bg-eff6ff u-c-3b82f6"><i class="ti ti-clock"></i></div>
@@ -134,10 +142,10 @@
       <div class="stat-label">OT Pay</div>
       <div class="stat-val">₹{{ "%.0f"|format(total_ot_pay) }}</div>
     </div>
-    <div class="stat-card">
+    <div class="stat-card lc-vt-target lc-bubble-anchor">
       <div class="stat-icon u-bg-fefce8 u-c-f59e0b"><i class="ti ti-hourglass"></i></div>
       <div class="stat-label">Pending Approval</div>
-      <div class="stat-val">{{ pending_count }}</div>
+      <div class="stat-val" data-live-count="ot">{{ pending_count }}</div>
     </div>
     <div class="stat-card">
       <div class="stat-icon u-bg-fdf4ff u-c-a855f7"><i class="ti ti-replace"></i></div>
@@ -180,10 +188,10 @@
     </form>
 
     <div class="ot-rule"><i class="ti ti-info-circle"></i>
-      Overtime counts when an employee works at least <b>{{ describe_ot(ot_rules.min_minutes) }}</b> past their shift end
+      <span>Overtime counts when an employee works at least <b>{{ describe_ot(ot_rules.min_minutes) }}</b> past their shift end
       (late arrival doesn't count), paid at <b>{{ "%g"|format(ot_rules.multiplier) }}&times;</b> the hourly rate
       (daily salary &divide; shift hours). Approved overtime is
-      <b>{{ 'added to' if ot_rules.pay_in_salary else 'not added to' }}</b> the month's salary.
+      <b>{{ 'added to' if ot_rules.pay_in_salary else 'not added to' }}</b> the month's salary.</span>
     </div>
 
     {% if can_edit_ot %}
@@ -214,24 +222,30 @@
               <th>Actions</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody data-live-rows>
             {% for r in records %}
             {% set ot_h = r[6] // 60 %}
             {% set ot_m = r[6] % 60 %}
-            <tr>
+            <tr data-row-key="{{ r[0] }}|{{ r[8] }}|{{ r[6] }}">
               <td>
                 <div class="u-fw-600">{{ r[2] }}</div>
                 <div class="u-fs-11 u-c-94a3b8">{{ r[1] }}</div>
+                {% if r[10] %}
+                <span class="ot-req-tag"><i class="ti ti-hand-finger"></i> Requested by employee</span>
+                {% if r[11] %}<div class="ot-req-reason">“{{ r[11] }}”</div>{% endif %}
+                {% endif %}
               </td>
               <td class="u-ws-nowrap">{{ r[3].strftime('%d %b %Y') if r[3] else '—' }}</td>
               <td class="u-c-64748b">
                 {% if r[4] %}{% set se=r[4] %}{% if se is string %}{{ se[:5] }}{% elif se.total_seconds is defined %}{{ "%02d:%02d"|format((se.total_seconds()//3600)|int,((se.total_seconds()%3600)//60)|int) }}{% else %}{{ se.strftime('%H:%M') }}{% endif %}{% else %}—{% endif %}
               </td>
               <td class="u-c-64748b">
-                {% if r[5] %}{% set al=r[5] %}{% if al is string %}{{ al[:5] }}{% elif al.total_seconds is defined %}{{ "%02d:%02d"|format((al.total_seconds()//3600)|int,((al.total_seconds()%3600)//60)|int) }}{% else %}{{ al.strftime('%H:%M') }}{% endif %}{% else %}—{% endif %}
+                {% if r[10] and r[6] == 0 %}<span class="u-fs-12">Not worked yet</span>
+                {% elif r[5] %}{% set al=r[5] %}{% if al is string %}{{ al[:5] }}{% elif al.total_seconds is defined %}{{ "%02d:%02d"|format((al.total_seconds()//3600)|int,((al.total_seconds()%3600)//60)|int) }}{% else %}{{ al.strftime('%H:%M') }}{% endif %}{% else %}—{% endif %}
               </td>
               <td class="u-fw-700 u-c-1e293b">
                 {% if ot_h > 0 %}{{ ot_h }}h {% endif %}{{ ot_m }}m
+                {% if r[12] %}<span class="ot-req-asked">asked {{ describe_ot(r[12]) }}</span>{% endif %}
               </td>
               <td class="u-fw-700 u-c-16a34a">₹{{ "%.2f"|format(r[7]|float) }}</td>
               <td>
@@ -472,7 +486,7 @@
       </form>
     </div>
   </div>
-
+  </div>{# /livePage #}
 {% endblock %}
 
 {% block scripts %}

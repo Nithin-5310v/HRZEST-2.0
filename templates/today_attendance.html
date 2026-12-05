@@ -43,7 +43,11 @@
       .back-link:hover { color: #1d4ed8; }
 
       /* COUNT BAR */
-      .count-bar { margin-bottom: 16px; font-size: 15px; color: #64748b; }
+      .count-bar { display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px;
+                   padding: 8px 14px; font-size: 15px; color: #64748b; background: #fff;
+                   border: 1px solid #e2e8f0; border-radius: 12px; }
+      .count-bar strong { font-size: 20px; }
+      body.dark-mode .count-bar { background: #161b22 !important; border-color: #30363d !important; }
       .count-bar strong { color: #1e293b; }
 
       /* TABLE SECTION */
@@ -99,6 +103,10 @@
 
       <a class="back-link" href="{{ tpath('/admin') }}">← Back to Dashboard</a>
 
+      {# Opened from a dashboard card: the count starts from the card's number
+         and the list reloads itself every 20 s (static/live-counts.js). #}
+      <div id="livePage" data-live-page="20">
+
       <div class="page-header">
         {% if filter_type == "present" %}
           <h1><i class="ti ti-circle-check hz-ico hz-ok" aria-hidden="true"></i> Present Today</h1>
@@ -110,8 +118,9 @@
         <p>{{ today }}</p>
       </div>
 
-      <div class="count-bar">
-        <strong>{{ rows | length }}</strong> employee{{ 's' if rows | length != 1 }}
+      <div class="count-bar lc-vt-target lc-bubble-anchor">
+        <span><strong data-live-count="{{ filter_type }}">{{ rows | length }}</strong> employee{{ 's' if rows | length != 1 }}</span>
+        <span class="lc-stamp" data-live-stamp>Updated just now</span>
       </div>
 
       <div class="section">
@@ -135,9 +144,9 @@
                 {% endif %}
               </tr>
             </thead>
-            <tbody>
+            <tbody data-live-rows>
               {% for row in rows %}
-              <tr>
+              <tr data-row-key="{{ row | join('|') }}">
                 <td class="muted">{{ loop.index }}</td>
 
                 {% if filter_type == "present" %}
@@ -172,12 +181,13 @@
                   </td>
 
                 {% elif filter_type == "absent" %}
-                  {% set emp_id, name, role = row %}
+                  {% set emp_id, name, role, att_type = row %}
                   <td><strong>{{ emp_id }}</strong></td>
                   <td>{{ name }}</td>
                   <td>
                     {% if role %}<span class="badge badge-blue">{{ role }}</span>
                     {% else %}<span class="muted">—</span>{% endif %}
+                    {% if att_type %}<span class="badge badge-gray">{{ att_type }}</span>{% endif %}
                   </td>
 
                 {% elif filter_type == "late" %}
@@ -210,6 +220,6 @@
           </table>
         </div>
       </div>
-
+      </div>{# /livePage #}
 
 {% endblock %}

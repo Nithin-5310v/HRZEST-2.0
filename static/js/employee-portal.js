@@ -533,11 +533,24 @@
       }
 
       function switchEarningsTab(tab) {
+        // Swap classes, not inline styles: the hidden panels carry .u-d-none
+        // (clearing style.display left them hidden) and the theme sets the
+        // tab colours with !important (dashboard-unify.css).
         ['salary','incentives','overtime'].forEach(function(t) {
-          document.getElementById('epanel-' + t).style.display    = tab === t ? '' : 'none';
-          document.getElementById('etab-' + t).style.background   = tab === t ? '#1e3a8a' : 'transparent';
-          document.getElementById('etab-' + t).style.color        = tab === t ? '#fff' : '#64748b';
-          document.getElementById('etab-' + t).style.fontWeight   = tab === t ? '700' : '600';
+          var on = tab === t;
+          var panel = document.getElementById('epanel-' + t);
+          var btn = document.getElementById('etab-' + t);
+          if (!panel || !btn) return;
+          panel.classList.toggle('u-d-none', !on);
+          panel.style.display = '';
+          btn.classList.toggle('u-bg-1e3a8a', on);
+          btn.classList.toggle('u-c-fff', on);
+          btn.classList.toggle('u-fw-700', on);
+          btn.classList.toggle('u-bg-transparent', !on);
+          btn.classList.toggle('u-c-64748b', !on);
+          btn.classList.toggle('u-fw-600', !on);
+          btn.style.background = btn.style.color = btn.style.fontWeight = '';
+          btn.setAttribute('aria-pressed', on ? 'true' : 'false');
         });
       }
 

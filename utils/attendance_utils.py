@@ -128,16 +128,25 @@ def classify_logout(punch_time, s_half, s_end):
     return "Completed"
 
 
-def classify_by_worked_minutes(login_status, total_minutes, s_start, s_end):
+def classify_by_worked_minutes(login_status, total_minutes, s_start, s_end, min_half_minutes=None):
+    """Day type at check-out, from the minutes worked:
+    75% of the shift or more -> Full Day (Late - Full Day after a late login);
+    at least min_half_minutes (company setting half_day_min_hours, default
+    3 h) -> Half Day; less -> Absent."""
     # Any fixed day will do: only the clock times matter (IST has no DST).
     day = datetime.date(2000, 1, 3)
-    shift_mins = max(1, int((
-        datetime.datetime.combine(day, s_end) -
-        datetime.datetime.combine(day, s_start)
-    ).total_seconds() / 60))
+    start_dt = datetime.datetime.combine(day, s_start)
+    end_dt = datetime.datetime.combine(day, s_end)
+    if end_dt <= start_dt:      # overnight shift, e.g. 22:00-06:00
+        end_dt += datetime.timedelta(days=1)
+    shift_mins = max(1, int((end_dt - start_dt).total_seconds() / 60))
+    if min_half_minutes is None:
+        min_half_minutes = cfg.half_day_min_minutes()
     if total_minutes >= shift_mins * 0.75:
         return "Late - Full Day" if login_status == "Late Login" else "Full Day"
-    return "Half Day"
+    if total_minutes >= min_half_minutes:
+        return "Half Day"
+    return "Absent"
 
 
 def infer_type_legacy(status, login_time, logout_time):
@@ -167,9 +176,11 @@ def _as_time(value):
 
 def _record_overtime(cursor, employee_id, date, logout_time, rules):
     """The day's overtime by the company's rules (utils/overtime.py), saved
-    on the caller's cursor (caller commits). A record an admin has edited,
-    or already approved or rejected, is left as it is. -> OT minutes (0 when
-    the day has none)."""
+    on the caller's cursor (caller commits). An employee's request
+    (utils/overtime_requests.py) caps the minutes at the hours asked for, and
+    an approved request still gets the minutes worked filled in. A record an
+    admin has edited, or any other decided record, is left as it is.
+    -> OT minutes found (0 when the day has none)."""
     from utils import overtime as ot
     logout_t = _as_time(logout_time)
     if logout_t is None:
@@ -190,18 +201,42 @@ def _record_overtime(cursor, employee_id, date, logout_time, rules):
     ot_mins = ot.overtime_minutes(logout_t, shift_start, shift_end, worked, rules["min_minutes"])
     if not ot_mins:
         return 0
+    cursor.execute(
+        "SELECT id, status, edited_by, COALESCE(requested_by_employee, 0), requested_minutes, ot_minutes "
+        "FROM overtime_records WHERE employee_id=%s AND date=%s FOR UPDATE", (employee_id, date))
+    existing = cursor.fetchone()
+    paid_mins = ot_mins
+    if existing and existing[4]:
+        paid_mins = min(ot_mins, int(existing[4]))      # never more than the hours asked for
     ot_pay = ot.overtime_pay(ot.salary_per_day(cursor, employee_id), ot.shift_minutes(shift_start, shift_end),
-                             ot_mins, rules["multiplier"])
-    cursor.execute("""
-        INSERT INTO overtime_records
-            (employee_id, date, shift_end, actual_logout, ot_minutes, ot_pay, status)
-        VALUES (%s,%s,%s,%s,%s,%s,'Pending')
-        ON CONFLICT (employee_id, date) DO UPDATE SET
-            actual_logout=EXCLUDED.actual_logout,
-            ot_minutes=EXCLUDED.ot_minutes,
-            ot_pay=EXCLUDED.ot_pay
-        WHERE overtime_records.status='Pending' AND overtime_records.edited_by IS NULL
-    """, (employee_id, date, shift_end, logout_t, ot_mins, encrypt_amount(ot_pay)))
+                             paid_mins, rules["multiplier"])
+    if not existing:
+        cursor.execute("""
+            INSERT INTO overtime_records
+                (employee_id, date, shift_end, actual_logout, ot_minutes, ot_pay, status)
+            VALUES (%s,%s,%s,%s,%s,%s,'Pending')
+            ON CONFLICT (employee_id, date) DO NOTHING
+        """, (employee_id, date, shift_end, logout_t, ot_mins, encrypt_amount(ot_pay)))
+        return ot_mins
+    oid, status, edited_by, by_employee, _requested, old_mins = existing
+    if edited_by is not None or not (status == "Pending" or (status == "Approved" and by_employee)):
+        return ot_mins
+    cursor.execute("UPDATE overtime_records SET actual_logout=%s, ot_minutes=%s, ot_pay=%s WHERE id=%s",
+                   (logout_t, paid_mins, encrypt_amount(ot_pay), oid))
+    if status == "Approved":
+        # Approved before it was worked: comp-off follows the minutes now known,
+        # as blueprints/leave.py's approval would have credited them.
+        cursor.execute("SELECT COALESCE(compoff_min_ot_minutes,120) FROM company_settings LIMIT 1")
+        min_row = cursor.fetchone()
+        min_ot = int(min_row[0]) if min_row else 120
+        delta = ((paid_mins if paid_mins >= min_ot else 0)
+                 - (int(old_mins or 0) if int(old_mins or 0) >= min_ot else 0))
+        if delta:
+            cursor.execute("""
+                INSERT INTO compoff_balance (employee_id, earned_minutes, used_minutes) VALUES (%s, %s, 0)
+                ON CONFLICT (employee_id) DO UPDATE SET
+                    earned_minutes = GREATEST(0, compoff_balance.earned_minutes + %s)
+            """, (employee_id, max(0, delta), delta))
     return ot_mins
 
 
