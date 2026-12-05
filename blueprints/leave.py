@@ -1441,7 +1441,7 @@ def _submit_ot_request(emp_id, date_raw, hours_raw, reason_raw):
         db.close()
     invalidate_pending_counts_cache()
     _audit("request_overtime", "overtime_records", str(oid),
-           f"Employee {emp_id} asked for {ot.describe(minutes)} of overtime on {day}")
+           f"Employee {emp_id} asked for {otr.asked(minutes)} on {day}")
     otr.notify_approvers(emp_id, name_row[0] if name_row else "", day, minutes, reason)
     return oid, None
 

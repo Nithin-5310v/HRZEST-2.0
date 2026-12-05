@@ -81,9 +81,12 @@ class TestParseRequest:
 
     def test_hours_and_reason(self):
         from utils.overtime_requests import RequestError
-        for hours in ("", "0", "0.25", "13", "nan", "inf", None):
-            with pytest.raises(RequestError, match="hours"):
+        for hours in ("0", "0.25", "13", "nan", "inf", "two"):
+            with pytest.raises(RequestError, match="Invalid hours"):
                 self._parse("2026-12-06", hours)
+        # no hours (the app before this change sends none): no cap
+        for hours in ("", "  ", None):
+            assert self._parse("2026-12-06", hours)[1] is None
         with pytest.raises(RequestError, match="Missing reason"):
             self._parse("2026-12-06", "2", "   ")
         with pytest.raises(RequestError, match="too long"):
@@ -149,6 +152,32 @@ def test_request_attaches_to_found_overtime_and_caps_it(client, seed_employee, d
     assert resp.status_code == 200
     row = _row(db_engine, EMP, day)
     assert row[2] == 120 and row[3] == 120 and row[4] == 1 and row[5] == "Stayed for the audit"
+
+
+def test_request_without_hours_from_the_older_app(client, seed_employee, db_engine, clean):
+    """The app before this change sends only a date and a reason: accepted,
+    no cap, still Pending -- also on a day the attendance scan already found."""
+    day = datetime.date.today() - datetime.timedelta(days=1)
+    cur = db_engine.cursor()
+    cur.execute("INSERT INTO overtime_records (employee_id, date, shift_end, actual_logout, ot_minutes, ot_pay, "
+                "status) VALUES (%s,%s,'18:00','21:00',180,%s,'Pending')", (EMP, day, _pay(600)))
+    cur.close()
+    headers = {"Authorization": f"Bearer {_token(client, seed_employee)}"}
+    resp = client.post("/api/employee/request_overtime", json={"date": str(day), "reason": "Old app"},
+                       headers=headers)
+    assert resp.status_code == 200, resp.get_json()
+    row = _row(db_engine, EMP, day)
+    assert row[1] == "Pending" and row[2] == 180 and row[3] is None and row[4] == 1
+    ahead = datetime.date.today() + datetime.timedelta(days=3)
+    assert client.post("/api/employee/request_overtime", json={"date": str(ahead), "reason": "Old app, ahead"},
+                       headers=headers).status_code == 200
+    assert _row(db_engine, EMP, ahead)[3] is None
+    cur = db_engine.cursor()
+    cur.execute("SELECT message FROM notifications WHERE recipient_type='admin' AND title='Overtime request' "
+                "ORDER BY id DESC LIMIT 1")
+    msg = cur.fetchone()[0]
+    cur.close()
+    assert "asked for overtime on" in msg and "0m" not in msg
 
 
 def test_second_request_and_decided_day_refused(client, seed_employee, db_engine, clean):

@@ -6,7 +6,12 @@ Pay is for the time actually worked past the shift, and never more than the
 hours asked for: utils/attendance_utils.py's _record_overtime() fills in the
 minutes at check-out, capped at requested_minutes, also after an approval.
 An overtime record the attendance scan found by itself (no request) still
-needs an approval before payroll pays it (blueprints/payroll.py)."""
+needs an approval before payroll pays it (blueprints/payroll.py).
+
+The hours are optional in the API: the mobile app before this change sends
+only a date and a reason. Such a request has no cap -- it is paid for the
+time worked past the shift, once approved -- and the website form and the
+current app always send hours."""
 import datetime
 import html as _html
 import math
@@ -25,7 +30,8 @@ class RequestError(ValueError):
 
 
 def parse_request(date_raw, hours_raw, reason_raw, today):
-    """(date, requested minutes, reason) from the form or JSON values.
+    """(date, requested minutes, reason) from the form or JSON values; the
+    minutes are None when no hours were given (see the module docstring).
     Raises RequestError."""
     reason = " ".join(str(reason_raw or "").split())
     if not reason:
@@ -40,10 +46,13 @@ def parse_request(date_raw, hours_raw, reason_raw, today):
         raise RequestError(f"Date too far back: overtime can be asked for up to {PAST_DAYS} days back.")
     if day > today + datetime.timedelta(days=FUTURE_DAYS):
         raise RequestError(f"Date too far ahead: overtime can be asked for up to {FUTURE_DAYS} days ahead.")
+    hours_txt = "" if hours_raw is None else str(hours_raw).strip()
+    if not hours_txt:
+        return day, None, reason
     try:
-        hours = float(str(hours_raw).strip())
-    except (TypeError, ValueError):
-        raise RequestError("Missing hours: enter how many extra hours, e.g. 2.") from None
+        hours = float(hours_txt)
+    except ValueError:
+        raise RequestError("Invalid hours: enter how many extra hours, e.g. 2.") from None
     if not math.isfinite(hours) or not MIN_HOURS <= hours <= MAX_HOURS:
         raise RequestError(f"Invalid hours: enter between {MIN_HOURS:g} and {MAX_HOURS:g} hours.")
     return day, int(round(hours * 60)), reason
@@ -67,7 +76,7 @@ def submit(cursor, emp_id, day, minutes, reason, encrypt_amount, default_shift_e
         if status != "Pending":
             raise RequestError(f"Already decided: the overtime for {when} is already {str(status).lower()}.")
         found = int(found or 0)
-        if edited_by is None and found > minutes:
+        if minutes is not None and edited_by is None and found > minutes:
             # Paid up to the hours asked for (see the module docstring).
             cursor.execute(
                 "UPDATE overtime_records SET requested_by_employee=1, employee_reason=%s, requested_minutes=%s, "
@@ -108,6 +117,11 @@ def email_html(title, color, greeting, lines, footer):
 </div>"""
 
 
+def asked(minutes):
+    """'2h 0m of overtime', or just 'overtime' for a request without hours."""
+    return f"{ot.describe(minutes)} of overtime" if minutes else "overtime"
+
+
 def notify_approvers(emp_id, emp_name, day, minutes, reason):
     """In-app notice for the admin panel, and an email to the admin-panel
     accounts (Administrator, HR and managers) when mail is set up."""
@@ -117,13 +131,13 @@ def notify_approvers(emp_id, emp_name, day, minutes, reason):
     when = day.strftime("%d %b %Y")
     short = reason if len(reason) <= 120 else reason[:117] + "..."
     _create_notification("admin", "Overtime request",
-                         f"{who} asked for {ot.describe(minutes)} of overtime on {when}: {short}")
+                         f"{who} asked for {asked(minutes)} on {when}: {short}")
     try:
         config = get_email_config()
         if not config:
             return
         body = email_html("Overtime request", "#2563eb", "An employee has asked for overtime.",
-                          [("Employee", who), ("Date", when), ("Hours asked for", ot.describe(minutes)),
+                          [("Employee", who), ("Date", when), ("Hours asked for", ot.describe(minutes) if minutes else "Not given"),
                            ("Reason", reason)],
                           "Open OT & Comp-off in the admin panel to approve or reject it. "
                           "Only approved overtime is paid.")
