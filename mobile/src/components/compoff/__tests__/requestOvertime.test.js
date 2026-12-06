@@ -1,11 +1,12 @@
 // An employee asks for overtime from the Comp-Off screen: a day (a week back
-// to two weeks ahead), the extra hours and a reason. Admin or HR approves it,
-// and only approved overtime is paid (utils/overtime_requests.py).
+// to two weeks ahead), a From-To time and a reason. It goes to their assigned
+// HR; once approved they can check in again for it, and only the time worked
+// inside it is paid (utils/overtime_requests.py, utils/workday.py).
 import React from 'react';
 import { Alert } from 'react-native';
 import { render, fireEvent, waitFor } from '@testing-library/react-native';
 
-import RequestOvertimeCard, { dateOptions } from '../RequestOvertimeCard';
+import RequestOvertimeCard, { dateOptions, fromMinutes, lengthMinutes, toMinutes } from '../RequestOvertimeCard';
 import * as api from '../../../api/client';
 
 jest.mock('../../../store/ThemeContext', () => ({
@@ -29,21 +30,43 @@ describe('dateOptions', () => {
   });
 });
 
+describe('time helpers', () => {
+  it('steps through the day and wraps at midnight', () => {
+    expect(toMinutes('18:30')).toBe(1110);
+    expect(toMinutes('18:30:00')).toBe(1110);
+    expect(toMinutes('')).toBeNull();
+    expect(fromMinutes(1110)).toBe('18:30');
+    expect(fromMinutes(1440 + 30)).toBe('00:30');
+    expect(fromMinutes(-30)).toBe('23:30');
+    expect(lengthMinutes('18:30', '20:30')).toBe(120);
+    expect(lengthMinutes('22:00', '01:00')).toBe(180);
+  });
+});
+
 describe('RequestOvertimeCard', () => {
-  it('sends the day, hours and reason, then refreshes the list', async () => {
-    api.requestOvertime.mockResolvedValue({ data: { ok: true, msg: 'Overtime request sent.' } });
+  it('sends the day, From-To time and reason, then refreshes the list', async () => {
+    api.requestOvertime.mockResolvedValue({ data: { ok: true, msg: 'Overtime request sent to Priya HR (HR01).' } });
     const onSubmitted = jest.fn();
-    const screen = await render(<RequestOvertimeCard onSubmitted={onSubmitted} />);
-    await fireEvent.press(screen.getByLabelText('More hours'));            // 2 h -> 2 h 30 m
-    expect(screen.getByTestId('ot-hours').props.children).toBe('2 h 30 m');
+    const screen = await render(
+      <RequestOvertimeCard approver="Priya HR (HR01)" defaultStart="18:00" defaultEnd="20:00"
+        onSubmitted={onSubmitted} />);
+    expect(screen.getByTestId('ot-start').props.children).toBe('18:00');
+    await fireEvent.press(screen.getByLabelText('To later'));               // 20:00 -> 20:30
+    expect(screen.getByTestId('ot-end').props.children).toBe('20:30');
+    expect(screen.getByTestId('ot-length').props.children.join('')).toBe('2 h 30 m of overtime');
     await fireEvent.changeText(screen.getByTestId('ot-reason'), '  Release night  ');
     await fireEvent.press(screen.getByTestId('ot-submit'));
     await waitFor(() => expect(onSubmitted).toHaveBeenCalled());
-    const [date, hours, reason] = api.requestOvertime.mock.calls[0];
+    const [date, start, end, reason] = api.requestOvertime.mock.calls[0];
     expect(date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-    expect(hours).toBe(2.5);
+    expect([start, end]).toEqual(['18:00', '20:30']);
     expect(reason).toBe('Release night');
-    expect(Alert.alert).toHaveBeenCalledWith('Request sent', 'Overtime request sent.');
+    expect(Alert.alert).toHaveBeenCalledWith('Request sent', 'Overtime request sent to Priya HR (HR01).');
+  });
+
+  it('shows whom the request goes to', async () => {
+    const screen = await render(<RequestOvertimeCard approver="Priya HR (HR01)" />);
+    expect(screen.getByTestId('ot-approver')).toHaveTextContent('Goes to: Priya HR (HR01)');
   });
 
   it('asks for a reason before sending', async () => {
@@ -65,9 +88,13 @@ describe('RequestOvertimeCard', () => {
     expect(Alert.alert.mock.calls[0][1]).toContain('Already requested');
   });
 
-  it('keeps the hours between half an hour and twelve', async () => {
-    const screen = await render(<RequestOvertimeCard />);
-    for (let i = 0; i < 6; i += 1) await fireEvent.press(screen.getByLabelText('Fewer hours'));
-    expect(screen.getByTestId('ot-hours').props.children).toBe('30 m');
+  it('refuses a time shorter than half an hour', async () => {
+    const screen = await render(<RequestOvertimeCard defaultStart="18:00" defaultEnd="20:00" />);
+    for (let i = 0; i < 4; i += 1) await fireEvent.press(screen.getByLabelText('To earlier'));   // 18:00-18:00
+    await fireEvent.changeText(screen.getByTestId('ot-reason'), 'Audit');
+    await fireEvent.press(screen.getByTestId('ot-submit'));
+    expect(api.requestOvertime).not.toHaveBeenCalled();
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Invalid time', 'Invalid time: overtime must be between 0.5 and 12 hours long.');
   });
 });

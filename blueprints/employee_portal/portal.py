@@ -24,6 +24,7 @@ from utils.leave_utils import assign_leave_balances_for_employee
 from utils.tenant_files import resolve_face_photo
 from utils.data_cache import data_cache
 from utils.document_expiry import expiry_status
+from utils import overtime_requests as otr
 from . import _fmt_t, employee_portal_bp
 
 
@@ -375,13 +376,21 @@ def _build_portal_context(emp_id):
     try:
         cursor.execute(
             "SELECT date, shift_end, actual_logout, ot_minutes, ot_pay, status, "
-            "COALESCE(requested_by_employee, 0), employee_reason, requested_minutes, notes "
+            "COALESCE(requested_by_employee, 0), employee_reason, requested_minutes, notes, "
+            "requested_start, requested_end "
             "FROM overtime_records WHERE employee_id=%s AND date >= %s ORDER BY date DESC LIMIT 30",
             (emp_id, today - datetime.timedelta(days=365))
         )
-        my_overtime = cursor.fetchall()
+        my_overtime = [(*r, otr.window_label(r[10], r[11])) for r in cursor.fetchall()]
     except Exception:
         my_overtime = []
+    # The overtime form: whom a request goes to, and a From-To that starts at
+    # the shift's end (blueprints/leave.py request_overtime).
+    try:
+        ot_approver = otr.approver_for(cursor, emp_id)[1]
+        ot_from, ot_to = otr.default_window(cursor, emp_id)
+    except Exception:
+        ot_approver, ot_from, ot_to = "your HR", "", ""
 
     # Salary summary for Earnings tab: the one net-pay calculation, as it
     # will be paid (QA BUG-05). This card used to pay late days in full, fix
@@ -466,6 +475,7 @@ def _build_portal_context(emp_id):
         # The Overtime form's result (blueprints/leave.py request_overtime).
         "ot_form_msg": session.pop("ot_form_msg", None),
         "ot_today": today.isoformat(),
+        "ot_approver": ot_approver, "ot_from": ot_from, "ot_to": ot_to,
         "ot_min_date": (today - datetime.timedelta(days=7)).isoformat(),
         "ot_max_date": (today + datetime.timedelta(days=30)).isoformat(),
         "resigned": request.args.get("resigned") == "1",

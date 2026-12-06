@@ -6,11 +6,9 @@ from database import get_db_connection
 from extensions import app_log, limiter, log_security_event
 from flask import jsonify, request, session
 from utils import punch_integrity as pi
+from utils import workday
 from utils.attendance_utils import (
-    classify_by_worked_minutes,
     classify_login,
-    classify_logout,
-    compute_session_worked_minutes,
     detect_overtime,
     fetch_employee_work_location,
     geofence_check_error,
@@ -141,7 +139,7 @@ def api_employee_checkin():
     current_time = now.time()
 
     cursor.execute(
-        "SELECT login_time, logout_time, status, worked_minutes, last_relogin "
+        "SELECT login_time, logout_time, status, worked_minutes, last_relogin, attendance_type, logout_status "
         "FROM attendance WHERE employee_id=%s AND date=%s",
         (emp_id, today)
     )
@@ -151,6 +149,8 @@ def api_employee_checkin():
     login_status = record[2] if record else None
     worked_mins_stored = (record[3] or 0) if record else 0
     last_relogin_stored = record[4] if record else None
+    type_stored = record[5] if record else None
+    out_stored = record[6] if record else None
     s_start, s_half, s_end, _shift_name = get_employee_shift(emp_id, cursor)
 
     if not login_time:
@@ -165,22 +165,29 @@ def api_employee_checkin():
         return jsonify({"ok": True, "action": "login", "name": employee_name,
                         "status": status, "time": current_time.strftime("%H:%M:%S")})
     elif not logout_time:
-        total_m = compute_session_worked_minutes(current_time, today, login_time, last_relogin_stored, worked_mins_stored)
-        out_status = classify_logout(current_time, s_half, s_end)
-        att_type = classify_by_worked_minutes(login_status, total_m, s_start, s_end)
-        cursor.execute(
-            "UPDATE attendance SET logout_time=%s, logout_status=%s, attendance_type=%s, worked_minutes=%s "
-            "WHERE employee_id=%s AND date=%s",
-            (current_time, out_status, att_type, total_m, emp_id, today)
-        )
+        # utils/workday.py: 15 min past the day's (or approved overtime's)
+        # end, the end is saved instead of this punch.
+        result = workday.close_session(
+            cursor, emp_id, today, now,
+            (login_time, login_status, worked_mins_stored, last_relogin_stored, type_stored, out_stored),
+            (s_start, s_half, s_end))
         db.commit()
         cursor.close()
         db.close()
-        detect_overtime(emp_id, today, current_time)
-        return jsonify({"ok": True, "action": "logout", "name": employee_name,
-                        "status": out_status, "att_type": att_type,
-                        "time": current_time.strftime("%H:%M:%S")})
+        detect_overtime(emp_id, today, result["logout_time"])
+        resp = {"ok": True, "action": "logout", "name": employee_name,
+                "status": result["out_status"], "att_type": result["att_type"],
+                "time": result["logout_time"].strftime("%H:%M:%S")}
+        if result["capped"]:
+            resp["msg"] = workday.capped_note(result)
+        return jsonify(resp)
     else:
+        # After the day's end, only inside approved overtime (utils/workday.py).
+        refusal = workday.relogin_refusal(cursor, emp_id, today, now, login_time, login_status, s_start, s_end)
+        if refusal:
+            cursor.close()
+            db.close()
+            return jsonify({"ok": False, "msg": refusal, "code": "ot_not_approved"}), 403
         cursor.execute(
             "UPDATE attendance SET logout_time=NULL, last_relogin=%s "
             "WHERE employee_id=%s AND date=%s",
@@ -292,7 +299,7 @@ def api_employee_sync_punches():
         punch_date = _pt.date()
         punch_time = _pt.time()
         cur2.execute(
-            "SELECT login_time, logout_time, status, worked_minutes, last_relogin "
+            "SELECT login_time, logout_time, status, worked_minutes, last_relogin, attendance_type, logout_status "
             "FROM attendance WHERE employee_id=%s AND date=%s",
             (emp_id, punch_date)
         )
@@ -302,6 +309,8 @@ def api_employee_sync_punches():
         login_status = rec[2] if rec else None
         worked_mins = (rec[3] or 0) if rec else 0
         last_relogin = rec[4] if rec else None
+        type_stored = rec[5] if rec else None
+        out_stored = rec[6] if rec else None
 
         if not login_time:
             status = classify_login(punch_time, s_start, s_half)
@@ -312,18 +321,14 @@ def api_employee_sync_punches():
             db2.commit()
             results.append({"id": punch.get("id"), "ok": True, "action": "login", "status": status})
         elif not logout_time:
-            total_m = compute_session_worked_minutes(punch_time, punch_date, login_time, last_relogin, worked_mins)
-            out_status = classify_logout(punch_time, s_half, s_end)
-            att_type = classify_by_worked_minutes(login_status, total_m, s_start, s_end)
-            cur2.execute(
-                "UPDATE attendance SET logout_time=%s, logout_status=%s, attendance_type=%s, worked_minutes=%s "
-                "WHERE employee_id=%s AND date=%s",
-                (punch_time, out_status, att_type, total_m, emp_id, punch_date)
-            )
+            result = workday.close_session(
+                cur2, emp_id, punch_date, _pt,
+                (login_time, login_status, worked_mins, last_relogin, type_stored, out_stored),
+                (s_start, s_half, s_end))
             db2.commit()
             # An offline check-out counts for overtime like a live one.
-            detect_overtime(emp_id, punch_date, punch_time)
-            results.append({"id": punch.get("id"), "ok": True, "action": "logout", "status": out_status})
+            detect_overtime(emp_id, punch_date, result["logout_time"])
+            results.append({"id": punch.get("id"), "ok": True, "action": "logout", "status": result["out_status"]})
         else:
             results.append({"id": punch.get("id"), "ok": False, "msg": "Duplicate -- day already complete"})
 
@@ -565,7 +570,7 @@ def api_employee_qr_face_checkin():
     current_time = now.time()
 
     cursor.execute(
-        "SELECT login_time, logout_time, status, worked_minutes, last_relogin "
+        "SELECT login_time, logout_time, status, worked_minutes, last_relogin, attendance_type, logout_status "
         "FROM attendance WHERE employee_id=%s AND date=%s",
         (employee_id, today)
     )
@@ -575,6 +580,8 @@ def api_employee_qr_face_checkin():
     login_status = record[2] if record else None
     worked_mins_stored = (record[3] or 0) if record else 0
     last_relogin_stored = record[4] if record else None
+    type_stored = record[5] if record else None
+    out_stored = record[6] if record else None
     s_start, s_half, s_end, _shift_name = get_employee_shift(employee_id, cursor)
 
     if not login_time:
@@ -589,22 +596,29 @@ def api_employee_qr_face_checkin():
         return jsonify({"ok": True, "action": "login", "name": employee_name,
                         "status": status, "time": current_time.strftime("%H:%M:%S")})
     elif not logout_time:
-        total_m = compute_session_worked_minutes(current_time, today, login_time, last_relogin_stored, worked_mins_stored)
-        out_status = classify_logout(current_time, s_half, s_end)
-        att_type = classify_by_worked_minutes(login_status, total_m, s_start, s_end)
-        cursor.execute(
-            "UPDATE attendance SET logout_time=%s, logout_status=%s, attendance_type=%s, worked_minutes=%s "
-            "WHERE employee_id=%s AND date=%s",
-            (current_time, out_status, att_type, total_m, employee_id, today)
-        )
+        # utils/workday.py: 15 min past the day's (or approved overtime's)
+        # end, the end is saved instead of this punch.
+        result = workday.close_session(
+            cursor, employee_id, today, now,
+            (login_time, login_status, worked_mins_stored, last_relogin_stored, type_stored, out_stored),
+            (s_start, s_half, s_end))
         db.commit()
         cursor.close()
         db.close()
-        detect_overtime(employee_id, today, current_time)
-        return jsonify({"ok": True, "action": "logout", "name": employee_name,
-                        "status": out_status, "att_type": att_type,
-                        "time": current_time.strftime("%H:%M:%S")})
+        detect_overtime(employee_id, today, result["logout_time"])
+        resp = {"ok": True, "action": "logout", "name": employee_name,
+                "status": result["out_status"], "att_type": result["att_type"],
+                "time": result["logout_time"].strftime("%H:%M:%S")}
+        if result["capped"]:
+            resp["msg"] = workday.capped_note(result)
+        return jsonify(resp)
     else:
+        # After the day's end, only inside approved overtime (utils/workday.py).
+        refusal = workday.relogin_refusal(cursor, employee_id, today, now, login_time, login_status, s_start, s_end)
+        if refusal:
+            cursor.close()
+            db.close()
+            return jsonify({"ok": False, "msg": refusal, "code": "ot_not_approved"}), 403
         cursor.execute(
             "UPDATE attendance SET logout_time=NULL, last_relogin=%s "
             "WHERE employee_id=%s AND date=%s",

@@ -126,6 +126,7 @@ else:
         from utils.billing_notices import send_renewal_reminders
         from utils.detections import run_detections
         from utils.privacy_jobs import run_retention_purge
+        from utils.workday import run_auto_logout
         from utils.audit_jobs import emit_anchors, run_full_verification
         from utils.event_retention import run_scheduled as run_security_events_retention
         from utils.firewall_events import purge_old_events as purge_firewall_events
@@ -221,6 +222,17 @@ else:
                 trigger="cron",
                 minute=f"*/{int(_os.environ.get('DETECTIONS_INTERVAL_MINUTES', '5'))}",
                 id="security_detections",
+                replace_existing=True,
+                max_instances=1,
+                coalesce=True,
+            )
+            # Automatic check-out 15 minutes after an employee's working day
+            # (or approved overtime) ends, saving that end (utils/workday.py).
+            _scheduler.add_job(
+                func=_scheduled_job("auto_logout", run_auto_logout),
+                trigger="cron",
+                minute=f"*/{int(_os.environ.get('AUTO_LOGOUT_INTERVAL_MINUTES', '5'))}",
+                id="auto_logout",
                 replace_existing=True,
                 max_instances=1,
                 coalesce=True,

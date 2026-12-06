@@ -7,6 +7,7 @@ instance. Set them in .env.test or export before running:
 
     DB_HOST=localhost DB_USER=postgres DB_PASS=secret pytest tests/
 """
+import datetime
 import os
 import time
 import pytest
@@ -261,6 +262,18 @@ def patch_package(monkeypatch, package, name, value, raising=True):
             found = True
     if raising and not found:
         raise AttributeError(f"no module in {package} holds {name!r}")
+
+
+@pytest.fixture
+def working_hours(mocker):
+    """The punch routes' clock at 12:00 today (company time): checking in
+    again after the working day needs approved overtime (utils/workday.py),
+    so a test of the re-login itself must not depend on when the suite runs."""
+    import pytz
+    noon = datetime.datetime.now(pytz.timezone("Asia/Kolkata")).replace(hour=12, minute=0, second=0, microsecond=0)
+    mocker.patch("blueprints.attendance.company_now", return_value=noon)
+    mock_package(mocker, "blueprints.employee_portal", "company_now", return_value=noon)
+    return noon
 
 
 def mock_package(mocker, package, name, *args, **kwargs):
