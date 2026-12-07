@@ -196,6 +196,11 @@ EVENT_TYPE = {
         "Normal on its own; suspicious right after failures, or from an address this admin has never used.",
         ["Failures from the same source just before?", "Has this admin signed in from this address before (Lookup)?"],
         ["If unexpected, revoke the session and reset the password."]),
+    "auth.employee_login_success": _b(
+        "An employee signed in to the mobile app with their password and the emailed code.",
+        "Normal on its own; suspicious right after failures, or from an address this employee has never used.",
+        ["Failures from the same source just before?", "Has this employee signed in from this address before (Lookup)?"],
+        ["If unexpected, ask the employee, then reset their password."]),
     "tenant.session_mismatch": FAMILY["access"],
     "waf.sqli_blocked": _b(
         "A request containing SQL injection was blocked.",
