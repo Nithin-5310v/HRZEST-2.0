@@ -264,22 +264,20 @@
         fetch('/api/settings/2fa/lock', { method: 'POST' }).catch(function() {});
       };
 
+      // A first-time link asks for the code emailed to the account before
+      // the QR (static/js/totp-setup.js).
       window.initEmail2faGate = function() {
-        fetch('/api/settings/2fa/setup')
-          .then(function(r) { return r.json(); })
-          .then(function(d) {
-            if (!d.ok) return;
-            if (d.already_enabled) {
-              document.getElementById('email-2fa-verify').classList.remove('u-d-none');
-              document.getElementById('email-2fa-enroll').classList.add('u-d-none');
-            } else {
-              document.getElementById('email-2fa-qr').src = d.qr_code;
-              document.getElementById('email-2fa-secret').textContent = d.secret;
-              document.getElementById('email-2fa-enroll').classList.remove('u-d-none');
-              document.getElementById('email-2fa-verify').classList.add('u-d-none');
-            }
-          })
-          .catch(function() {});
+        hzTotpSetup('/api/settings/2fa/setup', document.getElementById('email-2fa-emailcode'), function(d) {
+          if (d.already_enabled) {
+            document.getElementById('email-2fa-verify').classList.remove('u-d-none');
+            document.getElementById('email-2fa-enroll').classList.add('u-d-none');
+          } else {
+            document.getElementById('email-2fa-qr').src = d.qr_code;
+            document.getElementById('email-2fa-secret').textContent = d.secret;
+            document.getElementById('email-2fa-enroll').classList.remove('u-d-none');
+            document.getElementById('email-2fa-verify').classList.add('u-d-none');
+          }
+        });
       };
 
       window.confirmEmail2faEnroll = function() {

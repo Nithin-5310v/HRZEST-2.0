@@ -141,10 +141,9 @@ class TestEmailSettingsRoutes:
         resp = client.get("/api/settings/email")
         assert resp.status_code in (302, 401)
 
-    def test_2fa_setup_returns_qr_when_not_enrolled(self, client, seed_admin, db_engine):
+    def test_2fa_setup_returns_qr_when_not_enrolled(self, client, seed_admin, db_engine, totp_setup):
         _admin_session(client, seed_admin["username"])
-        resp = client.get("/api/settings/2fa/setup")
-        data = resp.get_json()
+        data = totp_setup(client)
         assert data["ok"] is True
         assert data["already_enabled"] is False
         assert data["qr_code"].startswith("data:image/png;base64,")
@@ -160,9 +159,9 @@ class TestEmailSettingsRoutes:
         resp = client.get("/api/settings/2fa/setup")
         assert resp.get_json() == {"ok": True, "already_enabled": True}
 
-    def test_enable_with_wrong_code_rejected(self, client, seed_admin, db_engine):
+    def test_enable_with_wrong_code_rejected(self, client, seed_admin, db_engine, totp_setup):
         _admin_session(client, seed_admin["username"])
-        client.get("/api/settings/2fa/setup")
+        totp_setup(client)
         resp = client.post("/api/settings/2fa/enable", json={"code": "000000"})
         assert resp.status_code == 400
         cur = db_engine.cursor()
@@ -171,9 +170,9 @@ class TestEmailSettingsRoutes:
         db_engine.commit()
         cur.close()
 
-    def test_enable_with_correct_code_succeeds(self, client, seed_admin, db_engine):
+    def test_enable_with_correct_code_succeeds(self, client, seed_admin, db_engine, totp_setup):
         _admin_session(client, seed_admin["username"])
-        setup = client.get("/api/settings/2fa/setup").get_json()
+        setup = totp_setup(client)
         code = pyotp.TOTP(setup["secret"]).now()
         resp = client.post("/api/settings/2fa/enable", json={"code": code})
         assert resp.get_json()["ok"] is True
@@ -185,14 +184,15 @@ class TestEmailSettingsRoutes:
         db_engine.commit()
         cur.close()
 
-    def test_enable_unlocks_immediately_without_separate_verify_call(self, client, seed_admin, seeded_email_config, db_engine):
+    def test_enable_unlocks_immediately_without_separate_verify_call(self, client, seed_admin, seeded_email_config, db_engine,
+                                                                     totp_setup):
         # Regression test: confirming enrollment must itself open the 2FA
         # step-up session. Previously it didn't, so the very next request
         # (fetching the SMTP config right after enabling) 403'd and the
         # frontend fell back to re-showing the enrollment screen — which
         # looked exactly like the entered code kept being rejected.
         _admin_session(client, seed_admin["username"])
-        setup = client.get("/api/settings/2fa/setup").get_json()
+        setup = totp_setup(client)
         code = pyotp.TOTP(setup["secret"]).now()
         enable_resp = client.post("/api/settings/2fa/enable", json={"code": code})
         assert enable_resp.get_json()["ok"] is True
@@ -213,7 +213,8 @@ class TestEmailSettingsRoutes:
         assert resp.status_code == 401
         assert resp.get_json()["ok"] is False
 
-    def test_reset_with_correct_password_issues_fresh_secret(self, client, enrolled_admin, seed_admin, db_engine):
+    def test_reset_with_correct_password_issues_fresh_secret(self, client, enrolled_admin, seed_admin, db_engine,
+                                                             totp_setup):
         username, old_secret = enrolled_admin
         _admin_session(client, username)
         resp = client.post("/api/settings/2fa/reset", json={"password": seed_admin["password"]})
@@ -226,7 +227,7 @@ class TestEmailSettingsRoutes:
         assert secret_enc is None
         assert enabled == 0
 
-        setup = client.get("/api/settings/2fa/setup").get_json()
+        setup = totp_setup(client)
         assert setup["already_enabled"] is False
         assert setup["secret"] != old_secret
 

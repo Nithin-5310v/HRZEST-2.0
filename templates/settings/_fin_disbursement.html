@@ -22,6 +22,24 @@
                   <button type="button" class="btn-submit" data-on-click="payoutStart2fa()">Continue</button>
                 </div>
 
+                {# Linking an authenticator starts with a code emailed to the account
+                   (static/js/totp-setup.js); the QR below comes after it. #}
+                <div id="payout-2fa-emailcode" hidden>
+                  <div data-totp-email="before" hidden>
+                    <div class="u-fs-13 u-c-64748b u-mb-10">No authenticator app is linked to your account yet. To link one, we'll first email a 6-digit code to <b data-totp-email="sent-to"></b>.</div>
+                    <button type="button" class="btn-submit" data-totp-email="send">Email me a code</button>
+                  </div>
+                  <div data-totp-email="after" hidden>
+                    <div class="u-fs-13 u-c-64748b u-mb-10">To link an authenticator app, enter the 6-digit code we emailed to <b data-totp-email="sent-to"></b>.</div>
+                    <div class="u-d-flex u-gap-8">
+                      <input class="u-p-9-12 u-bd-1d5-solid-e2e8f0 u-br-9 u-fs-14 u-ff-monospace" type="text" data-totp-email="code" placeholder="6-digit code" maxlength="6" inputmode="numeric" autocomplete="one-time-code" />
+                      <button type="button" class="btn-submit" data-totp-email="submit">Continue</button>
+                    </div>
+                    <div class="u-mt-10"><a href="#" class="u-fs-11 u-c-94a3b8" data-totp-email="resend">Send a new code</a></div>
+                  </div>
+                  <div class="u-fs-12 u-c-dc2626 u-mt-6" data-totp-email="err" hidden></div>
+                </div>
+
                 {# Step 1a: first time ever -- no TOTP enrolled yet, show the QR code to scan #}
                 <div id="payout-2fa-enroll" class="u-d-none">
                   <p class="u-fs-13 u-c-64748b u-mb-10">No authenticator app is linked to your admin account yet. Scan this QR code with an authenticator app (Google Authenticator, Authy, etc.), then enter the 6-digit code it shows to confirm.</p>
@@ -139,6 +157,7 @@
                 document.getElementById('payout-2fa-start').classList.remove('u-d-none');
                 document.getElementById('payout-2fa-enroll').classList.add('u-d-none');
                 document.getElementById('payout-2fa-verify').classList.add('u-d-none');
+                document.getElementById('payout-2fa-emailcode').hidden = true;
                 document.getElementById('payout-account-number').value = '';
                 fetch('{{ tpath("/api/payout/lock") }}', { method: 'POST' }).catch(function() {});
               }
@@ -149,11 +168,13 @@
               // branch to the QR-enrollment view or the plain code-entry
               // view accordingly. Reuses the existing setup endpoint as-is
               // rather than duplicating it -- see blueprints/disbursement.py's
-              // api_payout_2fa_enable() docstring for why.
+              // api_payout_2fa_enable() docstring for why. A first-time
+              // link asks for the emailed code before the QR
+              // (static/js/totp-setup.js), sent at once: "Continue" was
+              // the request for it.
               function payoutStart2fa() {
-                fetch('{{ tpath("/api/settings/2fa/setup") }}').then(function(r){ return r.json(); }).then(function(d){
-                  if (!d.ok) return;
-                  document.getElementById('payout-2fa-start').classList.add('u-d-none');
+                document.getElementById('payout-2fa-start').classList.add('u-d-none');
+                hzTotpSetup('{{ tpath("/api/settings/2fa/setup") }}', document.getElementById('payout-2fa-emailcode'), function(d){
                   if (d.already_enabled) {
                     document.getElementById('payout-2fa-verify').classList.remove('u-d-none');
                   } else {
@@ -161,7 +182,7 @@
                     document.getElementById('payout-2fa-secret').textContent = d.secret;
                     document.getElementById('payout-2fa-enroll').classList.remove('u-d-none');
                   }
-                });
+                }, { send: true });
               }
               function payoutConfirmEnroll() {
                 var code = document.getElementById('payout-2fa-enroll-code').value.trim();

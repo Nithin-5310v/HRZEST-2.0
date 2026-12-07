@@ -35,7 +35,7 @@ from utils.helpers import (
 )
 from utils.email_utils import get_email_config, send_email_smtp, send_email_async, notify_if_new_login_ip
 from utils.session_risk import end_session_server_side, ensure_session_id
-from utils.totp import verify_totp_code, send_mfa_login_email, mark_totp_enabled
+from utils.totp import TOTP_LOCKED_MSG, mark_totp_enabled, send_mfa_login_email, totp_locked, verify_totp_code
 from utils.face_utils import verify_uploaded_face
 from utils.data_cache import data_cache
 from utils.webauthn_utils import (
@@ -2017,6 +2017,8 @@ def step_up_mfa():
 
     if request.method == "POST":
         totp_code = request.form.get("totp_code", "").strip()
+        if totp_locked(username):
+            return render_template("step_up_mfa.html", error=TOTP_LOCKED_MSG)
         # require_enabled=True: a secret that was generated but never
         # confirmed (enrollment abandoned) must not satisfy a step-up.
         valid = verify_totp_code(username, totp_code, require_enabled=True)

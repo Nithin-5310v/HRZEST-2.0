@@ -712,6 +712,9 @@ def _run_column_migrations(cursor, db):
         "ALTER TABLE employees ADD COLUMN IF NOT EXISTS reset_token_expiry TIMESTAMP DEFAULT NULL",
         "ALTER TABLE admin_users ADD COLUMN IF NOT EXISTS totp_secret VARCHAR(255) DEFAULT NULL",
         "ALTER TABLE admin_users ADD COLUMN IF NOT EXISTS totp_enabled SMALLINT NOT NULL DEFAULT 0",
+        # The last 30-second step an authenticator code was accepted for, so
+        # each code works once (utils/totp.py's _claim_step).
+        "ALTER TABLE admin_users ADD COLUMN IF NOT EXISTS totp_last_step BIGINT DEFAULT NULL",
         # Lets an admin terminate/reactivate an HR account (or any admin_users
         # row) without deleting it -- login history and the row itself stay
         # intact. Existing accounts default active (1), so this is a no-op
