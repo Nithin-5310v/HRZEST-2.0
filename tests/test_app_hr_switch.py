@@ -90,6 +90,21 @@ class TestSwitchToMyEmployeeView:
         # The HR token stays valid, so the app can switch back.
         assert client.get("/api/admin/profile", headers=_bearer(hr_token)).status_code == 200
 
+    def test_employee_token_is_as_verified_as_the_hr_one(self, client, db_engine, hr_employee, monkeypatch):
+        import hashlib
+        monkeypatch.setitem(flask_app.config, "MANDATORY_LOGIN_MFA", True)
+        sent = []
+        monkeypatch.setattr("blueprints.core.send_mfa_login_email", lambda *a, **k: sent.append(a))
+        body = _signin(client, hr_employee["employee_id"], hr_employee["password"]).get_json()
+        hr_token = client.post("/api/login/verify", json={"challenge_id": body["challenge_id"],
+                                                          "otp_code": sent[0][4]}).get_json()["token"]
+        emp_token = client.post("/api/hr/my_employee_session", headers=_bearer(hr_token)).get_json()["token"]
+        cur = db_engine.cursor()
+        cur.execute("SELECT mfa_verified FROM api_tokens WHERE token=%s",
+                    (hashlib.sha256(emp_token.encode()).hexdigest(),))
+        assert cur.fetchone()[0] == 1
+        cur.close()
+
     def test_owner_admin_without_a_profile_is_told_to_make_one(self, client, seed_admin):
         admin_token = _signin(client, seed_admin["username"], seed_admin["password"]).get_json()["token"]
         resp = client.post("/api/hr/my_employee_session", headers=_bearer(admin_token))

@@ -136,7 +136,8 @@ export const requestPasswordReset = (email) =>
 export const adminLogin = (username, password) =>
   client.post('/api/login', { username, password });
 
-// Step 2: exchange the challenge_id + emailed code for the Bearer token.
+// Step 2: exchange the challenge_id + emailed code for the Bearer token --
+// admin and employee sign-ins alike; the answer says which ("account").
 export const verifyAdminLogin = (challenge_id, otp_code) =>
   client.post('/api/login/verify', { challenge_id, otp_code });
 
