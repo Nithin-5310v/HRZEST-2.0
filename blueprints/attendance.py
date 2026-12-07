@@ -25,7 +25,7 @@ from utils.auth import (
 from utils.helpers import (
     tpath, get_auth_config, allowed_checkin_combos, get_company_settings, _safe_redirect, _safe_referrer_redirect,
     co_scope_column, hr_scope_column, hr_scope_denied, decrypt_pii, get_pending_action_counts,
-    company_today, company_now, invalidate_settings_cache, int_param, audit_read, _audit,
+    company_today, company_now, invalidate_settings_cache, int_param, audit_read, _audit, own_record_denied,
 )
 from utils.email_utils import get_email_config, send_email_smtp
 from utils.attendance_utils import (
@@ -140,12 +140,14 @@ def today_late():
 
 @attendance_bp.route("/shifts", methods=["GET"])
 @admin_required
+@require_access("attendance")
 def shifts():
     return redirect(tpath("/settings?tab=shifts"))
 
 
 @attendance_bp.route("/add_shift", methods=["POST"])
 @admin_required
+@require_access("attendance", "edit")
 def add_shift():
     name = (request.form.get("shift_name") or request.form.get("name", "")).strip()
     start = request.form.get("start_time", "").strip()
@@ -183,6 +185,7 @@ def add_shift():
 
 @attendance_bp.route("/delete_shift/<int:sid>", methods=["POST"])
 @admin_required
+@require_access("attendance", "edit")
 def delete_shift(sid):
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
@@ -198,6 +201,7 @@ def delete_shift(sid):
 
 @attendance_bp.route("/edit_shift/<int:sid>", methods=["POST"])
 @admin_required
+@require_access("attendance", "edit")
 def edit_shift(sid):
     name = (request.form.get("shift_name") or request.form.get("name", "")).strip()
     start = request.form.get("start_time", "").strip()
@@ -220,6 +224,7 @@ def edit_shift(sid):
 
 @attendance_bp.route("/bulk_assign_shift", methods=["POST"])
 @admin_required
+@require_access("attendance", "edit")
 def bulk_assign_shift():
     shift_id = request.form.get("shift_id", "").strip()
     emp_ids = request.form.getlist("emp_ids")
@@ -247,6 +252,7 @@ def bulk_assign_shift():
 
 @attendance_bp.route("/update_default_shift", methods=["POST"])
 @admin_required
+@require_access("attendance", "edit")
 def update_default_shift():
     start = request.form.get("shift_start", "").strip()
     half = request.form.get("shift_half", "").strip()
@@ -268,6 +274,7 @@ def update_default_shift():
 
 @attendance_bp.route("/assign_shift", methods=["POST"])
 @admin_required
+@require_access("attendance", "edit")
 def assign_shift():
     emp_id = request.form.get("emp_id", "").strip()
     shift_id = request.form.get("shift_id", "").strip()
@@ -319,12 +326,14 @@ def api_breaks():
 
 @attendance_bp.route("/break_config")
 @admin_required
+@require_access("attendance")
 def view_break_config():
     return redirect(tpath("/settings?tab=shifts"))
 
 
 @attendance_bp.route("/add_break", methods=["POST"])
 @admin_required
+@require_access("attendance", "edit")
 def add_break():
     name = request.form.get("break_name", "").strip()
     btime = request.form.get("break_time", "").strip()
@@ -357,6 +366,7 @@ def add_break():
 
 @attendance_bp.route("/update_break/<int:bid>", methods=["POST"])
 @admin_required
+@require_access("attendance", "edit")
 def update_break(bid):
     name = request.form.get("break_name", "").strip()
     btime = request.form.get("break_time", "").strip()
@@ -389,6 +399,7 @@ def update_break(bid):
 
 @attendance_bp.route("/delete_break/<int:bid>", methods=["POST"])
 @admin_required
+@require_access("attendance", "edit")
 def delete_break(bid):
     dest = _safe_redirect(request.form.get("redirect") or "", "/employees?tab=schedule")
     db = get_db_connection()
@@ -496,6 +507,7 @@ def monthly_report():
 
 @attendance_bp.route("/employee_attendance_detail/<emp_id>/<int:year>/<int:month>")
 @admin_required
+@require_access("attendance")
 def employee_attendance_detail(emp_id, year, month):
     if hr_scope_denied(emp_id):
         return "Employee not found", 404
@@ -776,6 +788,7 @@ def correct_attendance_bulk():
 
 @attendance_bp.route("/bulk_mark_attendance", methods=["GET", "POST"])
 @admin_required
+@require_access("attendance", "edit")
 def bulk_mark_attendance():
     today = company_today()
 
@@ -795,7 +808,9 @@ def bulk_mark_attendance():
         cursor = db.cursor(buffered=True)
         _hr, _hr_args = hr_scope_column()
         cursor.execute(f"SELECT employee_id FROM employees WHERE is_active=1 {_hr}", _hr_args)  # nosec B608
-        emp_ids = [r[0] for r in cursor.fetchall()]
+        # Attendance decides pay: nobody below the owner marks their own,
+        # the same rule as correct_attendance() above.
+        emp_ids = [r[0] for r in cursor.fetchall() if not own_record_denied(r[0])]
 
         rows = []
         for eid in emp_ids:
@@ -1019,6 +1034,7 @@ def _audit_manual_marks(cursor, date_obj, rows, existing):
 
 @attendance_bp.route("/api/bulk_mark_attendance", methods=["GET", "POST"])
 @api_required
+@api_require_access("attendance", "edit")
 def api_bulk_mark_attendance():
     today = company_today()
     if request.method == "POST":
@@ -1041,7 +1057,8 @@ def api_bulk_mark_attendance():
             cursor.execute("SELECT employee_id FROM employees WHERE is_active=1 AND assigned_hr_username=%s", (_hr_user,))
         else:
             cursor.execute("SELECT employee_id FROM employees WHERE is_active=1")
-        allowed_ids = {row[0] for row in cursor.fetchall()}
+        # ... and never the caller's own record (own_record_denied).
+        allowed_ids = {row[0] for row in cursor.fetchall() if not own_record_denied(row[0])}
         rows = []
         for r in records:
             eid = r.get("emp_id") or r.get("employee_id")
@@ -1667,6 +1684,7 @@ def api_attendance_challenge():
 
 @attendance_bp.route("/api/admin/attendance/flagged", methods=["GET"])
 @admin_required
+@require_access("attendance")
 @data_cache("attendance")
 def api_admin_flagged_punches():
     """Punch attempts that tripped an integrity rule (flags set) or were
@@ -1869,6 +1887,7 @@ def api_checkin():
 
 @attendance_bp.route("/api/shifts", methods=["GET"])
 @api_required
+@api_require_access("attendance")
 @data_cache("attendance")
 def api_shifts_get():
     db = get_db_connection()

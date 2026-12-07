@@ -68,6 +68,7 @@ def admin_tools():
 
 @admin_views_bp.route("/api/org_chart_data")
 @admin_required
+@require_access("employees")
 @data_cache("admin_views")
 def api_org_chart_data():
     dept_filter = request.args.get("dept", "")

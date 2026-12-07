@@ -1503,6 +1503,7 @@ def api_payslip_emails():
 
 @payroll_bp.route("/admin_payslips")
 @admin_required
+@require_access("payroll")
 @limiter.limit("10 per minute")
 def admin_payslips():
     db = get_db_connection()

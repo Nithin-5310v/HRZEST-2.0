@@ -310,6 +310,7 @@ def api_delete_employee(emp_id):
 
 @employees_bp.route("/api/org_chart", methods=["GET"])
 @api_required
+@api_require_access("employees")
 @data_cache("employees")
 def api_org_chart():
     """Bearer-token twin of blueprints/admin_views.py's api_org_chart_data()

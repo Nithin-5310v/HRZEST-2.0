@@ -111,6 +111,7 @@ from .scoping import (  # noqa: E402,F401
     manager_scope_column,
     manager_scope_denied,
     manager_scope_subquery,
+    own_record_denied,
 )
 from .notifications import (  # noqa: E402,F401
     _pending_counts_cache,
