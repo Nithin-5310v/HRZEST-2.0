@@ -231,8 +231,10 @@
                 <div class="u-fw-600">{{ r[2] }}</div>
                 <div class="u-fs-11 u-c-94a3b8">{{ r[1] }}</div>
                 {% if r[10] %}
+                {% set req = ot_req_info.get(r[0], {}) %}
                 <span class="ot-req-tag"><i class="ti ti-hand-finger"></i> Requested by employee</span>
                 {% if r[11] %}<div class="ot-req-reason">“{{ r[11] }}”</div>{% endif %}
+                {% if req.approver %}<div class="ot-req-asked">Goes to: {{ req.approver }}</div>{% endif %}
                 {% endif %}
               </td>
               <td class="u-ws-nowrap">{{ r[3].strftime('%d %b %Y') if r[3] else '—' }}</td>
@@ -245,7 +247,8 @@
               </td>
               <td class="u-fw-700 u-c-1e293b">
                 {% if ot_h > 0 %}{{ ot_h }}h {% endif %}{{ ot_m }}m
-                {% if r[12] %}<span class="ot-req-asked">asked {{ describe_ot(r[12]) }}</span>{% endif %}
+                {% if r[10] and ot_req_info.get(r[0], {}).window %}<span class="ot-req-asked">asked {{ ot_req_info[r[0]].window }}</span>
+                {% elif r[12] %}<span class="ot-req-asked">asked {{ describe_ot(r[12]) }}</span>{% endif %}
               </td>
               <td class="u-fw-700 u-c-16a34a">₹{{ "%.2f"|format(r[7]|float) }}</td>
               <td>
@@ -260,7 +263,9 @@
               <td><span class="badge badge-{{ r[8]|lower }}">{{ r[8] }}</span></td>
               <td>
                 <div class="u-d-flex u-gap-6 u-fxw-wrap u-ai-center">
-                {% if r[8] == 'Pending' %}
+                {% if r[8] == 'Pending' and r[10] and not ot_req_info.get(r[0], {}).get('can_decide', True) %}
+                  <span class="u-fs-12 u-c-94a3b8">Waiting for {{ ot_req_info[r[0]].approver }}</span>
+                {% elif r[8] == 'Pending' %}
                   <form class="u-d-inline" action="{{ tpath('/overtime_action/' ~ r[0]) }}" method="POST">
                     <input type="hidden" name="action" value="approve"/>
                     <button type="submit" class="btn btn-sm btn-approve"><i class="ti ti-check"></i> Approve</button>

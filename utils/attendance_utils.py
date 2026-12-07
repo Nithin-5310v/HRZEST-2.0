@@ -130,7 +130,9 @@ def classify_logout(punch_time, s_half, s_end):
 
 def classify_by_worked_minutes(login_status, total_minutes, s_start, s_end, min_half_minutes=None):
     """Day type at check-out, from the minutes worked:
-    75% of the shift or more -> Full Day (Late - Full Day after a late login);
+    75% of the shift or more -> Full Day (Late - Full Day after a late login,
+    unless the whole shift length was worked: owner's rule 2026-12-05, a
+    late comer who stays the full hours is paid in full; utils/workday.py);
     at least min_half_minutes (company setting half_day_min_hours, default
     3 h) -> Half Day; less -> Absent."""
     # Any fixed day will do: only the clock times matter (IST has no DST).
@@ -143,7 +145,9 @@ def classify_by_worked_minutes(login_status, total_minutes, s_start, s_end, min_
     if min_half_minutes is None:
         min_half_minutes = cfg.half_day_min_minutes()
     if total_minutes >= shift_mins * 0.75:
-        return "Late - Full Day" if login_status == "Late Login" else "Full Day"
+        if login_status == "Late Login" and total_minutes < shift_mins:
+            return "Late - Full Day"
+        return "Full Day"
     if total_minutes >= min_half_minutes:
         return "Half Day"
     return "Absent"
@@ -208,11 +212,15 @@ def _as_time(value):
 
 
 def _record_overtime(cursor, employee_id, date, logout_time, rules):
-    """The day's overtime by the company's rules (utils/overtime.py), saved
-    on the caller's cursor (caller commits). An employee's request
-    (utils/overtime_requests.py) caps the minutes at the hours asked for, and
-    an approved request still gets the minutes worked filled in. A record an
-    admin has edited, or any other decided record, is left as it is.
+    """The day's overtime, saved on the caller's cursor (caller commits).
+
+    An employee's own request (utils/overtime_requests.py) is paid for the
+    time worked inside the window it asked for -- From-To, or from the day's
+    end for the hours asked (utils/workday.py) -- with no company minimum:
+    the approver agreed to that time. Without a request, the company's rules
+    (utils/overtime.py) find it, and it waits for an approval as before. A
+    record an admin has edited, or any other decided record, is left as it
+    is; an approved request still gets the minutes worked filled in.
     -> OT minutes found (0 when the day has none)."""
     from utils import overtime as ot
     logout_t = _as_time(logout_time)
@@ -221,26 +229,29 @@ def _record_overtime(cursor, employee_id, date, logout_time, rules):
     shift_start, shift_end = ot.employee_shift(cursor, employee_id)
     if shift_end is None:
         return 0
-    cursor.execute("SELECT worked_minutes, login_time FROM attendance WHERE employee_id=%s AND date=%s",
-                   (employee_id, date))
+    cursor.execute("SELECT worked_minutes, login_time, status, last_relogin FROM attendance "
+                   "WHERE employee_id=%s AND date=%s", (employee_id, date))
     row = cursor.fetchone()
-    worked = row[0] if row and row[0] else None
-    if worked is None and row and row[1] is not None:
-        # No worked minutes kept (a time typed in by hand, an older row,
-        # stored as 0): the span from check-in to this check-out.
-        login_t = _as_time(row[1])
-        span = (logout_t.hour * 60 + logout_t.minute) - (login_t.hour * 60 + login_t.minute) if login_t else 0
-        worked = span if span > 0 else None
-    ot_mins = ot.overtime_minutes(logout_t, shift_start, shift_end, worked, rules["min_minutes"])
-    if not ot_mins:
-        return 0
     cursor.execute(
-        "SELECT id, status, edited_by, COALESCE(requested_by_employee, 0), requested_minutes, ot_minutes "
+        "SELECT id, status, edited_by, COALESCE(requested_by_employee, 0), requested_minutes, ot_minutes, "
+        "requested_start, requested_end "
         "FROM overtime_records WHERE employee_id=%s AND date=%s FOR UPDATE", (employee_id, date))
     existing = cursor.fetchone()
-    paid_mins = ot_mins
-    if existing and existing[4]:
-        paid_mins = min(ot_mins, int(existing[4]))      # never more than the hours asked for
+    if existing and existing[3]:
+        paid_mins = _requested_overtime_minutes(date, logout_t, row, existing, shift_start, shift_end)
+        ot_mins = paid_mins
+    else:
+        worked = row[0] if row and row[0] else None
+        if worked is None and row and row[1] is not None:
+            # No worked minutes kept (a time typed in by hand, an older row,
+            # stored as 0): the span from check-in to this check-out.
+            login_t = _as_time(row[1])
+            span = (logout_t.hour * 60 + logout_t.minute) - (login_t.hour * 60 + login_t.minute) if login_t else 0
+            worked = span if span > 0 else None
+        ot_mins = ot.overtime_minutes(logout_t, shift_start, shift_end, worked, rules["min_minutes"])
+        if not ot_mins:
+            return 0
+        paid_mins = ot_mins
     ot_pay = ot.overtime_pay(ot.salary_per_day(cursor, employee_id), ot.shift_minutes(shift_start, shift_end),
                              paid_mins, rules["multiplier"])
     if not existing:
@@ -251,7 +262,7 @@ def _record_overtime(cursor, employee_id, date, logout_time, rules):
             ON CONFLICT (employee_id, date) DO NOTHING
         """, (employee_id, date, shift_end, logout_t, ot_mins, encrypt_amount(ot_pay)))
         return ot_mins
-    oid, status, edited_by, by_employee, _requested, old_mins = existing
+    oid, status, edited_by, by_employee, _requested, old_mins = existing[:6]
     if edited_by is not None or not (status == "Pending" or (status == "Approved" and by_employee)):
         return ot_mins
     cursor.execute("UPDATE overtime_records SET actual_logout=%s, ot_minutes=%s, ot_pay=%s WHERE id=%s",
@@ -271,6 +282,31 @@ def _record_overtime(cursor, employee_id, date, logout_time, rules):
                     earned_minutes = GREATEST(0, compoff_balance.earned_minutes + %s)
             """, (employee_id, max(0, delta), delta))
     return ot_mins
+
+
+def _requested_overtime_minutes(date, logout_t, att_row, ot_row, shift_start, shift_end):
+    """Minutes worked inside a requested window (utils/workday.py): from the
+    day's end -- or the overtime check-in, when there was one -- to the
+    check-out, clipped to the window."""
+    from utils import overtime as ot
+    from utils import workday
+    login_t = workday._time(att_row[1]) if att_row else None
+    login_status = att_row[2] if att_row else None
+    end = workday.day_end(date, login_t, login_status, shift_start, shift_end)
+    window = workday.request_window(date, ot_row[6], ot_row[7], ot_row[4], ot_row[3], end, shift_start, shift_end)
+    if not window:
+        return 0
+    logout_dt = datetime.datetime.combine(date, logout_t)
+    if login_t is not None and logout_dt < datetime.datetime.combine(date, login_t):
+        logout_dt += datetime.timedelta(days=1)       # an overnight shift's check-out
+    worked_from = end
+    relogin = workday._time(att_row[3]) if att_row else None
+    if relogin is not None:
+        relogin_dt = datetime.datetime.combine(date, relogin)
+        if relogin_dt >= end or relogin_dt >= window[0] - datetime.timedelta(minutes=workday.OT_EARLY_CHECKIN_MIN):
+            worked_from = relogin_dt
+    start, finish = max(worked_from, window[0]), min(logout_dt, window[1])
+    return min(max(0, int((finish - start).total_seconds() // 60)), ot.MAX_OT_MINUTES)
 
 
 def detect_overtime(employee_id, date, logout_time):

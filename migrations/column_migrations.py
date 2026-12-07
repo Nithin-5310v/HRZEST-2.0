@@ -34,6 +34,7 @@ def _run_schema_migrations(cursor, db):
     _run_employee_id_cascade_migration(cursor, db)
     _run_overtime_rules_migration(cursor, db)
     _run_early_logout_pay_migration(cursor, db)
+    _run_ot_window_migration(cursor, db)
     _run_payslip_emails_migration(cursor, db)
 
 
@@ -121,6 +122,21 @@ def _run_early_logout_pay_migration(cursor, db):
     except Exception as exc:
         db.rollback()
         app_log.warning("Migration 'early_logout_pay' failed: %s", exc, exc_info=True)
+
+
+def _run_ot_window_migration(cursor, db):
+    """Overtime From-To requests and the automatic check-out (owner's rules,
+    2026-12-05; see utils/workday.py): the window an employee asks for, and
+    a flag on a check-out the system made (the day's end was saved)."""
+    try:
+        cursor.execute("ALTER TABLE overtime_records ADD COLUMN IF NOT EXISTS requested_start TIME")
+        cursor.execute("ALTER TABLE overtime_records ADD COLUMN IF NOT EXISTS requested_end TIME")
+        cursor.execute("ALTER TABLE attendance ADD COLUMN IF NOT EXISTS auto_logout SMALLINT")
+        cursor.execute("ALTER TABLE attendance ALTER COLUMN auto_logout SET DEFAULT 0")
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        app_log.warning("Migration 'ot_window' failed: %s", exc, exc_info=True)
 
 
 _FK_REFERENCES_RE = re.compile(r"(REFERENCES\s+\S+?\([^)]*\)(?:\s+MATCH\s+\w+)?)", re.I)

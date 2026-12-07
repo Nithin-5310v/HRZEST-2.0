@@ -245,6 +245,7 @@ class TestKioskAttendance:
         assert cur.fetchone()[0] is not None
         cur.close()
 
+    @pytest.mark.usefixtures("working_hours")
     def test_qr_only_relogin_clears_logout_time(self, client, seed_employee, attendance_completed, db_engine, mocker, signed_qr):
         # Face off: non-face check-in methods are only permitted then (allowed_checkin_combos).
         mocker.patch("blueprints.attendance.get_auth_config", return_value={
@@ -416,6 +417,7 @@ class TestApiAdminCheckin:
         assert data["type"] == "logout"
         assert "att_type" in data
 
+    @pytest.mark.usefixtures("working_hours")
     def test_relogin_clears_logout_time(self, client, seed_admin, seed_employee, attendance_completed):
         token = _admin_token(client, seed_admin)
         rv = client.post("/api/attendance/checkin",
@@ -483,6 +485,7 @@ class TestApiEmployeeCheckin:
         assert data["action"] == "logout"
         assert "att_type" in data
 
+    @pytest.mark.usefixtures("working_hours")
     def test_relogin_after_completed(self, client, seed_employee, attendance_completed):
         token = _emp_token(client, seed_employee)
         rv = client.post("/api/employee/checkin", json=OFFICE,
@@ -732,6 +735,7 @@ class TestApiQrFaceCheckin:
         assert rv.status_code == 503
         assert "unavailable" in rv.get_json()["msg"].lower()
 
+    @pytest.mark.usefixtures("working_hours")
     def test_qr_fingerprint_relogin_after_completed(
             self, client, seed_employee, attendance_completed, mocker, signed_qr):
         # Face off: non-face check-in methods are only permitted then (allowed_checkin_combos).

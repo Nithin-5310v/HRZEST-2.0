@@ -1419,42 +1419,52 @@ def cancel_leave_web(lid):
     return redirect(tpath("/employee_portal?tab=leave#leave-history"))
 
 
-def _submit_ot_request(emp_id, date_raw, hours_raw, reason_raw):
+def _submit_ot_request(emp_id, date_raw, hours_raw, reason_raw, start_raw=None, end_raw=None):
     """One overtime request from the web portal or the mobile app (see
-    utils/overtime_requests.py). -> (record id, None) or (None, "Type: reason")."""
+    utils/overtime_requests.py): a From-To time, or (the older app) hours.
+    -> (record id, approver's label, None) or (None, None, "Type: reason")."""
     try:
-        day, minutes, reason = otr.parse_request(date_raw, hours_raw, reason_raw, company_today())
+        start, end, window_minutes = otr.parse_window(start_raw, end_raw)
+        day, minutes, reason = otr.parse_request(date_raw, None if start else hours_raw, reason_raw,
+                                                 company_today())
     except otr.RequestError as exc:
-        return None, str(exc)
+        return None, None, str(exc)
+    window = (start, end) if start else None
+    if window:
+        minutes = window_minutes
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
     try:
-        oid = otr.submit(cursor, emp_id, day, minutes, reason, encrypt_amount, cfg.shift_rules().end)
+        otr.check_window_after_shift(cursor, emp_id, window)
+        oid = otr.submit(cursor, emp_id, day, minutes, reason, encrypt_amount, cfg.shift_rules().end, window)
         cursor.execute("SELECT name FROM employees WHERE employee_id=%s", (emp_id,))
         name_row = cursor.fetchone()
+        approver = otr.approver_for(cursor, emp_id)
         db.commit()
     except otr.RequestError as exc:
         db.rollback()
-        return None, str(exc)
+        return None, None, str(exc)
     finally:
         cursor.close()
         db.close()
     invalidate_pending_counts_cache()
     _audit("request_overtime", "overtime_records", str(oid),
-           f"Employee {emp_id} asked for {otr.asked(minutes)} on {day}")
-    otr.notify_approvers(emp_id, name_row[0] if name_row else "", day, minutes, reason)
-    return oid, None
+           f"Employee {emp_id} asked for {otr.asked(minutes, window)} on {day}; sent to {approver[1]}")
+    otr.notify_approvers(emp_id, name_row[0] if name_row else "", day, minutes, reason, window, approver)
+    return oid, approver[1], None
 
 
 @leave_bp.route("/api/employee/request_overtime", methods=["POST"])
 @employee_api_required
 def api_employee_request_overtime():
+    """JSON: date, start + end (HH:MM; the older app sends hours), reason."""
     data = request.get_json(silent=True) or {}
-    oid, err = _submit_ot_request(g.api_emp_id, data.get("date"), data.get("hours"), data.get("reason"))
+    oid, approver, err = _submit_ot_request(g.api_emp_id, data.get("date"), data.get("hours"), data.get("reason"),
+                                            data.get("start"), data.get("end"))
     if err:
         return jsonify({"ok": False, "msg": err}), 400
-    return jsonify({"ok": True, "id": oid,
-                    "msg": "Overtime request sent. Admin and HR have been notified."})
+    return jsonify({"ok": True, "id": oid, "approver": approver,
+                    "msg": f"Overtime request sent to {approver}. Only approved overtime is paid."})
 
 
 @leave_bp.route("/request_overtime", methods=["POST"])
@@ -1464,10 +1474,11 @@ def request_overtime():
     emp_id = self_service_emp_id()
     if not emp_id:
         return redirect(tpath("/login"))
-    _oid, err = _submit_ot_request(emp_id, request.form.get("ot_date"), request.form.get("ot_hours"),
-                                   request.form.get("ot_reason"))
+    _oid, approver, err = _submit_ot_request(emp_id, request.form.get("ot_date"), request.form.get("ot_hours"),
+                                             request.form.get("ot_reason"), request.form.get("ot_start"),
+                                             request.form.get("ot_end"))
     session["ot_form_msg"] = ["error", err] if err else [
-        "ok", "Overtime request sent. Admin and HR have been notified; only approved overtime is paid."]
+        "ok", f"Overtime request sent to {approver}. Only approved overtime is paid."]
     return redirect(self_service_return_path("#earnings"))
 
 
@@ -1480,18 +1491,24 @@ def api_employee_my_overtime():
     cursor = db.cursor(buffered=True)
     cursor.execute("""
         SELECT id, date, ot_minutes, ot_pay, status, notes, requested_by_employee, employee_reason,
-               requested_minutes
+               requested_minutes, requested_start, requested_end
         FROM overtime_records WHERE employee_id=%s ORDER BY date DESC LIMIT 30
     """, (emp_id,))
     rows = cursor.fetchall()
+    approver = otr.approver_for(cursor, emp_id)[1]
+    default_start, default_end = otr.default_window(cursor, emp_id)
     cursor.close()
     db.close()
     return jsonify({
         "ok": True,
+        "approver": approver,       # whom a new request goes to
+        "default_start": default_start, "default_end": default_end,     # the form's From-To to start at
         "records": [
             {"id": r[0], "date": str(r[1]), "ot_minutes": r[2], "ot_pay": float(r[3] or 0),
              "status": r[4], "notes": r[5], "self_requested": bool(r[6]), "reason": r[7],
-             "requested_minutes": r[8]}
+             "requested_minutes": r[8],
+             "start": otr.window_label(r[9], r[10])[:5] or None,
+             "end": otr.window_label(r[9], r[10])[-5:] or None}
             for r in rows
         ]
     })
@@ -1536,7 +1553,8 @@ def api_overtime():
     cursor.execute(f"""
         SELECT o.id, o.employee_id, e.name, e.department, o.date, o.shift_end,
                o.actual_logout, o.ot_minutes, o.ot_pay, o.status, o.notes, o.created_at,
-               COALESCE(o.requested_by_employee, 0), o.employee_reason, o.requested_minutes
+               COALESCE(o.requested_by_employee, 0), o.employee_reason, o.requested_minutes,
+               o.requested_start, o.requested_end
         FROM overtime_records o
         LEFT JOIN employees e ON o.employee_id = e.employee_id
         WHERE 1=1 {_mgr_join}
@@ -1544,10 +1562,12 @@ def api_overtime():
         LIMIT 200
     """, _mgr_args)  # nosec B608
     rows = cursor.fetchall()
+    approvers = {r[1]: otr.approver_for(cursor, r[1])[1] for r in rows if r[12]}
     cursor.close()
     db.close()
     records = []
     for r in rows:
+        window = otr.window_label(r[15], r[16])
         records.append({
             "id": r[0],
             "employee_id": r[1],
@@ -1565,6 +1585,9 @@ def api_overtime():
             "self_requested": bool(r[12]),
             "reason": r[13] or "",
             "requested_minutes": r[14],
+            "start": window[:5] or None,
+            "end": window[-5:] or None,
+            "approver": approvers.get(r[1]) if r[12] else None,
         })
     return jsonify({"ok": True, "overtime": records})
 
@@ -1596,6 +1619,8 @@ def api_overtime_action(oid):
         db.close()
         if result == "same":
             return jsonify({"ok": False, "msg": f"Already {status.lower()}: this overtime was decided before."}), 409
+        if result == "not_approver":
+            return jsonify({"ok": False, "msg": row["refusal"]}), 403
         return jsonify({"ok": False, "msg": "Not found: that overtime record doesn't exist."}), 404
     db.commit()
     cursor.close()
@@ -1673,7 +1698,8 @@ def overtime():
     cursor.execute(f"""
         SELECT o.id, o.employee_id, e.name, o.date, o.shift_end, o.actual_logout,
                o.ot_minutes, o.ot_pay, o.status, o.notes,
-               COALESCE(o.requested_by_employee, 0), o.employee_reason, o.requested_minutes
+               COALESCE(o.requested_by_employee, 0), o.employee_reason, o.requested_minutes,
+               o.requested_start, o.requested_end
         FROM overtime_records o JOIN employees e ON e.employee_id=o.employee_id
         WHERE ((EXTRACT(MONTH FROM o.date)=%s AND EXTRACT(YEAR FROM o.date)=%s) OR o.status='Pending')
               {_hr} {_mgr}
@@ -1683,6 +1709,14 @@ def overtime():
     # for next month -- so nothing waits unseen; the totals are the month's.
     records = cursor.fetchall()
     in_month = [r for r in records if r[3] and r[3].month == month and r[3].year == year]
+    # An employee's own request: the time asked for, whom it went to, and
+    # whether this viewer may decide it (their assigned HR or an Administrator).
+    ot_req_info = {}
+    for r in records:
+        if r[10]:
+            ot_req_info[r[0]] = {"window": otr.window_label(r[13], r[14]),
+                                 "approver": otr.approver_for(cursor, r[1])[1],
+                                 "can_decide": otr.decision_refusal(cursor, r[1], True) is None}
 
     total_ot_minutes = sum(r[6] for r in in_month)
     total_ot_hours = round(total_ot_minutes / 60, 1)
@@ -1733,7 +1767,7 @@ def overtime():
                            pending_leaves=pending_leaves,
                            pending_resignations=pending_resignations,
                            pending_tickets=pending_tickets,
-                           records=records,
+                           records=records, ot_req_info=ot_req_info,
                            month=month, year=year,
                            month_name=datetime.date(year, month, 1).strftime("%B %Y"),
                            active_nav="overtime",
@@ -1752,20 +1786,27 @@ def _decide_overtime(cursor, oid, status, notes, denied):
     """Approve or reject one overtime record -- the single path for the web
     and mobile decisions. The row is locked first, so approving twice can't
     credit comp-off twice. -> (result, row): result is "ok", "missing",
-    "denied" (denied(employee_id) said so) or "same" (already that status).
-    The caller commits."""
+    "denied" (denied(employee_id) said so), "not_approver" (an employee's own
+    request is decided by their assigned HR or an Administrator; the reason is
+    row["refusal"]) or "same" (already that status). The caller commits."""
     cursor.execute("""
         SELECT o.employee_id, o.ot_minutes, o.status, o.date, o.requested_minutes,
-               e.name, e.email, COALESCE(e.email_alerts_enabled, 1)
+               e.name, e.email, COALESCE(e.email_alerts_enabled, 1), COALESCE(o.requested_by_employee, 0),
+               o.requested_start, o.requested_end
         FROM overtime_records o LEFT JOIN employees e ON e.employee_id = o.employee_id
         WHERE o.id=%s FOR UPDATE OF o
     """, (oid,))
     found = cursor.fetchone()
     if not found:
         return "missing", None
-    row = dict(zip(("emp_id", "minutes", "old_status", "date", "requested", "name", "email", "alerts"), found))
+    row = dict(zip(("emp_id", "minutes", "old_status", "date", "requested", "name", "email", "alerts",
+                    "by_employee", "req_start", "req_end"), found))
+    row["window"] = (row["req_start"], row["req_end"]) if row["req_start"] and row["req_end"] else None
     if denied(row["emp_id"]):
         return "denied", row
+    row["refusal"] = otr.decision_refusal(cursor, row["emp_id"], row["by_employee"])
+    if row["refusal"]:
+        return "not_approver", row
     if row["old_status"] == status:
         return "same", row
     cursor.execute(
@@ -1787,7 +1828,7 @@ def _after_ot_decision(oid, row, status, notes):
     _audit(f"overtime_{status.lower()}", "overtime_records", str(oid),
            f"Employee {row['emp_id']} overtime on {row['date']} -- {status}")
     return otr.notify_employee(row["emp_id"], row["name"], row["email"], row["alerts"], row["date"],
-                               status, int(row["minutes"] or 0), row["requested"], notes)
+                               status, int(row["minutes"] or 0), row["requested"], notes, row["window"])
 
 
 @leave_bp.route("/overtime_action/<int:oid>", methods=["POST"])
@@ -1811,6 +1852,9 @@ def overtime_action(oid):
         db.close()
         if result == "denied":
             return "Forbidden", 403
+        if result == "not_approver":
+            flash(row["refusal"], "danger")
+            return redirect(tpath("/overtime?tab=ot"))
         flash(f"Already {status.lower()}: this overtime was decided before." if result == "same"
               else "Not found: that overtime record doesn't exist.", "warning")
         return redirect(tpath("/overtime?tab=ot"))
