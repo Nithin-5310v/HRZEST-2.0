@@ -56,8 +56,8 @@ export default function LoginScreen({ navigation }) {
   const [showPass, setShowPass] = useState(false);
   const [focused, setFocused] = useState(null);
 
-  // Admin sign-in step 2 (emailed code). Only the server's opaque
-  // challenge id is kept here -- never the code itself.
+  // Sign-in step 2 (emailed code), for admin and employee accounts alike.
+  // Only the server's opaque challenge id is kept here -- never the code itself.
   const [challengeId, setChallengeId] = useState(null);
   const [otpCode, setOtpCode] = useState("");
 
@@ -216,7 +216,10 @@ export default function LoginScreen({ navigation }) {
         const typed = identifier.trim();
         setChallengeId(null);
         setOtpCode("");
-        await finishSignIn("admin", res.data, typed);
+        // The server says whose code it was. A server from before employee
+        // codes only sends admin ones, with no "account".
+        const account = res.data.account || (res.data.employee_id ? "employee" : "admin");
+        await finishSignIn(account, res.data, typed);
         setLoading(false);
         return;
       }

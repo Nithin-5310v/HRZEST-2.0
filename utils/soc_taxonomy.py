@@ -78,7 +78,7 @@ LOGIN_FAILURE_EVENTS = ("auth.failure", "auth.platform_admin_login_failed", "aut
 # Completed sign-ins. Never an attempt at guessing: the log analyser counts them
 # only to spot a success that follows many failures from the same address.
 LOGIN_SUCCESS_EVENTS = ("auth.admin_login_success", "auth.platform_admin_login_success", "auth.oauth_login_success",
-                        "auth.mobile_bridge_login", "soc.login_success")
+                        "auth.mobile_bridge_login", "auth.employee_login_success", "soc.login_success")
 
 # (family, human label, techniques)
 _EXACT = {
@@ -98,6 +98,7 @@ _EXACT = {
     "auth.recovery_email_change_refused": ("auth", "Recovery email change refused (wrong password)", ["T1098"]),
     "auth.new_login_ip": ("auth", "Sign-in from a new address", ["T1078"]),
     "auth.admin_login_success": ("auth", "Admin login", ["T1078"]),
+    "auth.employee_login_success": ("auth", "Employee app login", ["T1078"]),
     "auth.platform_admin_login_success": ("auth", "Platform-admin login", ["T1078"]),
     "auth.oauth_login_success": ("auth", "OAuth login", ["T1078"]),
     "auth.mobile_bridge_login": ("auth", "Mobile-to-web bridge login", ["T1078"]),

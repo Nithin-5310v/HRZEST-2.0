@@ -415,6 +415,88 @@ class TestMobileAdminLoginMfa:
         assert resp.status_code == 401 and resp.get_json()["msg"] == "Invalid credentials"
 
 
+# ── Mobile employee login needs the emailed code too (security review 2026-11-27) ──
+
+class TestMobileEmployeeLoginMfa:
+    def _signin(self, client, employee):
+        return client.post("/api/signin", json={"identifier": employee["employee_id"],
+                                                "password": employee["password"]})
+
+    def test_password_alone_never_returns_token(self, client, seed_employee, mfa_on, api_codes):
+        for resp in (
+            client.post("/api/employee/login", json={"employee_id": seed_employee["employee_id"],
+                                                     "password": seed_employee["password"]}),
+            self._signin(client, seed_employee),
+        ):
+            body = resp.get_json()
+            assert resp.status_code == 200
+            assert body["mfa_required"] is True and body["challenge_id"]
+            assert "token" not in body
+            assert api_codes and api_codes[-1] not in json.dumps(body)
+        assert body["account"] == "employee"
+
+    def test_code_returns_employee_token_once(self, client, seed_employee, mfa_on, api_codes, db_engine):
+        body = self._signin(client, seed_employee).get_json()
+        ok = client.post("/api/login/verify", json={"challenge_id": body["challenge_id"],
+                                                    "otp_code": api_codes[-1]})
+        answer = ok.get_json()
+        assert ok.status_code == 200
+        assert answer["account"] == "employee" and answer["employee_id"] == seed_employee["employee_id"]
+        token = answer["token"]
+        cur = db_engine.cursor()
+        cur.execute("SELECT token_type, mfa_verified FROM api_tokens WHERE token=%s",
+                    (hashlib.sha256(token.encode()).hexdigest(),))
+        assert cur.fetchone() == ("employee", 1)
+        cur.close()
+        assert client.get("/api/employee/profile", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+        again = client.post("/api/login/verify", json={"challenge_id": body["challenge_id"],
+                                                       "otp_code": api_codes[-1]})
+        assert again.status_code == 401 and "token" not in again.get_json()
+
+    def test_wrong_code_gives_no_token(self, client, seed_employee, mfa_on, api_codes):
+        body = self._signin(client, seed_employee).get_json()
+        wrong = "000000" if api_codes[-1] != "000000" else "111111"
+        resp = client.post("/api/login/verify", json={"challenge_id": body["challenge_id"], "otp_code": wrong})
+        assert resp.status_code == 401 and "token" not in resp.get_json()
+
+    def test_password_reset_while_code_pending_gets_no_token(
+            self, client, seed_employee, mfa_on, api_codes, db_engine):
+        body = self._signin(client, seed_employee).get_json()
+        cur = db_engine.cursor()
+        cur.execute("UPDATE employees SET must_change_password=1 WHERE employee_id=%s",
+                    (seed_employee["employee_id"],))
+        try:
+            resp = client.post("/api/login/verify", json={"challenge_id": body["challenge_id"],
+                                                          "otp_code": api_codes[-1]})
+            assert resp.status_code == 403 and resp.get_json()["password_change_required"]
+            assert "token" not in resp.get_json()
+        finally:
+            cur.execute("UPDATE employees SET must_change_password=0 WHERE employee_id=%s",
+                        (seed_employee["employee_id"],))
+            cur.close()
+
+    def test_no_email_on_file_is_the_generic_answer(self, client, seed_employee, mfa_on, api_codes, db_engine):
+        cur = db_engine.cursor()
+        cur.execute("UPDATE employees SET email=NULL WHERE employee_id=%s", (seed_employee["employee_id"],))
+        try:
+            resp = self._signin(client, seed_employee)
+            assert resp.status_code == 401
+            assert resp.get_json() == {"ok": False, "msg": "Invalid credentials"}
+            assert api_codes == []
+        finally:
+            cur.execute("UPDATE employees SET email='emp@test.local' WHERE employee_id=%s",
+                        (seed_employee["employee_id"],))
+            cur.close()
+
+    def test_employee_code_cannot_finish_a_web_login(self, client, seed_employee, mfa_on, api_codes, db_engine):
+        from utils.login_otp import verify_challenge
+        body = self._signin(client, seed_employee).get_json()
+        cur = db_engine.cursor()
+        # The website's login kinds (blueprints/auth.py's _start_login_mfa).
+        assert verify_challenge(cur, body["challenge_id"], api_codes[-1], ("admin_users", "employee")) is None
+        cur.close()
+
+
 class TestWebSessionBridgeNeedsMfaToken:
     def _token(self, db_engine, username, mfa_verified):
         from utils.auth import _hash_token
