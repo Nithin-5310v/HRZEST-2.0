@@ -775,7 +775,10 @@ def _init_master_auth_hardening():
       (utils/login_otp.py), purged of expired rows on every boot.
     - tenant_applications.pending_subscription_id: the one Razorpay
       subscription a trial applicant's confirm step may complete
-      (blueprints/org.py)."""
+      (blueprints/org.py).
+    - login_attempts: the platform console's failed sign-ins and lockouts
+      (blueprints/platform_admin/auth.py), the same table every company
+      schema has for its own."""
     from utils.login_otp import CREATE_TABLE_SQL, CREATE_INDEX_SQL, PURGE_EXPIRED_SQL
     try:
         db = get_master_db()
@@ -786,6 +789,17 @@ def _init_master_auth_hardening():
         cur.execute(
             "ALTER TABLE tenant_applications ADD COLUMN IF NOT EXISTS pending_subscription_id VARCHAR(64) DEFAULT NULL"
         )
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS login_attempts (
+                id SERIAL PRIMARY KEY,
+                identifier VARCHAR(150) NOT NULL,
+                attempt_type VARCHAR(20) DEFAULT 'admin',
+                failed_count INT DEFAULT 0,
+                last_attempt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                locked_until TIMESTAMP DEFAULT NULL,
+                UNIQUE (identifier, attempt_type)
+            )
+        """)
         db.commit()
         cur.close()
         db.close()

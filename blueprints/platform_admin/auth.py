@@ -4,7 +4,10 @@ import time
 from database import get_master_db
 from extensions import app_log, limiter, log_security_event
 from flask import current_app, flash, jsonify, redirect, render_template, request, session
-from utils.auth import _mask_identifier, check_password_hash, dummy_password_check
+from utils.auth import (
+    _LOGIN_LOCKOUT_MINUTES, _count_failure, _forget_failures, _lock_ends, _lockout_key, _mask_identifier,
+    check_password_hash, dummy_password_check,
+)
 from utils.login_otp import (
     MAX_RESENDS, RESEND_AFTER_SEC, challenge_owner, discard_challenge, issue_challenge, json_requested,
     resend_wait, verify_challenge,
@@ -79,6 +82,43 @@ def _code_step_over(msg):
     if json_requested():
         return _reply(False, msg, dest="/super_admin/login")
     return render_template("super_admin_login.html", error=msg)
+
+
+# Per-name lockout, the rule a company's own sign-ins follow (utils/auth.py):
+# 4 wrong passwords lock the name for 15 minutes. The per-IP rate limit alone
+# let a password be guessed for ever from enough addresses (security review
+# 2026-11-27). Counted for unknown names too, so a lock doesn't tell anyone a
+# name exists. Kept in att_master.login_attempts (migrations/master.py), as
+# the console has no company schema, and written synchronously: one or two
+# accounts behind a per-IP limit is no flood to keep off the request thread.
+# A password reset (scripts/seed_platform_admin.py --reset) lifts the lock.
+PLATFORM_ATTEMPT_TYPE = "platform_admin"
+_LOCKED_MSG = f"Too many failed attempts. Try again in {_LOGIN_LOCKOUT_MINUTES} minutes."
+
+
+def _platform_attempts(step, username):
+    """One login_attempts step for this name in att_master: "locked" (is it
+    locked now?), "failed" (count a wrong password) or "cleared" (a right
+    one). A step that can't run is logged and treated as no lock, the same
+    choice a company's _check_login_lockout makes, so a database hiccup
+    can't keep the owner out."""
+    try:
+        conn = get_master_db()
+        cur = conn.cursor()
+        try:
+            key = _lockout_key(username)
+            if step == "locked":
+                return _lock_ends(cur, key, PLATFORM_ATTEMPT_TYPE) is not None
+            if step == "failed":
+                _count_failure(cur, conn, key, PLATFORM_ATTEMPT_TYPE)
+            else:
+                _forget_failures(cur, conn, key, PLATFORM_ATTEMPT_TYPE)
+        finally:
+            cur.close()
+            conn.close()
+    except Exception as exc:
+        app_log.warning("Platform admin lockout step '%s' failed: %s", step, type(exc).__name__)
+    return False
 
 
 def _discard_platform_challenge(challenge_id):
@@ -157,6 +197,15 @@ def platform_admin_login():
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "").strip()
 
+        # Before the password is looked at, so a locked name can't be
+        # guessed at all.
+        if username and _platform_attempts("locked", username):
+            log_security_event(
+                "auth.platform_admin_login_failed", "Platform admin login refused: name locked after failed attempts",
+                level="WARNING", identifier=_mask_identifier(username), locked=True,
+            )
+            return render_template("super_admin_login.html", error=_LOCKED_MSG)
+
         row = None
         if username:
             conn = get_master_db()
@@ -167,6 +216,7 @@ def platform_admin_login():
             conn.close()
 
         if row and check_password_hash(row[0], password):
+            _platform_attempts("cleared", username)
             # Local-dev escape hatch, same convention as blueprints/auth.py's
             # MANDATORY_LOGIN_MFA -- defaults True (secure by default), only
             # off when explicitly set in .env. Password is still checked
@@ -202,6 +252,8 @@ def platform_admin_login():
             "Failed platform admin login attempt",
             level="WARNING", identifier=_mask_identifier(username),
         )
+        if username:
+            _platform_attempts("failed", username)
         return render_template("super_admin_login.html", error="Invalid credentials.")
 
     return _code_step() if mfa_pending else render_template("super_admin_login.html")
