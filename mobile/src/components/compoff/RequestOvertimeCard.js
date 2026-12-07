@@ -19,8 +19,21 @@ import { addDaysISO, parseISODate } from "../../utils/dates";
 // and a month ahead. The chips show the nearer part of it.
 const DAYS_BACK = 7;
 const DAYS_AHEAD = 14;
-const MIN_HOURS = 0.5;
-const MAX_HOURS = 12;
+// The From-To time: 30-minute steps, half an hour to twelve hours long; an
+// end before the start runs past midnight (utils/overtime_requests.py).
+const STEP_MIN = 30;
+const MIN_LEN = 30;
+const MAX_LEN = 12 * 60;
+
+export const toMinutes = (hhmm) => {
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(hhmm || ""));
+  return m ? (Number(m[1]) * 60 + Number(m[2])) % 1440 : null;
+};
+export const fromMinutes = (mins) => {
+  const m = ((mins % 1440) + 1440) % 1440;
+  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+};
+export const lengthMinutes = (start, end) => ((toMinutes(end) - toMinutes(start)) % 1440 + 1440) % 1440;
 
 export const dateOptions = (from = new Date()) => {
   const out = [];
@@ -37,23 +50,39 @@ export const dateOptions = (from = new Date()) => {
   return out;
 };
 
-const fmtHours = (h) => {
-  if (h < 1) return "30 m";
-  return h % 1 === 0 ? `${h} h` : `${Math.floor(h)} h 30 m`;
+export const fmtLength = (mins) => {
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (!h) return `${m} m`;
+  return m ? `${h} h ${m} m` : `${h} h`;
 };
 
-export default function RequestOvertimeCard({ onSubmitted }) {
+export default function RequestOvertimeCard({ approver, defaultStart, defaultEnd, onSubmitted }) {
   const { colors } = useTheme();
   const styles = React.useMemo(() => makeStyles(colors), [colors]);
   const options = React.useMemo(() => dateOptions(), []);
   const [date, setDate] = React.useState(options[DAYS_BACK].iso);
-  const [hours, setHours] = React.useState(2);
+  const [start, setStart] = React.useState(defaultStart || "18:00");
+  const [end, setEnd] = React.useState(defaultEnd || "20:00");
+  const touched = React.useRef(false);
   const [reason, setReason] = React.useState("");
   const [sending, setSending] = React.useState(false);
   const listRef = React.useRef(null);
 
-  const step = (delta) =>
-    setHours((h) => Math.min(MAX_HOURS, Math.max(MIN_HOURS, Math.round((h + delta) * 2) / 2)));
+  // The shift's end arrives with the screen's data: start there until the
+  // employee changes the time.
+  React.useEffect(() => {
+    if (!touched.current && defaultStart && defaultEnd) {
+      setStart(defaultStart);
+      setEnd(defaultEnd);
+    }
+  }, [defaultStart, defaultEnd]);
+
+  const length = lengthMinutes(start, end);
+  const step = (setter, value, delta) => {
+    touched.current = true;
+    setter(fromMinutes(toMinutes(value) + delta));
+  };
 
   const submit = async () => {
     const text = reason.trim();
@@ -61,9 +90,13 @@ export default function RequestOvertimeCard({ onSubmitted }) {
       Alert.alert("Missing reason", "Missing reason: say what the overtime is for.");
       return;
     }
+    if (length < MIN_LEN || length > MAX_LEN) {
+      Alert.alert("Invalid time", "Invalid time: overtime must be between 0.5 and 12 hours long.");
+      return;
+    }
     setSending(true);
     try {
-      const res = await requestOvertime(date, hours, text);
+      const res = await requestOvertime(date, start, end, text);
       if (res?.data?.ok) {
         setReason("");
         Alert.alert("Request sent", res.data.msg || "Overtime request sent.");
@@ -87,10 +120,14 @@ export default function RequestOvertimeCard({ onSubmitted }) {
         <View style={{ flex: 1 }}>
           <Text style={styles.title}>Request overtime</Text>
           <Text style={styles.sub}>
-            Admin or HR approves it. Only approved overtime is paid, up to the hours you ask for.
+            Pick the time you will work after your shift. Once it is approved you can check in again
+            from 15 minutes before the start, and the time you work in it is paid.
           </Text>
         </View>
       </View>
+      <Text style={styles.goesTo} testID="ot-approver">
+        Goes to: <Text style={styles.goesToName}>{approver || "your HR"}</Text>
+      </Text>
 
       <Text style={styles.label}>Date</Text>
       <ScrollView
@@ -119,18 +156,28 @@ export default function RequestOvertimeCard({ onSubmitted }) {
         })}
       </ScrollView>
 
-      <Text style={styles.label}>Extra hours</Text>
-      <View style={styles.stepper}>
-        <TouchableOpacity style={styles.stepBtn} onPress={() => step(-0.5)} accessibilityLabel="Fewer hours"
-          disabled={hours <= MIN_HOURS}>
-          <Ionicons name="remove" size={20} color={hours <= MIN_HOURS ? colors.textLight : colors.primary} />
-        </TouchableOpacity>
-        <Text style={styles.hours} testID="ot-hours">{fmtHours(hours)}</Text>
-        <TouchableOpacity style={styles.stepBtn} onPress={() => step(0.5)} accessibilityLabel="More hours"
-          disabled={hours >= MAX_HOURS}>
-          <Ionicons name="add" size={20} color={hours >= MAX_HOURS ? colors.textLight : colors.primary} />
-        </TouchableOpacity>
+      <View style={styles.timeRow}>
+        {[["From", start, setStart, "ot-start"], ["To", end, setEnd, "ot-end"]].map(([label, value, setter, id]) => (
+          <View key={id} style={{ flex: 1 }}>
+            <Text style={styles.label}>{label}</Text>
+            <View style={styles.stepper}>
+              <TouchableOpacity style={styles.stepBtn} onPress={() => step(setter, value, -STEP_MIN)}
+                accessibilityLabel={`${label} earlier`}>
+                <Ionicons name="remove" size={20} color={colors.primary} />
+              </TouchableOpacity>
+              <Text style={styles.hours} testID={id}>{value}</Text>
+              <TouchableOpacity style={styles.stepBtn} onPress={() => step(setter, value, STEP_MIN)}
+                accessibilityLabel={`${label} later`}>
+                <Ionicons name="add" size={20} color={colors.primary} />
+              </TouchableOpacity>
+            </View>
+          </View>
+        ))}
       </View>
+      <Text style={[styles.lengthNote, (length < MIN_LEN || length > MAX_LEN) && { color: colors.danger || "#dc2626" }]}
+        testID="ot-length">
+        {fmtLength(length)} of overtime{toMinutes(end) < toMinutes(start) ? ", ending after midnight" : ""}
+      </Text>
 
       <Text style={styles.label}>Reason</Text>
       <TextInput
@@ -178,6 +225,10 @@ const makeStyles = (colors) => StyleSheet.create({
   },
   title: { fontSize: 16, fontWeight: "800", color: colors.text },
   sub: { fontSize: 12.5, color: colors.textSecondary, marginTop: 2, lineHeight: 17 },
+  goesTo: { fontSize: 13, color: colors.textSecondary, marginTop: 6 },
+  goesToName: { fontWeight: "800", color: colors.text },
+  timeRow: { flexDirection: "row", gap: 10 },
+  lengthNote: { fontSize: 12, fontWeight: "600", color: colors.textSecondary, marginTop: 8 },
   label: { fontSize: 12, fontWeight: "700", color: colors.textSecondary, marginTop: 14, marginBottom: 8 },
   chips: { gap: 8, paddingRight: 8 },
   chip: {

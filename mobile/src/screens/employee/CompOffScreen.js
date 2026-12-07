@@ -23,6 +23,8 @@ export default function CompOffScreen() {
   const styles = React.useMemo(() => makeStyles(), []);
   const [refreshing, setRefreshing] = React.useState(false);
   const [overtimeRecords, setOvertimeRecords] = React.useState([]);
+  // Whom a request goes to and the From-To the form starts at (my_overtime).
+  const [requestInfo, setRequestInfo] = React.useState({});
   const [profile, setProfile] = React.useState(null);
 
   const load = async () => {
@@ -33,6 +35,11 @@ export default function CompOffScreen() {
       ]);
       if (otRes?.data?.ok && Array.isArray(otRes.data.records)) {
         setOvertimeRecords(otRes.data.records);
+        setRequestInfo({
+          approver: otRes.data.approver,
+          defaultStart: otRes.data.default_start,
+          defaultEnd: otRes.data.default_end,
+        });
       }
       if (profRes?.data?.ok && profRes?.data?.profile) {
         setProfile(profRes.data.profile);
@@ -66,7 +73,8 @@ export default function CompOffScreen() {
     day: r.date ? new Date(r.date).toLocaleDateString("en-US", { weekday: "short" }) : "",
     hours: r.ot_minutes ? (r.ot_minutes / 60).toFixed(1)
       : (r.self_requested ? "Not worked yet" : "0.0"),
-    asked: r.requested_minutes ? `${(r.requested_minutes / 60).toFixed(1)} h` : "",
+    asked: r.start && r.end ? `${r.start}-${r.end}`
+      : (r.requested_minutes ? `${(r.requested_minutes / 60).toFixed(1)} h` : ""),
   }));
 
   return (
@@ -101,7 +109,12 @@ export default function CompOffScreen() {
 
       <CompOffInfoCard />
 
-      <RequestOvertimeCard onSubmitted={onRefresh} />
+      <RequestOvertimeCard
+        approver={requestInfo.approver}
+        defaultStart={requestInfo.defaultStart}
+        defaultEnd={requestInfo.defaultEnd}
+        onSubmitted={onRefresh}
+      />
 
       <OvertimeHistoryCard
         records={historyItems}

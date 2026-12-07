@@ -519,6 +519,7 @@ class TestApiCheckin:
                         (seed_employee["employee_id"], today))
             cur.close()
 
+    @pytest.mark.usefixtures("working_hours")
     def test_third_call_is_relogin(self, client, seed_admin, seed_employee, db_engine):
         today = datetime.date.today()
         token = _admin_bearer_token(client, seed_admin)

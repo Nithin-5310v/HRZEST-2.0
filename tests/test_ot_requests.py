@@ -312,7 +312,7 @@ def test_approved_before_worked_is_filled_in_at_checkout_capped(seed_employee, d
     cur.execute("UPDATE overtime_records SET status='Approved' WHERE id=%s", (oid,))
     _worked_day(db_engine, day, 540 + 180)                       # 3 h past the shift
     found = _record_overtime(cur, EMP, day, datetime.time(21, 0), {"min_minutes": 60, "multiplier": 1.0})
-    assert found == 180
+    assert found == 120             # a request is paid for the time inside its window: 18:00 + 2 h
     db = get_db_connection()                                    # the app's connection decrypts ot_pay
     app_cur = db.cursor()
     app_cur.execute("SELECT status, ot_minutes, ot_pay FROM overtime_records WHERE id=%s", (oid,))

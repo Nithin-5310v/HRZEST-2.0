@@ -250,6 +250,7 @@ class TestCheckinStateMachine:
         finally:
             _cleanup_employee(db_engine, emp_id)
 
+    @pytest.mark.usefixtures("working_hours")
     def test_third_checkin_same_day_reopens_session(self, client, db_engine, signed_qr, face_off):
         emp_id = self._make_wfh_employee(db_engine, "ATT_WFH03")
         try:
