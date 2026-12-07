@@ -469,6 +469,19 @@ def _account_key(identifier: str):
     return hmac.new(key, b"login-account:" + identifier.strip().lower().encode(), hashlib.sha256).hexdigest()[:16]
 
 
+def _lockout_key(identifier: str) -> str:
+    """The one name an account's failed sign-ins are counted, checked and
+    cleared under. Emails reach their account whatever their case (a sign-up
+    admin's username is their email, stored lowercase, and a login retries a
+    miss in lowercase), so they're counted lowercase too. /api/login used to
+    check the lock on the email as typed and count the failure under the
+    lowercase one, so a different capital letter on each guess never reached
+    the lock (security review 2026-11-27). Usernames and employee IDs only
+    match exactly, so they stay as typed."""
+    key = (identifier or "").strip()
+    return key.lower() if "@" in key else key
+
+
 def _get_failed_count(identifier: str, attempt_type: str = "admin") -> int:
     """Synchronous read of the current failed-attempt count -- used only to
     decide whether to render the CAPTCHA widget for the *next* attempt.
@@ -476,6 +489,7 @@ def _get_failed_count(identifier: str, attempt_type: str = "admin") -> int:
     enqueues its DB write onto the background writer thread (see its own
     docstring) and may not have landed yet; callers instead compute
     "current + 1" against this value rather than re-querying post-write."""
+    identifier = _lockout_key(identifier)
     try:
         with _db() as (cur, _):
             cur.execute(
@@ -512,16 +526,56 @@ def verify_turnstile(token: str, remote_ip: str) -> bool:
         return False
 
 
+# The login_attempts reads and writes, on a cursor the caller opens: a
+# company's schema for its own sign-ins (below), att_master for the platform
+# console's (blueprints/platform_admin/auth.py). `key` is a _lockout_key().
+
+def _lock_ends(cur, key: str, attempt_type: str):
+    """When this name's lock ends, or None if it isn't locked."""
+    cur.execute("SELECT locked_until FROM login_attempts WHERE identifier=%s AND attempt_type=%s",
+                (key, attempt_type))
+    row = cur.fetchone()
+    return row[0] if row and row[0] and row[0] > datetime.datetime.now() else None
+
+
+def _count_failure(cur, conn, key: str, attempt_type: str):
+    """One more failed sign-in; the _LOGIN_MAX_ATTEMPTS-th locks the name for
+    _LOGIN_LOCKOUT_MINUTES."""
+    cur.execute(
+        "INSERT INTO login_attempts (identifier, attempt_type, failed_count, last_attempt) "
+        "VALUES (%s, %s, 1, NOW()) "
+        "ON CONFLICT (identifier, attempt_type) DO UPDATE SET "
+        "failed_count=login_attempts.failed_count+1, last_attempt=NOW()",
+        (key, attempt_type)
+    )
+    conn.commit()
+    cur.execute("SELECT failed_count FROM login_attempts WHERE identifier=%s AND attempt_type=%s",
+                (key, attempt_type))
+    row = cur.fetchone()
+    if row and row[0] >= _LOGIN_MAX_ATTEMPTS:
+        lockout_until = datetime.datetime.now() + datetime.timedelta(minutes=_LOGIN_LOCKOUT_MINUTES)
+        cur.execute("UPDATE login_attempts SET locked_until=%s WHERE identifier=%s AND attempt_type=%s",
+                    (lockout_until, key, attempt_type))
+        conn.commit()
+        log_security_event(
+            "auth.lockout", "Account locked after repeated failed logins", level="ERROR",
+            identifier=_mask_identifier(key), attempt_type=attempt_type,
+            failed_count=row[0], locked_until=lockout_until.isoformat(),
+        )
+
+
+def _forget_failures(cur, conn, key: str, attempt_type: str):
+    cur.execute("DELETE FROM login_attempts WHERE identifier=%s AND attempt_type=%s", (key, attempt_type))
+    conn.commit()
+
+
 def _check_login_lockout(identifier: str, attempt_type: str = "admin"):
+    identifier = _lockout_key(identifier)
     try:
         with _db() as (cur, _):
-            cur.execute(
-                "SELECT locked_until FROM login_attempts WHERE identifier=%s AND attempt_type=%s",
-                (identifier, attempt_type)
-            )
-            row = cur.fetchone()
-        if row and row[0] and row[0] > datetime.datetime.now():
-            return True, row[0].strftime("%H:%M")
+            until = _lock_ends(cur, identifier, attempt_type)
+        if until:
+            return True, until.strftime("%H:%M")
     except Exception as exc:
         # Fails open (treated as not-locked) -- a lockout check that can't
         # run is exactly the kind of failure that should never be silent.
@@ -546,6 +600,7 @@ def _record_login_failure(identifier: str, attempt_type: str = "admin"):
     unbounded. Acceptable for a defense-in-depth control; would not be
     acceptable for the password check itself, which stays fully synchronous.
     """
+    identifier = _lockout_key(identifier)
     log_security_event(
         "auth.failure", "Failed login attempt", level="WARNING",
         identifier=_mask_identifier(identifier), attempt_type=attempt_type,
@@ -559,31 +614,7 @@ def _record_login_failure_db(identifier: str, attempt_type: str = "admin"):
     never on a request thread. Do not call this directly from a route."""
     try:
         with _db() as (cur, conn):
-            cur.execute(
-                "INSERT INTO login_attempts (identifier, attempt_type, failed_count, last_attempt) "
-                "VALUES (%s, %s, 1, NOW()) "
-                "ON CONFLICT (identifier, attempt_type) DO UPDATE SET "
-                "failed_count=login_attempts.failed_count+1, last_attempt=NOW()",
-                (identifier, attempt_type)
-            )
-            conn.commit()
-            cur.execute(
-                "SELECT failed_count FROM login_attempts WHERE identifier=%s AND attempt_type=%s",
-                (identifier, attempt_type)
-            )
-            row = cur.fetchone()
-            if row and row[0] >= _LOGIN_MAX_ATTEMPTS:
-                lockout_until = datetime.datetime.now() + datetime.timedelta(minutes=_LOGIN_LOCKOUT_MINUTES)
-                cur.execute(
-                    "UPDATE login_attempts SET locked_until=%s WHERE identifier=%s AND attempt_type=%s",
-                    (lockout_until, identifier, attempt_type)
-                )
-                conn.commit()
-                log_security_event(
-                    "auth.lockout", "Account locked after repeated failed logins", level="ERROR",
-                    identifier=_mask_identifier(identifier), attempt_type=attempt_type,
-                    failed_count=row[0], locked_until=lockout_until.isoformat(),
-                )
+            _count_failure(cur, conn, identifier, attempt_type)
     except Exception as exc:
         # This DB write is what actually enforces lockout -- a silent
         # failure here means brute-force protection isn't tracking
@@ -603,17 +634,13 @@ def _clear_login_failures(identifier: str, attempt_type: str = "admin"):
     clear always executes after every failure recorded before it, with no
     ordering race possible.
     """
-    enqueue_write(_clear_login_failures_db, identifier, attempt_type)
+    enqueue_write(_clear_login_failures_db, _lockout_key(identifier), attempt_type)
 
 
 def _clear_login_failures_db(identifier: str, attempt_type: str = "admin"):
     try:
         with _db() as (cur, conn):
-            cur.execute(
-                "DELETE FROM login_attempts WHERE identifier=%s AND attempt_type=%s",
-                (identifier, attempt_type)
-            )
-            conn.commit()
+            _forget_failures(cur, conn, identifier, attempt_type)
     except Exception as exc:
         # Fails safe (stale failure count just stays, doesn't unlock
         # anything it shouldn't) but still worth knowing about.
