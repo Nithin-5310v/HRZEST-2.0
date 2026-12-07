@@ -199,6 +199,83 @@ class TestBareLoginKeepsSessionCompany:
             assert sess.get("tenant_slug") == slug_a
 
 
+class TestSignInStaysInItsCompany:
+    """Security review 2026-11-27, item 5. With LOGIN_ASKS_FOR_COMPANY off, a
+    bare /login signs in to the default database and leaves the session
+    with no company. The next /<company>/ URL used to bind that sign-in to
+    the URL's company, and the guards only check that an account with the
+    same username or employee ID is active there -- so the default
+    database's test_admin became company B's test_admin."""
+
+    @staticmethod
+    def _same_username_in(db_engine, schema, username):
+        cur = db_engine.cursor()
+        cur.execute(
+            f'INSERT INTO "{schema}".admin_users (username, password, email, role, password_changed_at) '
+            "SELECT username, password, email, role, password_changed_at FROM public.admin_users WHERE username=%s",
+            (username,))
+        cur.close()
+
+    @staticmethod
+    def _bare_login(client, account):
+        resp = client.post("/login", data={"identifier": account["username"], "password": account["password"]},
+                           follow_redirects=False)
+        assert resp.status_code == 302
+        with client.session_transaction() as sess:
+            assert sess.get("admin_logged_in") is True and not sess.get("tenant_db")
+
+    def test_a_default_database_sign_in_is_not_carried_into_a_company(
+            self, client, db_engine, two_tenants, seed_admin):
+        _, _, slug_b, schema_b = two_tenants
+        self._same_username_in(db_engine, schema_b, seed_admin["username"])
+        self._bare_login(client, seed_admin)
+        assert client.get("/admin", follow_redirects=False).status_code == 200  # its own database
+
+        resp = client.get(f"/{slug_b}/admin", follow_redirects=False)
+        assert resp.status_code == 302
+        assert resp.headers["Location"].startswith(f"/{slug_b}/")
+        with client.session_transaction() as sess:
+            assert not sess.get("admin_logged_in") and not sess.get("admin_username")
+
+    def test_the_default_databases_own_company_url_keeps_the_sign_in(self, client, seed_admin):
+        # tests/conftest.py registers the default database as company
+        # "att-test-suite", as a server whose DB_NAME is a company's would.
+        self._bare_login(client, seed_admin)
+        assert client.get("/att-test-suite/admin", follow_redirects=False).status_code == 200
+        with client.session_transaction() as sess:
+            assert sess.get("admin_logged_in") is True
+            assert sess.get("tenant_slug") == "att-test-suite"
+
+    def test_a_sign_in_waiting_for_its_code_is_not_carried_into_a_company(self, client, two_tenants):
+        _, _, slug_b, _ = two_tenants
+        with client.session_transaction() as sess:
+            sess.update(mfa_pending=True, mfa_user="test_admin", mfa_challenge_id=1)
+        client.get(f"/{slug_b}/login")
+        with client.session_transaction() as sess:
+            assert not any(sess.get(key) for key in ("mfa_pending", "mfa_user", "mfa_challenge_id"))
+
+    def test_a_binding_without_a_slug_must_be_the_urls_company(self, client, two_tenants):
+        slug_a, _, slug_b, _ = two_tenants
+        login = {"identifier": ADMIN_A, "password": "password-1234"}
+
+        # Bound to A with no slug recorded: B's URL used to record B's slug
+        # and keep serving A's data under it.
+        client.post(f"/{slug_a}/login", data=login, follow_redirects=False)
+        with client.session_transaction() as sess:
+            del sess["tenant_slug"]
+        assert client.get(f"/{slug_b}/admin", follow_redirects=False).status_code == 302
+        with client.session_transaction() as sess:
+            assert not sess.get("admin_logged_in")
+
+        # On A's own URL it is kept, and the slug recorded.
+        client.post(f"/{slug_a}/login", data=login, follow_redirects=False)
+        with client.session_transaction() as sess:
+            del sess["tenant_slug"]
+        assert client.get(f"/{slug_a}/admin", follow_redirects=False).status_code == 200
+        with client.session_transaction() as sess:
+            assert sess.get("admin_logged_in") is True and sess.get("tenant_slug") == slug_a
+
+
 class TestFormFieldCannotSelectTenant:
     """Defense-in-depth regression coverage: a POST body field that happens
     to look like a tenant/company identifier (company_id) must never be able
