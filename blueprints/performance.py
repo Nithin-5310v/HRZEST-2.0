@@ -16,7 +16,7 @@ from utils.auth import (
 from utils.helpers import (
     tpath, co_scope_column, hr_scope_column, hr_scope_denied, _db, get_pending_counts, get_company_settings,
     get_employee_sidebar_info, company_today, int_param, emp_id_param,
-    self_service_emp_id, self_service_return_path, audit_read,
+    self_service_emp_id, self_service_return_path, audit_read, admin_actor, own_record_denied,
 )
 from utils.csv_export import spreadsheet_safe
 from utils.data_cache import data_cache
@@ -115,14 +115,18 @@ def _acting_hr_username():
 
 
 def _hr_write_denied(emp_id):
-    """True if the acting principal is HR and may not write performance data
-    for emp_id: not one of its assigned employees, or itself. Unlike
-    hr_scope_denied() -- which deliberately allows self-access so an HR
-    session can still see its own record -- a write path must never let HR
-    rate its own review/KPIs. Always False for non-HR roles."""
+    """True if the acting principal may not write performance data for
+    emp_id. Nobody below the owner rates their own review or KPIs
+    (own_record_denied) -- ratings feed the performance bonus. HR may write
+    only for its assigned employees; any other team-scoped role only for its
+    team (hr_scope_denied). Unlike hr_scope_denied() alone -- which lets a
+    role-holder see its own record -- a write path never lets them rate
+    themselves. Always False for the owner and superadmin."""
+    if own_record_denied(emp_id):
+        return True
     hr_user = _acting_hr_username()
     if not hr_user:
-        return False
+        return hr_scope_denied(emp_id)
     if emp_id == hr_user:
         return True
     with _db() as (cursor, _conn):
@@ -327,6 +331,7 @@ def performance():
 
 @performance_bp.route("/performance_review/<emp_id>", methods=["GET"])
 @admin_required
+@require_access("performance")
 def performance_review(emp_id):
     if hr_scope_denied(emp_id):
         flash("Employee not found.", "error")
@@ -389,6 +394,7 @@ def performance_review(emp_id):
 
 @performance_bp.route("/performance_save_review", methods=["POST"])
 @admin_required
+@require_access("performance", "edit")
 def performance_save_review():
     emp_id = emp_id_param(request.form["employee_id"])
     q = int_param(request.form["quarter"])
@@ -432,6 +438,7 @@ def performance_save_review():
 
 @performance_bp.route("/performance_add_kpi", methods=["POST"])
 @admin_required
+@require_access("performance", "edit")
 def performance_add_kpi():
     emp_id = emp_id_param(request.form["employee_id"])
     q = int_param(request.form["quarter"])
@@ -476,6 +483,7 @@ def performance_add_kpi():
 
 @performance_bp.route("/performance_rate_kpi", methods=["POST"])
 @admin_required
+@require_access("performance", "edit")
 def performance_rate_kpi():
     kpi_id = int_param(request.form["kpi_id"])
     emp_id = emp_id_param(request.form["employee_id"])
@@ -523,6 +531,7 @@ def performance_rate_kpi():
 
 @performance_bp.route("/performance_delete_kpi", methods=["POST"])
 @admin_required
+@require_access("performance", "edit")
 def performance_delete_kpi():
     kpi_id = int_param(request.form["kpi_id"])
     emp_id = emp_id_param(request.form["employee_id"])
@@ -692,6 +701,7 @@ def api_my_performance_comment():
 
 @performance_bp.route("/performance_export")
 @admin_required
+@require_access("performance")
 @limiter.limit("10 per minute")
 def performance_export():
     import io
@@ -877,6 +887,7 @@ def performance_export():
 
 @performance_bp.route("/performance_import", methods=["POST"])
 @admin_required
+@require_access("performance", "edit")
 def performance_import():
     import io
     import openpyxl
@@ -1012,9 +1023,13 @@ def performance_import():
     if _hr_user:
         cursor.execute("SELECT employee_id FROM employees WHERE is_active=1 AND assigned_hr_username=%s", (_hr_user,))
     else:
-        cursor.execute("SELECT employee_id FROM employees WHERE is_active=1")
+        _scope, _scope_args = hr_scope_column()
+        cursor.execute(f"SELECT employee_id FROM employees WHERE is_active=1 {_scope}", _scope_args)  # nosec B608
     valid_ids = {r[0] for r in cursor.fetchall()}
-    valid_ids.discard(_hr_user)
+    # Nobody below the owner imports ratings for themselves.
+    _me, _my_role = admin_actor()
+    if _my_role not in ("admin", "superadmin"):
+        valid_ids.discard(_me)
 
     imported = 0
     unknown = []

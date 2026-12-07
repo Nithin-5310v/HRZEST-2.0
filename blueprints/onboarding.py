@@ -17,7 +17,7 @@ from utils.csp import trusted_html
 from utils.helpers import (
     tpath, get_company_settings, company_url, _db, hr_scope_column, hr_scope_denied, _validate_upload,
     company_today, company_now, _create_notification, int_param, encrypt_amount, amount,
-    self_service_emp_id, self_service_return_path, audit_read,
+    self_service_emp_id, self_service_return_path, audit_read, can_access,
 )
 from utils.storage import save_private, open_private
 from utils.email_utils import get_email_config, send_email_smtp, send_email_async
@@ -89,7 +89,9 @@ def download_onboarding_document(task_id):
     doc_emp_id, stored_ref, task_title = row
 
     if is_admin:
-        if hr_scope_denied(doc_emp_id):
+        # Someone else's file needs the Onboarding module; their own is theirs.
+        _others = doc_emp_id != session.get("admin_username")
+        if (_others and not can_access("onboarding")) or hr_scope_denied(doc_emp_id):
             flash("Document not found.", "danger")
             return redirect(tpath("/employees"))
     elif doc_emp_id != emp_session:
@@ -325,6 +327,7 @@ def onboarding():
 
 @onboarding_bp.route("/onboarding_template_save", methods=["POST"])
 @admin_required
+@require_access("onboarding", "edit")
 def onboarding_template_save():
     tid = request.form.get("template_id")
     name = request.form.get("name", "").strip()
@@ -417,6 +420,7 @@ def bulk_assign_onboarding():
 
 @onboarding_bp.route("/export_onboarding_csv")
 @admin_required
+@require_access("onboarding")
 @limiter.limit("10 per minute")
 def export_onboarding_csv():
     import csv
@@ -458,6 +462,7 @@ def export_onboarding_csv():
 
 @onboarding_bp.route("/onboarding_template_duplicate", methods=["POST"])
 @admin_required
+@require_access("onboarding", "edit")
 def onboarding_template_duplicate():
     db = get_db_connection()
     cursor = db.cursor()
@@ -494,6 +499,7 @@ def onboarding_template_duplicate():
 
 @onboarding_bp.route("/onboarding_template_delete", methods=["POST"])
 @admin_required
+@require_access("onboarding", "edit")
 def onboarding_template_delete():
     db = get_db_connection()
     cursor = db.cursor()
@@ -509,6 +515,7 @@ def onboarding_template_delete():
 
 @onboarding_bp.route("/onboarding_task_save", methods=["POST"])
 @admin_required
+@require_access("onboarding", "edit")
 def onboarding_task_save():
     task_id = request.form.get("task_id")
     tid = int_param(request.form.get("template_id"))
@@ -542,6 +549,7 @@ def onboarding_task_save():
 
 @onboarding_bp.route("/onboarding_task_delete", methods=["POST"])
 @admin_required
+@require_access("onboarding", "edit")
 def onboarding_task_delete():
     db = get_db_connection()
     cursor = db.cursor()
@@ -559,6 +567,7 @@ def onboarding_task_delete():
 
 @onboarding_bp.route("/onboarding_template_detail/<int:tid>")
 @admin_required
+@require_access("onboarding")
 def onboarding_template_detail(tid):
     db = get_db_connection()
     cursor = db.cursor()
@@ -681,6 +690,7 @@ def onboarding_assign():
 
 @onboarding_bp.route("/onboarding_detail/<int:ob_id>")
 @admin_required
+@require_access("onboarding")
 def onboarding_detail(ob_id):
     db = get_db_connection()
     cursor = db.cursor()
@@ -716,6 +726,7 @@ def onboarding_detail(ob_id):
 
 @onboarding_bp.route("/onboarding_admin_task_update", methods=["POST"])
 @admin_required
+@require_access("onboarding", "edit")
 def onboarding_admin_task_update():
     db = get_db_connection()
     cursor = db.cursor()
@@ -753,6 +764,7 @@ def onboarding_admin_task_update():
 
 @onboarding_bp.route("/onboarding_close", methods=["POST"])
 @admin_required
+@require_access("onboarding", "edit")
 def onboarding_close():
     db = get_db_connection()
     cursor = db.cursor()

@@ -15,14 +15,14 @@ from flask import (
     flash, g,
 )
 
-from extensions import app_log
+from extensions import app_log, log_security_event
 from database import get_db_connection
 from utils.attendance_utils import is_company_working_day, scan_overtime
 from utils import overtime as ot
 from utils import overtime_requests as otr
 from utils.auth import (
     admin_required, employee_required, any_user_required, api_required, employee_api_required, api_role_required,
-    require_access, MANAGER_ROLE, role_required,
+    require_access, api_require_access, MANAGER_ROLE, role_required,
 )
 from utils.helpers import (
     tpath, _audit, _create_notification, get_company_settings, co_scope_subquery, co_scope_column,
@@ -30,7 +30,7 @@ from utils.helpers import (
     get_employee_sidebar_info, coerce_datetime, invalidate_pending_counts_cache, int_param,
     notify_new_holiday, encrypt_amount, self_service_emp_id, self_service_return_path,
     manager_scope_subquery, manager_scope_column, manager_scope_denied, can_access,
-    parse_finite_float, invalidate_settings_cache,
+    parse_finite_float, invalidate_settings_cache, own_record_denied,
 )
 from utils.email_utils import send_email_async, get_email_config, get_admin_emails
 from utils.leave_utils import get_indian_holidays
@@ -55,6 +55,7 @@ _LEAVE_APPROVER_ROLES = ("admin", "hr", "manager")
 
 @leave_bp.route("/add_holiday", methods=["POST"])
 @admin_required
+@require_access("leaves", "edit")
 def add_holiday():
     date = request.form["date"]
     year = date[:4]
@@ -77,6 +78,7 @@ def add_holiday():
 
 @leave_bp.route("/import_indian_holidays", methods=["POST"])
 @admin_required
+@require_access("leaves", "edit")
 def import_indian_holidays():
     year = int_param(request.form.get("year", company_today().year))
     holidays_list = get_indian_holidays(year)
@@ -98,6 +100,7 @@ def import_indian_holidays():
 
 @leave_bp.route("/delete_holiday/<int:hid>", methods=["POST"])
 @admin_required
+@require_access("leaves", "edit")
 def delete_holiday(hid):
     year = int_param(request.form.get("year") or company_today().year)
     db = get_db_connection()
@@ -262,6 +265,7 @@ def request_leave():
 
 @leave_bp.route("/leave_balance")
 @admin_required
+@require_access("leaves")
 def leave_balance():
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
@@ -336,6 +340,7 @@ def leave_balance():
 
 @leave_bp.route("/set_leave_balance", methods=["POST"])
 @admin_required
+@require_access("leaves", "edit")
 def set_leave_balance():
     emp_id = request.form.get("employee_id")
     lt_id = int_param(request.form.get("leave_type_id"))
@@ -343,6 +348,12 @@ def set_leave_balance():
     year = int_param(request.form.get("year", company_today().year))
     if hr_scope_denied(emp_id):
         flash("Employee not found.", "error")
+        return redirect(tpath(f"/leave_balance?year={year}"))
+    # Paid leave is pay: nobody below the owner sets their own balance.
+    if own_record_denied(emp_id):
+        log_security_event("access.denied", "Role-holder tried to set their own leave balance",
+                           level="WARNING", identifier=emp_id)
+        flash("You can't change your own leave balance. Ask the Administrator.", "error")
         return redirect(tpath(f"/leave_balance?year={year}"))
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
@@ -671,6 +682,7 @@ def leave_action(lid):
 
 @leave_bp.route("/leave_calendar")
 @admin_required
+@require_access("leaves")
 def leave_calendar():
     import calendar as cal_mod
     from collections import defaultdict
@@ -1050,15 +1062,15 @@ def _approving_own_record(emp_id):
     the owner Administrator (security review 2026-11-20: it used to cover only
     the built-in hr/manager keys, so any custom role such as a "Team Lead"
     with leaves:edit could approve its own leave or credit its own comp-off).
+    The rule lives in utils.helpers.own_record_denied, shared with the other
+    pay-affecting write routes.
     """
-    return (session.get("admin_role") not in ("admin", "superadmin")
-            and emp_id == session.get("admin_username"))
+    return own_record_denied(emp_id)
 
 
 def _api_approving_own_record(emp_id):
     """Bearer-token twin of _approving_own_record() -- see its docstring."""
-    username, role = admin_actor()
-    return bool(username) and role not in ("admin", "superadmin") and emp_id == username
+    return own_record_denied(emp_id)
 
 
 @leave_bp.route("/api/leave_requests", methods=["GET"])
@@ -1536,6 +1548,7 @@ def api_employee_holidays():
 
 @leave_bp.route("/api/overtime", methods=["GET"])
 @api_required
+@api_require_access("overtime")
 @data_cache("leave")
 def api_overtime():
     """API endpoint for fetching real overtime records from database.
@@ -1631,6 +1644,7 @@ def api_overtime_action(oid):
 
 @leave_bp.route("/api/compoff", methods=["GET"])
 @api_required
+@api_require_access("overtime")
 @data_cache("leave")
 def api_compoff():
     """API endpoint for fetching real comp-off balances from the database.
@@ -2162,12 +2176,13 @@ def overtime_settings():
 
 @leave_bp.route("/compoff")
 @admin_required
+@require_access("overtime")
 def compoff():
     return redirect(tpath("/overtime?tab=compoff"))
 
 
 @leave_bp.route("/compoff_settings", methods=["POST"])
-@admin_required
+@role_required("admin")
 def compoff_settings():
     min_ot = int_param(request.form.get("min_ot_minutes", 120))
     mpd = int_param(request.form.get("minutes_per_day", 480))

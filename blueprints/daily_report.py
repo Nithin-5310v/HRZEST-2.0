@@ -18,7 +18,7 @@ from flask import Blueprint, g as _g, jsonify
 
 from database import get_db_connection
 from extensions import app, app_log
-from utils.auth import admin_required
+from utils.auth import admin_required, require_access
 from utils.email_utils import get_email_config, send_email_async, get_admin_emails
 from utils.helpers import get_pending_counts, company_today
 
@@ -279,6 +279,7 @@ def send_weekly_employee_digests():
 
 @daily_report_bp.route("/api/admin/trigger_daily_report", methods=["POST"])
 @admin_required
+@require_access("reports", "edit")
 def trigger_daily_report():
     """Any admin can manually trigger the daily report for testing."""
     t = threading.Thread(target=generate_and_send_daily_report, daemon=True)
@@ -288,6 +289,7 @@ def trigger_daily_report():
 
 @daily_report_bp.route("/api/admin/trigger_weekly_digest", methods=["POST"])
 @admin_required
+@require_access("reports", "edit")
 def trigger_weekly_digest():
     """Triggers the weekly employee email digest."""
     t = threading.Thread(target=send_weekly_employee_digests, daemon=True)

@@ -19,7 +19,7 @@ from flask import Blueprint, request, session, jsonify, redirect, g
 
 from extensions import app_log, limiter, log_security_event
 from database import get_db_connection, get_master_db
-from utils.auth import admin_required
+from utils.auth import role_required
 from utils.helpers import get_company_settings, invalidate_settings_cache, tpath
 from utils.plan_limits import get_per_employee_paise, format_price_inr, get_tenant_employee_count
 from utils.tax_invoice import on_payment_completed
@@ -83,7 +83,7 @@ _DEMO_ORDER_PREFIX = "demo_seat_order_"
 
 
 @seats_bp.route("/settings/seats", methods=["GET"])
-@admin_required
+@role_required("admin")
 def seats_page():
     # Retired as a standalone page -- embedded into Settings > Finances >
     # Billing instead (templates/settings.html's #ss-billing) so it behaves
@@ -95,7 +95,7 @@ def seats_page():
 
 
 @seats_bp.route("/api/seats/create_order", methods=["POST"])
-@admin_required
+@role_required("admin")
 @limiter.limit("10 per minute")
 def create_order():
     co = get_company_settings()
@@ -155,7 +155,7 @@ def create_order():
 
 
 @seats_bp.route("/api/seats/verify_payment", methods=["POST"])
-@admin_required
+@role_required("admin")
 @limiter.limit("20 per minute")
 def verify_payment():
     data = request.get_json(silent=True) or request.form

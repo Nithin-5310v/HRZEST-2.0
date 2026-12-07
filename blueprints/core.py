@@ -12,7 +12,7 @@ from extensions import limiter, app_log, log_security_event
 from database import get_db_connection, transaction
 from utils.auth import (
     admin_required,
-    api_required, api_role_required, HR_ROLE, check_password_hash, generate_password_hash, password_needs_rehash, _hash_token,
+    api_required, api_require_access, api_role_required, HR_ROLE, check_password_hash, generate_password_hash, password_needs_rehash, _hash_token,
     _check_login_lockout, _record_login_failure, _clear_login_failures,
     validate_new_password, own_company_name, dummy_password_check, _mask_identifier, stamp_password_version,
     turnstile_enabled, _TURNSTILE_SITE_KEY, employment_ended_on, access_ended_message,
@@ -23,6 +23,7 @@ from utils.helpers import (
     _db, get_auth_config, validate_employee_email_domain,
     get_pending_counts, tpath, add_employee_seat_cap_check,
     get_company_settings, _safe_app_url, company_today, encrypt_contact, csp_nonce_attr,
+    admin_actor, can_access,
 )
 from utils.plan_limits import get_tenant_employee_count, calculate_price, format_price_inr, get_billing_snapshot
 from utils.email_utils import public_contact_email
@@ -420,6 +421,12 @@ def api_dashboard():
         ORDER BY e.name
     """, (today,))
     rows = cursor.fetchall()
+    # Who checked in today is Attendance data: a role without that module
+    # gets the rest of the dashboard, and no attendance (the app shows 0).
+    _username, _role = admin_actor()
+    if not (_role and can_access("attendance", role=_role)):
+        present = late = None
+        rows = []
     today_rows = [
         {
             "employee_id": r[0], "name": r[1],
@@ -452,7 +459,7 @@ def api_dashboard():
 
     return jsonify({
         "ok": True, "total": total, "present": present,
-        "absent": total - present, "late": late,
+        "absent": None if present is None else total - present, "late": late,
         "today": today.strftime("%d %b %Y"), "today_rows": today_rows,
         "pending_leaves": pending_leaves, "pending_resignations": pending_resignations,
         "pending_tickets": pending_tickets, "unread_notifications": unread_notifications,
@@ -653,6 +660,7 @@ def mobile_bridge_login(token):
 
 @core_bp.route("/api/settings/update", methods=["POST"])
 @api_required
+@api_role_required("admin")
 def api_settings_update():
     data = request.get_json() or {}
     return jsonify({"ok": True, "msg": "System settings updated successfully.", "settings": data})
@@ -963,6 +971,7 @@ def api_employee_logout():
 @core_bp.route("/api/employee/signup", methods=["POST"])
 @limiter.limit("5 per minute")
 @api_required
+@api_require_access("employees", "edit")
 def api_employee_signup():
     """The app's admin Add Employee (mobile/src/api/client.js's addEmployee):
     creates an employee with the password the admin typed. Needs an admin

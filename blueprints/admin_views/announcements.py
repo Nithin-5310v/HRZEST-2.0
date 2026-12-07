@@ -160,6 +160,7 @@ def test_email():
 
 @admin_views_bp.route("/api/admin/expiring_documents", methods=["GET"])
 @admin_required
+@require_access("employees")
 @data_cache("admin_views")
 def api_expiring_documents():
     """Documents expiring within ?days= (default 30), by the company's date and

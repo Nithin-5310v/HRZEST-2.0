@@ -269,6 +269,7 @@ def api_departments():
 
 @employees_bp.route("/employee_detail/<emp_id>")
 @admin_required
+@require_access("employees")
 def employee_detail(emp_id):
     if _hr_scope_denied(emp_id):
         return "Employee not found", 404

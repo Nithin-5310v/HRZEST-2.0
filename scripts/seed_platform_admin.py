@@ -33,7 +33,7 @@ os.chdir(_ROOT)
 
 import database as db  # noqa: E402
 from extensions import log_security_event  # noqa: E402
-from utils.auth import generate_password_hash, validate_new_password  # noqa: E402
+from utils.auth import _lockout_key, generate_password_hash, validate_new_password  # noqa: E402
 
 # Fits platform_admins.username VARCHAR(100). Plain ASCII only: the sign-in
 # form strips spaces, and look-alike Unicode letters would allow two names
@@ -128,6 +128,12 @@ def seed(username, password, email=None, reset=False):
             )
             cur.execute("DELETE FROM login_otp_challenges WHERE kind=%s AND username=%s",
                         ("platform_admin", username))
+            # A reset also lifts a sign-in lock, so the owner isn't kept out
+            # by someone else's wrong guesses (blueprints/platform_admin/auth.py).
+            cur.execute("SELECT to_regclass('login_attempts') IS NOT NULL")
+            if cur.fetchone()[0]:
+                cur.execute("DELETE FROM login_attempts WHERE identifier=%s AND attempt_type=%s",
+                            (_lockout_key(username), "platform_admin"))
         else:
             cur.execute("INSERT INTO platform_admins (username, password, email) VALUES (%s, %s, %s)",
                         (username, hashed, email))

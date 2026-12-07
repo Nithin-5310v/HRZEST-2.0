@@ -196,6 +196,7 @@ def delete_employee(emp_id):
 
 @employees_bp.route("/edit_employee/<emp_id>", methods=["GET"])
 @admin_required
+@require_access("employees", "edit")
 def edit_employee_page(emp_id):
     if _hr_scope_denied(emp_id):
         return "Employee not found", 404
@@ -214,6 +215,7 @@ def edit_employee_page(emp_id):
 
 @employees_bp.route("/employee_profile/<emp_id>")
 @admin_required
+@require_access("employees")
 def employee_profile(emp_id):
     if _hr_scope_denied(emp_id):
         return "Employee not found", 404
@@ -520,6 +522,7 @@ def edit_employee():
 
 @employees_bp.route("/api/employee_info/<emp_id>")
 @admin_required
+@require_access("employees")
 @data_cache("employees")
 def api_employee_info(emp_id):
     if _hr_scope_denied(emp_id):
