@@ -280,7 +280,8 @@ def notify_employee(emp_id, emp_name, emp_email, alerts_on, day, status, minutes
     if status == "Approved" and window:
         from utils.workday import OT_EARLY_CHECKIN_MIN, _time
         start = _time(window[0])
-        opens = (datetime.datetime.combine(datetime.date.today(), start)
+        # Clock arithmetic only: any date will do (not the server's today).
+        opens = (datetime.datetime.combine(datetime.date(2000, 1, 1), start)
                  - datetime.timedelta(minutes=OT_EARLY_CHECKIN_MIN)).strftime("%H:%M")
         detail = (f"Time: {window_label(*window)}. Check in again from {opens}; you are checked out at "
                   f"{window_label(*window)[-5:]}. The time you work in that window is paid with your salary.")
