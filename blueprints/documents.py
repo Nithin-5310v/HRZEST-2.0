@@ -13,7 +13,7 @@ from utils.auth import (
 from utils.helpers import (
     tpath, _audit, _validate_upload, _safe_referrer_redirect, hr_scope_denied, _create_notification, validate_emp_id,
     hr_scope_subquery, int_param,
-    self_service_emp_id, self_service_return_path, audit_read,
+    self_service_emp_id, self_service_return_path, audit_read, can_access,
 )
 from utils.storage import save_private, open_private, delete_private
 from utils.data_cache import data_cache
@@ -26,6 +26,7 @@ _DOC_ALLOWED_EXT = {'pdf', 'jpg', 'jpeg', 'png', 'doc', 'docx', 'xls', 'xlsx'}
 
 @documents_bp.route("/upload_document", methods=["POST"])
 @admin_required
+@require_access("employees", "edit")
 def upload_document():
     emp_id = request.form.get('employee_id', '').strip()
     doc_type = request.form.get('doc_type', '').strip()
@@ -80,6 +81,7 @@ def upload_document():
 
 @documents_bp.route("/delete_document/<int:did>", methods=["POST"])
 @admin_required
+@require_access("employees", "edit")
 def delete_document(did):
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
@@ -150,9 +152,12 @@ def download_document(did):
     if not enforce_ownership(doc_emp_id, "document", did):
         flash("Access denied.", "danger")
         return redirect(tpath("/employee_portal"))
-    # enforce_ownership lets every admin session through; a team-scoped role
-    # may only download its own people's documents.
-    if is_admin and hr_scope_denied(doc_emp_id):
+    # enforce_ownership lets every admin session through: someone else's
+    # document needs the Employees module (these are ID scans and
+    # certificates), and a team-scoped role may only download its own
+    # people's. A role-holder's own documents (My workspace) stay theirs.
+    _others = doc_emp_id != session.get("admin_username")
+    if is_admin and ((_others and not can_access("employees")) or hr_scope_denied(doc_emp_id)):
         flash("Document not found.", "danger")
         return redirect(tpath("/employees"))
     try:
@@ -437,6 +442,7 @@ _EMPLOYEE_VERIFICATION_DOC_LABELS = {"id_proof": "ID Proof", "address_proof": "A
 
 @documents_bp.route("/upload_verification_document", methods=["POST"])
 @admin_required
+@require_access("employees", "edit")
 def upload_verification_document():
     emp_id = request.form.get('employee_id', '').strip()
     doc_kind = request.form.get('doc_kind', '').strip()
@@ -478,6 +484,7 @@ def upload_verification_document():
 
 @documents_bp.route("/employees/<emp_id>/documents/<int:did>/verify", methods=["POST"])
 @admin_required
+@require_access("employees", "edit")
 def verify_employee_document(emp_id, did):
     action = request.form.get("action", "").strip()
     reason = request.form.get("reason", "").strip()[:500]

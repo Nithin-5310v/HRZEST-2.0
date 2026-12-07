@@ -5,9 +5,12 @@ from database import get_db_connection
 from flask import abort, flash, redirect, request, send_file
 from io import BytesIO
 from qr_generator import generate_qr, qr_badge_png
-from utils.auth import admin_required, any_user_required
+from extensions import log_security_event
+from utils.auth import admin_required, any_user_required, require_access
 from utils.face_utils import _face_recognition_available, face_recognition, detection_array
-from utils.helpers import _validate_image_file, hr_scope_denied as _hr_scope_denied, tpath, self_service_emp_id
+from utils.helpers import (
+    _validate_image_file, hr_scope_denied as _hr_scope_denied, tpath, self_service_emp_id, own_record_denied,
+)
 from utils.storage import decrypted_stream, open_private, save_upload, send_image
 from utils.tenant_files import face_photo_path, resolve_face_photo
 from . import employees_bp
@@ -15,11 +18,20 @@ from . import employees_bp
 
 @employees_bp.route("/update_employee_photo/<emp_id>", methods=["POST"])
 @admin_required
+@require_access("employees", "edit")
 def update_employee_photo(emp_id):
     # The enrolled photo is the reference image for face check-in, so a
     # team-scoped role may only replace it for its own people.
     if _hr_scope_denied(emp_id):
         flash("Employee not found.", "error")
+        return redirect(tpath("/employees"))
+    # Nor their own: a role-holder replacing their own reference photo could
+    # let someone else check in as them (admin_action's update_face has the
+    # same rule).
+    if own_record_denied(emp_id):
+        log_security_event("access.denied", "Role-holder tried to replace their own check-in photo",
+                           level="WARNING", identifier=emp_id)
+        flash("You can't change your own check-in photo here. Ask the Administrator.", "error")
         return redirect(tpath("/employees"))
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
@@ -66,6 +78,7 @@ def update_employee_photo(emp_id):
 
 @employees_bp.route("/regenerate_qr/<emp_id>", methods=["POST"])
 @admin_required
+@require_access("employees", "edit")
 def regenerate_qr(emp_id):
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
@@ -86,6 +99,7 @@ def regenerate_qr(emp_id):
 
 @employees_bp.route("/employees/<emp_id>/qr")
 @admin_required
+@require_access("employees")
 def admin_view_qr(emp_id):
     """Admin/HR-side twin of blueprints/employee_portal.py's my_qr() -- the
     only two sanctioned ways to ever read an employee's attendance QR back
@@ -115,6 +129,7 @@ def admin_view_qr(emp_id):
 
 @employees_bp.route("/dataset/<path:filename>")
 @admin_required
+@require_access("employees")
 def serve_dataset(filename):
     """An employee's photo in the CURRENT company only. Used to serve any
     path under the shared dataset/ folder, so any company's admin could

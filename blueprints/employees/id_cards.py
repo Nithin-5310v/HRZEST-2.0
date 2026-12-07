@@ -8,7 +8,7 @@ from flask import jsonify
 from io import BytesIO
 from qr_generator import generate_qr
 from utils.attendance_utils import _td_to_time
-from utils.auth import HR_ROLE, admin_required, api_required, api_role_required
+from utils.auth import HR_ROLE, admin_required, api_required, api_role_required, require_access
 from utils.helpers import decrypt_pii, get_company_settings, hr_scope_denied
 from utils.storage import open_image, open_private
 from utils.tenant_files import resolve_face_photo
@@ -742,6 +742,7 @@ def _build_id_card_buf(emp_id):
 
 @employees_bp.route("/admin_id_card/<emp_id>")
 @admin_required
+@require_access("employees")
 def admin_id_card(emp_id):
     from flask import send_file
     # The card carries the employee's signed attendance QR: team-scoped
@@ -758,6 +759,7 @@ def admin_id_card(emp_id):
 
 @employees_bp.route("/admin_view_id_card/<emp_id>")
 @admin_required
+@require_access("employees")
 def admin_view_id_card(emp_id):
     from flask import send_file
     if hr_scope_denied(emp_id):  # see admin_id_card()

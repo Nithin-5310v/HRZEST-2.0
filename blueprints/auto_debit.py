@@ -31,7 +31,7 @@ from flask import Blueprint, request, session, jsonify, g
 
 from extensions import app_log, limiter, log_security_event
 from database import get_db_connection, get_master_db
-from utils.auth import admin_required
+from utils.auth import role_required
 from utils.helpers import get_company_settings, coerce_datetime, platform_today
 from utils.plan_limits import get_per_employee_paise, calculate_price, format_price_inr, get_tenant_employee_count
 from utils.billing_cycle import (
@@ -173,7 +173,7 @@ def _first_charge_date(tenant_schema):
 
 
 @auto_debit_bp.route("/api/auto_debit/enroll", methods=["POST"])
-@admin_required
+@role_required("admin")
 @limiter.limit("10 per minute")
 def enroll():
     co = get_company_settings()
@@ -325,7 +325,7 @@ def _confirm_replacement(mandate, subscription_id):
 
 
 @auto_debit_bp.route("/api/auto_debit/confirm", methods=["POST"])
-@admin_required
+@role_required("admin")
 @limiter.limit("20 per minute")
 def confirm():
     data = request.get_json(silent=True) or request.form
@@ -394,7 +394,7 @@ def confirm():
 
 
 @auto_debit_bp.route("/api/auto_debit/update_quantity", methods=["POST"])
-@admin_required
+@role_required("admin")
 @limiter.limit("10 per minute")
 def update_quantity():
     """Settings > Billing's "Update Auto-Debit" (and the employee-added
@@ -422,7 +422,7 @@ def update_quantity():
 
 
 @auto_debit_bp.route("/api/auto_debit/cancel", methods=["POST"])
-@admin_required
+@role_required("admin")
 @limiter.limit("10 per minute")
 def cancel():
     mandate = _get_mandate(g.tenant_db)

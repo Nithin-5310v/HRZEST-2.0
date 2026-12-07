@@ -127,6 +127,21 @@ def hr_scope_denied(emp_id):
         return cursor.fetchone() is None
 
 
+def own_record_denied(emp_id):
+    """True when an admin-side caller below the owner (web session or app
+    token) targets its own employee record on a route that changes
+    pay-affecting data: attendance, leave balance, performance ratings, or
+    the face photo check-in matches. A role-holder's admin username is
+    their employee ID. The owner Administrator and superadmin are never
+    denied. hr_scope_denied() deliberately lets people reach their own
+    record, so the write routes check this as well (security review
+    2026-11-27; correct_attendance and admin_action already did)."""
+    username, role = admin_actor()
+    if not username or not emp_id or role in ("admin", "superadmin"):
+        return False
+    return str(emp_id).strip().upper() == str(username).strip().upper()
+
+
 # Covered by the team scope above (a manager's direct and indirect reports
 # are part of their team); kept so existing call sites stay unchanged.
 def manager_scope_subquery(alias=""):

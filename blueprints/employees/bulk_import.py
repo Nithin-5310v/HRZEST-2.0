@@ -236,6 +236,7 @@ def _payment_plan(ready_count):
 
 @employees_bp.route("/employees/import/template", methods=["GET"])
 @admin_required
+@require_access("employees", "edit")
 def employee_import_template():
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill

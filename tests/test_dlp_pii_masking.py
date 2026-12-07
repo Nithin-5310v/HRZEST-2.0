@@ -50,8 +50,14 @@ def pii_employee(db_engine):
 
 @pytest.fixture
 def soc_role_admin(seed_admin, db_engine):
-    """Promotes the seeded admin to soc_analyst for the duration of the test."""
+    """Promotes the seeded admin to soc_analyst for the duration of the test,
+    with Employees: view in Settings -> Roles & Access (employee_detail
+    checks it), so what's left to test is the masking."""
     cur = db_engine.cursor()
+    cur.execute("INSERT INTO roles (role_key, display_name, base_type) VALUES ('soc_analyst','SOC analyst','custom') "
+                "ON CONFLICT (role_key) DO NOTHING")
+    cur.execute("INSERT INTO role_permissions (role_key, module, access) VALUES ('soc_analyst','employees','view') "
+                "ON CONFLICT (role_key, module) DO UPDATE SET access=EXCLUDED.access")
     cur.execute("UPDATE admin_users SET role='soc_analyst' WHERE username=%s", (seed_admin["username"],))
     db_engine.commit()
     cur.close()

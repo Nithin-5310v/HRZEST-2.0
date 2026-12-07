@@ -22,7 +22,7 @@ the same form/workflow inline here.
 import datetime
 from flask import Blueprint, jsonify, render_template, request
 from database import get_db_connection
-from utils.auth import role_required, HR_ROLE
+from utils.auth import role_required, require_access, HR_ROLE
 from utils.helpers import (
     tpath, hr_scope_column, hr_scope_subquery, hr_scope_denied, get_company_settings, company_today, int_param,
     audit_read,
@@ -109,6 +109,7 @@ def hr_dashboard():
 
 @hr_dashboard_bp.route("/api/hr_dashboard/employees")
 @role_required(HR_ROLE)
+@require_access("employees")
 @data_cache("hr_dashboard")
 def api_hr_dashboard_employees():
     db = get_db_connection()
@@ -139,6 +140,7 @@ def api_hr_dashboard_employees():
 
 @hr_dashboard_bp.route("/api/hr_dashboard/attendance/today")
 @role_required(HR_ROLE)
+@require_access("attendance")
 @data_cache("hr_dashboard")
 def api_hr_dashboard_attendance_today():
     db = get_db_connection()
@@ -175,6 +177,7 @@ def api_hr_dashboard_attendance_today():
 
 @hr_dashboard_bp.route("/api/hr_dashboard/leave/pending")
 @role_required(HR_ROLE)
+@require_access("leaves")
 @data_cache("hr_dashboard")
 def api_hr_dashboard_leave_pending():
     db = get_db_connection()
@@ -270,6 +273,7 @@ def api_hr_dashboard_payslip(emp_id, year, month):
 
 @hr_dashboard_bp.route("/api/hr_dashboard/payroll/overtime")
 @role_required(HR_ROLE)
+@require_access("overtime")
 @data_cache("hr_dashboard")
 def api_hr_dashboard_overtime():
     today = company_today()
@@ -361,6 +365,7 @@ def api_hr_dashboard_reports():
 
 @hr_dashboard_bp.route("/api/hr_dashboard/onboarding")
 @role_required(HR_ROLE)
+@require_access("onboarding")
 @data_cache("hr_dashboard")
 def api_hr_dashboard_onboarding():
     """New-joiner checklist/progress for this HR session's assigned
@@ -404,6 +409,7 @@ def api_hr_dashboard_onboarding():
 
 @hr_dashboard_bp.route("/api/hr_dashboard/performance")
 @role_required(HR_ROLE)
+@require_access("performance")
 @data_cache("hr_dashboard")
 def api_hr_dashboard_performance():
     """Current-quarter review status for this HR session's assigned
@@ -436,6 +442,7 @@ def api_hr_dashboard_performance():
 
 @hr_dashboard_bp.route("/api/hr_dashboard/tickets")
 @role_required(HR_ROLE)
+@require_access("tickets")
 @data_cache("hr_dashboard")
 def api_hr_dashboard_tickets():
     """Open/in-progress support tickets for this HR session's assigned

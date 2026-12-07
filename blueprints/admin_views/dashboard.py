@@ -14,7 +14,9 @@ from utils.helpers import (
     company_today,
     contact_lookup_keys,
     get_pending_action_counts,
+    can_access,
     hr_scope_column,
+    hr_scope_subquery,
 )
 from utils.payment_history import get_payment_history, get_plan_details
 from utils.data_cache import data_cache
@@ -203,7 +205,9 @@ def admin():
 def api_admin_search():
     """Omnisearch across employees, tickets and leave requests for the
     admin dashboard's search bar. Static admin-page matches (Settings,
-    Analytics, ...) are matched client-side -- no DB query needed for those."""
+    Analytics, ...) are matched client-side -- no DB query needed for those.
+    Each kind is searched only for a role with that module (Settings ->
+    Roles & Access), and a team-scoped role only finds its own team."""
     q = (request.args.get("q") or "").strip()
     if len(q) < 2:
         return jsonify({"ok": True, "results": []})
@@ -214,16 +218,18 @@ def api_admin_search():
     results = []
 
     _co_filter, _co_args = co_scope_column(active_cid, alias="e")
+    _team, _team_args = hr_scope_column(alias="e")
     cursor.execute(
         f"SELECT e.employee_id, e.name, e.email, e.role FROM employees e "  # nosec B608
         # email/phone are encrypted: matched exactly via their blind index
         # (ILIKE on them only still finds rows not yet migrated).
         f"WHERE (e.name ILIKE %s OR e.employee_id ILIKE %s OR e.email ILIKE %s OR e.phone ILIKE %s "
-        f"OR e.email_bidx = ANY(%s) OR e.phone_bidx = ANY(%s)) {_co_filter} "
+        f"OR e.email_bidx = ANY(%s) OR e.phone_bidx = ANY(%s)) {_co_filter} {_team} "
         f"ORDER BY e.name LIMIT 8",
-        (like, like, like, like, contact_lookup_keys("email", q), contact_lookup_keys("phone", q)) + _co_args
+        (like, like, like, like, contact_lookup_keys("email", q), contact_lookup_keys("phone", q))
+        + _co_args + _team_args
     )
-    for eid, name, _email, role in cursor.fetchall():
+    for eid, name, _email, role in (cursor.fetchall() if can_access("employees") else []):
         results.append({
             "type": "employee", "icon": "user",
             "label": name, "sub": eid + (f" · {role}" if role else ""),
@@ -231,14 +237,15 @@ def api_admin_search():
         })
 
     _tk_sub, _tk_args = co_scope_subquery(active_cid, alias="t")
+    _tk_team, _tk_team_args = hr_scope_subquery(alias="t")
     cursor.execute(
         f"SELECT t.id, t.subject, t.status, e.name FROM tickets t "  # nosec B608
         f"JOIN employees e ON t.employee_id=e.employee_id "
-        f"WHERE (t.subject ILIKE %s OR t.category ILIKE %s OR e.name ILIKE %s) {_tk_sub} "
+        f"WHERE (t.subject ILIKE %s OR t.category ILIKE %s OR e.name ILIKE %s) {_tk_sub} {_tk_team} "
         f"ORDER BY t.created_at DESC LIMIT 6",
-        (like, like, like) + _tk_args
+        (like, like, like) + _tk_args + _tk_team_args
     )
-    for _tid, subject, status, emp_name in cursor.fetchall():
+    for _tid, subject, status, emp_name in (cursor.fetchall() if can_access("tickets") else []):
         results.append({
             "type": "ticket", "icon": "ticket",
             "label": subject, "sub": f"{emp_name} · {status}",
@@ -246,14 +253,15 @@ def api_admin_search():
         })
 
     _lv_sub, _lv_args = co_scope_subquery(active_cid, alias="lr")
+    _lv_team, _lv_team_args = hr_scope_subquery(alias="lr")
     cursor.execute(
         f"SELECT lr.id, lr.leave_date, lr.status, e.name FROM leave_requests lr "  # nosec B608
         f"JOIN employees e ON lr.employee_id=e.employee_id "
-        f"WHERE (e.name ILIKE %s OR lr.reason ILIKE %s) {_lv_sub} "
+        f"WHERE (e.name ILIKE %s OR lr.reason ILIKE %s) {_lv_sub} {_lv_team} "
         f"ORDER BY lr.created_at DESC LIMIT 6",
-        (like, like) + _lv_args
+        (like, like) + _lv_args + _lv_team_args
     )
-    for _lid, leave_date, status, emp_name in cursor.fetchall():
+    for _lid, leave_date, status, emp_name in (cursor.fetchall() if can_access("leaves") else []):
         results.append({
             "type": "leave", "icon": "calendar-event",
             "label": f"{emp_name} -- {leave_date}", "sub": status,
