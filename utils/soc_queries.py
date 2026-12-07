@@ -1166,7 +1166,8 @@ SESSIONS_LIMIT = 200
 # password"), for LOCKED_RECENT_DAYS after their last attempt.
 LOCKED_LIMIT = 200
 LOCKED_RECENT_DAYS = 7
-SIGN_IN_PLACES = {"admin": "Website / admin app", "employee": "Employee app"}
+SIGN_IN_PLACES = {"admin": "Website / admin app", "employee": "Employee app",
+                  "totp": "2FA codes"}
 
 
 def _lock_clock():
