@@ -33,6 +33,24 @@
                     SMTP settings include a stored password. Confirm it's you before this loads.
                   </div>
 
+                  {# Linking an authenticator starts with a code emailed to the account
+                     (static/js/totp-setup.js); the QR below comes after it. #}
+                  <div id="email-2fa-emailcode" hidden>
+                    <div data-totp-email="before" hidden>
+                      <div class="u-fs-12 u-c-64748b u-mb-10">No authenticator app is linked to your account yet. To link one, we'll first email a 6-digit code to <b data-totp-email="sent-to"></b>.</div>
+                      <button type="button" class="btn-submit" data-totp-email="send">Email me a code</button>
+                    </div>
+                    <div data-totp-email="after" hidden>
+                      <div class="u-fs-12 u-c-64748b u-mb-10">To link an authenticator app, enter the 6-digit code we emailed to <b data-totp-email="sent-to"></b>.</div>
+                      <div class="u-d-flex u-gap-8">
+                        <input class="u-p-9-12 u-bd-1d5-solid-e2e8f0 u-br-9 u-fs-14 u-ff-monospace" type="text" data-totp-email="code" placeholder="6-digit code" maxlength="6" inputmode="numeric" autocomplete="one-time-code" />
+                        <button type="button" class="btn-submit" data-totp-email="submit">Continue</button>
+                      </div>
+                      <div class="u-mt-10"><a href="#" class="u-fs-11 u-c-94a3b8" data-totp-email="resend">Send a new code</a></div>
+                    </div>
+                    <div class="u-fs-12 u-c-dc2626 u-mt-6" data-totp-email="err" hidden></div>
+                  </div>
+
                   {# First-time enrollment sub-view (hidden unless no TOTP is set up yet) #}
                   <div id="email-2fa-enroll" class="u-d-none">
                     <div class="u-fs-12 u-c-64748b u-mb-10">Scan with Google Authenticator (or any TOTP app), then enter the 6-digit code it shows to confirm setup.</div>

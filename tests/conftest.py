@@ -924,3 +924,25 @@ def seed_direct_report(db_engine, seed_manager_admin):
     cur.execute("DELETE FROM employees WHERE employee_id='TST003'")
     cur.execute("DELETE FROM api_tokens WHERE identity='TST003'")
     cur.close()
+
+
+@pytest.fixture
+def totp_setup(monkeypatch):
+    """Walks an admin session through linking an authenticator, which
+    needs a code emailed to the account first (security review 2026-11-27,
+    item 4): asks for the code, catches the email, sends the code back, and
+    returns the setup answer with the QR and secret. The codes sent are in
+    totp_setup.sent."""
+    import blueprints.admin_views.email_settings as email_settings
+    sent = []
+    monkeypatch.setattr(email_settings, "send_totp_setup_email",
+                        lambda to_email, username, code: sent.append(code) or True)
+
+    def setup(client):
+        data = client.get("/api/settings/2fa/setup").get_json()
+        if data.get("email_code_required"):
+            client.post("/api/settings/2fa/setup", json={"send": True})
+            data = client.post("/api/settings/2fa/setup", json={"email_code": sent[-1]}).get_json()
+        return data
+    setup.sent = sent
+    return setup

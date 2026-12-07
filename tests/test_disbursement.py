@@ -141,10 +141,9 @@ class TestBankConfigSaveAndEncryption:
 
 
 class TestFirstTimeTotpEnrollment:
-    def test_setup_returns_qr_for_admin_with_no_totp_yet(self, client, seed_admin):
+    def test_setup_returns_qr_for_admin_with_no_totp_yet(self, client, seed_admin, totp_setup):
         _admin_session(client, seed_admin)
-        resp = client.get("/api/settings/2fa/setup")
-        data = resp.get_json()
+        data = totp_setup(client)
         assert data["ok"] is True
         assert data["already_enabled"] is False
         assert data["qr_code"].startswith("data:")
@@ -158,14 +157,14 @@ class TestFirstTimeTotpEnrollment:
         assert resp.status_code == 401
         assert resp.get_json()["ok"] is False
 
-    def test_enroll_confirm_with_wrong_code_rejected(self, client, seed_admin):
+    def test_enroll_confirm_with_wrong_code_rejected(self, client, seed_admin, totp_setup):
         _admin_session(client, seed_admin)
-        client.get("/api/settings/2fa/setup")  # generates+stores the secret
+        totp_setup(client)  # generates+stores the secret
         resp = client.post("/api/payout/2fa/enable", json={"code": "000000"})
         assert resp.status_code == 400
         assert resp.get_json()["ok"] is False
 
-    def test_enroll_confirm_with_real_code_unlocks_payout_immediately(self, client, seed_admin, db_engine):
+    def test_enroll_confirm_with_real_code_unlocks_payout_immediately(self, client, seed_admin, db_engine, totp_setup):
         import pyotp
         # require_payout_2fa is off by default in tests (same convention as
         # require_email_2fa) -- turn it on here so this test actually proves
@@ -174,7 +173,7 @@ class TestFirstTimeTotpEnrollment:
         client.application.config["REQUIRE_PAYOUT_2FA"] = True
         try:
             _admin_session(client, seed_admin)
-            setup = client.get("/api/settings/2fa/setup").get_json()
+            setup = totp_setup(client)
             secret = setup["secret"]
             code = pyotp.TOTP(secret).now()
 
@@ -195,8 +194,10 @@ class TestFirstTimeTotpEnrollment:
 
             # And the same TOTP secret now also satisfies the plain verify
             # endpoint on a later visit (enrollment is account-wide, not
-            # re-done per gated area).
-            code2 = pyotp.TOTP(secret).now()
+            # re-done per gated area). A later visit's code: the next
+            # 30-second step's, since each code works only once.
+            import time
+            code2 = pyotp.TOTP(secret).at(int(time.time()) + 30)
             verify_resp = client.post("/api/payout/verify-2fa", json={"code": code2})
             assert verify_resp.status_code == 200
             assert verify_resp.get_json()["ok"] is True

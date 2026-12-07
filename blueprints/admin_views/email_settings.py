@@ -3,7 +3,7 @@
 from database import get_db_connection
 from extensions import app_log, limiter, log_security_event
 from flask import jsonify, request, session
-from utils.auth import _account_key
+from utils.auth import _account_key, _mask_identifier
 from utils.auth import (
     EMAIL_2FA_WINDOW_SEC,
     admin_required,
@@ -17,10 +17,16 @@ from utils.auth import (
 from utils.email_utils import get_email_config, send_email_smtp
 from utils.helpers import decrypt_pii, encrypt_pii
 from utils.data_cache import data_cache
+from utils.login_otp import RESEND_AFTER_SEC, issue_challenge, verify_challenge
 from utils.totp import (
+    TOTP_LOCKED_MSG,
+    admin_totp_state,
     get_or_create_admin_totp_secret,
     mark_totp_enabled,
+    note_totp_failure,
     reset_admin_totp_secret,
+    send_totp_setup_email,
+    totp_locked,
     totp_qr_data_uri,
     verify_totp_code,
 )
@@ -34,17 +40,116 @@ from . import admin_views_bp
 # password on every unrelated save (see fixed POST /email_config below). The
 # whole Email tab is now API-driven and gated behind TOTP step-up instead.
 
-@admin_views_bp.route("/api/settings/2fa/setup")
+# Linking an authenticator needs a code emailed to the account's own address
+# first (security review 2026-11-27, item 4). Every emailed-code sign-in sets
+# totp_enabled, so a secret this route creates works at every step-up gate
+# at once: handed to whoever merely held the session (a stolen cookie, a
+# borrowed laptop), it unlocked Email, Payout and Security settings, and the
+# owner who enrolled later got the same secret. A password check wouldn't
+# do: owners who signed up with Google have no usable password.
+#
+# Nothing about this step is kept in the session. Every response re-sends the
+# session cookie as it was when that request began, so a font or favicon
+# request that started before GET's reply finished after it and put back a
+# cookie without the code. The pending code is found by account instead
+# (issue_challenge keeps one per account), and the QR comes only in the reply
+# to the right code.
+_SETUP_CODE_KIND = "totp_setup"
+_SETUP_CODE_TTL_SEC = 600
+
+
+def _account_email(username):
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    try:
+        cursor.execute("SELECT email FROM admin_users WHERE username=%s", (username,))
+        row = cursor.fetchone()
+    finally:
+        cursor.close()
+        db.close()
+    return (row[0] or "").strip() if row else ""
+
+
+_NO_EMAIL = ({"ok": False, "msg": "Your account has no email address to send a code to. "
+                                  "Ask the Administrator to add one."}, 400)
+
+
+def _send_setup_code(username, email):
+    """Email a code to the account's own address. One code a minute: asking
+    again inside that sends nothing new ("sent": false)."""
+    answer = {"ok": True, "email_code_required": True, "sent_to": _mask_identifier(email), "sent": False}
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    try:
+        cursor.execute("SELECT 1 FROM login_otp_challenges WHERE kind=%s AND username=%s "
+                       "AND created_at > NOW() - make_interval(secs => %s)",
+                       (_SETUP_CODE_KIND, username, RESEND_AFTER_SEC))
+        if cursor.fetchone():
+            return jsonify(answer)
+        _challenge_id, code = issue_challenge(cursor, _SETUP_CODE_KIND, username, _SETUP_CODE_TTL_SEC)
+        db.commit()
+    finally:
+        cursor.close()
+        db.close()
+    if not send_totp_setup_email(email, username, code):
+        return jsonify({"ok": False, "msg": "We couldn't email you a code. Try again later."}), 503
+    log_security_event("auth.2fa_setup_code_sent", "Emailed a code to link an authenticator app",
+                       level="INFO", identifier=username)
+    return jsonify(dict(answer, sent=True))
+
+
+def _setup_code_right(username, code):
+    """Checks the account's pending code; each try counts (5 per code)."""
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    try:
+        cursor.execute("SELECT id FROM login_otp_challenges WHERE kind=%s AND username=%s",
+                       (_SETUP_CODE_KIND, username))
+        row = cursor.fetchone()
+        verified = verify_challenge(cursor, row[0], code, (_SETUP_CODE_KIND,)) if row else None
+        db.commit()
+    finally:
+        cursor.close()
+        db.close()
+    return bool(verified and verified[1] == username)
+
+
+@admin_views_bp.route("/api/settings/2fa/setup", methods=["GET", "POST"])
 @admin_required
-@data_cache("admin_views")
+@limiter.limit("20 per hour", methods=["POST"])
 def api_email_2fa_setup():
-    """Called when the admin has no TOTP enrolled yet -- returns a QR code to
-    scan with an authenticator app. Idempotent: re-generates the same secret
-    (doesn't rotate it) until enrollment is confirmed via /2fa/enable."""
+    """Linking an authenticator app, for an admin who has none linked yet.
+
+    GET  -> {already_enabled: true}, or {email_code_required: true, sent_to}.
+            Changes nothing and sends nothing: Settings asks on every load.
+    POST {send: true}        -> emails the code (static/js/totp-setup.js
+                                does this when the person asks for it).
+    POST {email_code: "..."} -> the QR code to scan, once the code is right.
+
+    Wrong codes count towards the authenticator lock (utils/totp.py), so
+    guessing stops at 4 tries per 15 minutes whatever the address. The
+    secret is kept (not rotated) until enrollment is confirmed via
+    /2fa/enable."""
     username = session.get("admin_username")
-    secret, enabled = get_or_create_admin_totp_secret(username)
-    if enabled:
+    has_secret, enabled = admin_totp_state(username)
+    if has_secret and enabled:
         return jsonify({"ok": True, "already_enabled": True})
+    email = _account_email(username)
+    if not email:
+        return jsonify(_NO_EMAIL[0]), _NO_EMAIL[1]
+    if request.method == "GET":
+        return jsonify({"ok": True, "email_code_required": True, "sent_to": _mask_identifier(email)})
+    body = request.get_json(silent=True) or {}
+    if body.get("send"):
+        return _send_setup_code(username, email)
+    if totp_locked(username):
+        return jsonify({"ok": False, "msg": TOTP_LOCKED_MSG}), 429
+    if not _setup_code_right(username, str(body.get("email_code") or "")):
+        note_totp_failure(username)
+        log_security_event("auth.2fa_setup_code_failed", "Wrong or expired code to link an authenticator app",
+                           level="WARNING", identifier=username, account_key=_account_key(username))
+        return jsonify({"ok": False, "msg": "That code isn't right, or it has expired."}), 400
+    secret, _enabled = get_or_create_admin_totp_secret(username)
     return jsonify({
         "ok": True, "already_enabled": False,
         "qr_code": totp_qr_data_uri(username, secret),
@@ -59,6 +164,8 @@ def api_email_2fa_enable():
     secret by entering one live code before totp_enabled flips on."""
     username = session.get("admin_username")
     code = (request.get_json(silent=True) or {}).get("code", "")
+    if totp_locked(username):
+        return jsonify({"ok": False, "msg": TOTP_LOCKED_MSG}), 429
     if not verify_totp_code(username, code, require_enabled=False):
         log_security_event("auth.2fa_enroll_failed", "TOTP enrollment confirmation failed",
                            level="WARNING", identifier=username)
@@ -140,6 +247,8 @@ def api_settings_verify_2fa():
     config, so a second cookie would add no isolation, just complexity."""
     username = session.get("admin_username")
     code = (request.get_json(silent=True) or {}).get("code", "")
+    if totp_locked(username):
+        return jsonify({"ok": False, "msg": TOTP_LOCKED_MSG}), 429
     if not verify_totp_code(username, code, require_enabled=True):
         log_security_event("access.denied", "Invalid 2FA code for Email Settings step-up",
                            level="WARNING", identifier=username)
