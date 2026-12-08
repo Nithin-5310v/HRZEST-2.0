@@ -214,8 +214,7 @@ class TestEngine:
         data exercises it."""
         cur = db_engine.cursor()
         for rule in det.RULES:
-            cur.execute(rule.sql, rule.params())
-            cur.fetchall()
+            rule.rows(cur)
 
     def test_rules_have_unique_names_and_valid_levels(self):
         names = [r.name for r in det.RULES]

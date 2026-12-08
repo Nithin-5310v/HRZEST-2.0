@@ -84,6 +84,15 @@ class Rule:
     params: Callable[[], tuple]
     describe: Callable[[tuple], tuple]   # row -> (key, human description, extra fields)
     summary: str = ""
+    # For a rule SQL alone cannot express (the watchlist matches address ranges in
+    # Python): fetch(cursor) -> rows, used instead of `sql`.
+    fetch: Optional[Callable] = None
+
+    def rows(self, cursor):
+        if self.fetch is not None:
+            return self.fetch(cursor)
+        cursor.execute(self.sql, self.params())
+        return cursor.fetchall()
 
 
 def _at(tenant):
@@ -118,6 +127,7 @@ def _rules():
     guessed_n = _int("DETECT_PASSWORD_GUESSED_FAILURES", 8)
     stuffed_accounts = _int("DETECT_STUFFING_SUCCESS_ACCOUNTS", 5)
     bank_days = _int("DETECT_BANK_CHANGE_DAYS", 7)
+    from utils import soc_watchlist
 
     return [
         Rule(
@@ -337,6 +347,15 @@ def _rules():
                        f"against {r[4]} other accounts in the hour before ({r[5]} attempts): a credential-stuffing "
                        f"list found a working password", {"identifier": r[2], "ip": r[1], "failed_count": int(r[5])}),
         ),
+        # Anything an analyst put on the watchlist showing up again: an address, a
+        # range or an account (utils/soc_watchlist.py). Each entry says whether it
+        # pages (ERROR) or only shows as an alert; WARNING is the default.
+        Rule(
+            "watchlist_hit", "WARNING", soc_watchlist.alert_minutes(), "global", "",
+            lambda: (),
+            soc_watchlist.describe,
+            fetch=soc_watchlist.fetch_hits,
+        ),
         # ── tenant-scoped ──
         Rule(
             "mass_export", "WARNING", 60, "tenant",
@@ -507,21 +526,36 @@ def evaluate(cursor, rule: Rule, scope_label: Optional[str] = None, emit=None):
     log_security_event-compatible; defaults to the real one."""
     if emit is None:
         from extensions import log_security_event as emit
-    cursor.execute(rule.sql, rule.params())
+    from utils import soc_suppressions
     fired = []
-    for row in cursor.fetchall():
+    silencers = None
+    for row in rule.rows(cursor):
         key, description, fields = rule.describe(row)
         full_key = f"{scope_label}:{key}" if scope_label else str(key)
         if not _claim(cursor, rule.name, full_key, rule.cooldown_minutes):
             continue
         extra = dict(fields)
+        # A rule may set the level per finding (a watchlist entry pages or not).
+        level = extra.pop("level", None)
+        if level not in ("WARNING", "ERROR"):
+            level = rule.level
+        # An analyst silenced this rule for this address, account or finding
+        # (utils/soc_suppressions.py): counted there, not raised.
+        if silencers is None:
+            silencers = soc_suppressions.active_for(cursor, rule.name)
+        held = soc_suppressions.match(silencers, full_key, extra)
+        if held is not None:
+            soc_suppressions.held_back(cursor, held, description)
+            continue
+        # The finding's own key, so an analyst can silence exactly this one.
+        extra["detection_key"] = full_key[:200]
         if scope_label:
             extra["pattern"] = f"tenant={scope_label}"
         # `identifier` is the pivot the SOC dashboard shows; keep whatever the
         # rule supplied, falling back to the correlation key.
         extra.setdefault("identifier", str(key))
-        emit(f"detection.{rule.name}", description, level=rule.level, **extra)
-        fired.append({"rule": rule.name, "key": full_key, "description": description, "level": rule.level})
+        emit(f"detection.{rule.name}", description, level=level, **extra)
+        fired.append({"rule": rule.name, "key": full_key, "description": description, "level": level})
     return fired
 
 

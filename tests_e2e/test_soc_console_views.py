@@ -49,6 +49,7 @@ ROUTES = [
     ("response-signed-in", "#/response?tab=signedin"),
     ("response-locked", "#/response?tab=locked"),
     ("banreview", "#/banreview"),
+    ("watchlist", "#/watchlist"),
     ("tenants", "#/tenants"),
     ("fraud", "#/fraud"),
     ("detections", "#/detections"),
@@ -58,6 +59,8 @@ ROUTES = [
     ("admin-audit", "#/admin?tab=audit"),
 ]
 VIEWPORTS = {"desktop": {"width": 1366, "height": 900}, "phone": {"width": 390, "height": 844}}
+WATCHED = ("185.220.101.1", "asha@acme.example", "185.220.101.0/24", "45.33.32.156")
+SILENCED = ("185.220.101.1", "e2e-co:hr_bob")
 
 SEED_TRAFFIC = [
     # (route pattern, method, status, hits, total ms, slowest ms, minutes ago)
@@ -136,6 +139,8 @@ def soc(monkeypatch, db_conn, base_url):
         cur.execute("DELETE FROM public.login_attempts WHERE identifier=%s", (LOCKED,))
         cur.execute("DELETE FROM public.known_login_ips WHERE identifier=%s", (LOCKED,))
         cur.execute("DELETE FROM public.admin_users WHERE username=%s", (LOCKED,))
+        cur.execute("DELETE FROM att_master.soc_watchlist WHERE value = ANY(%s)", (list(WATCHED),))
+        cur.execute("DELETE FROM att_master.soc_suppressions WHERE value = ANY(%s)", (list(SILENCED),))
     clean()
     # A company admin locked by wrong passwords (Response -> Locked accounts).
     # locked_until is on the app's clock, as utils/auth.py writes it.
@@ -183,6 +188,18 @@ def soc(monkeypatch, db_conn, base_url):
                 "VALUES ('Credential stuffing against Acme', 'high', 'investigating', 'e2e', 'Three accounts tried')")
     cur.execute("INSERT INTO att_master.soc_ban_reviews (ip, source, reason, hits) VALUES "
                 "('185.220.101.1', 'waf', 'Repeated SQL injection payloads', 3)")
+    cur.execute("INSERT INTO att_master.soc_watchlist (kind, value, reason, level, created_by, expires_at, removed_by, "
+                "removed_at) VALUES "
+                "('ip', '185.220.101.1', 'Came back after the SQL injection case; ban it on sight', 'ERROR', 'e2e', "
+                " NOW() + INTERVAL '7 days', NULL, NULL), "
+                "('account', 'asha@acme.example', 'Password reset after the takeover', 'WARNING', 'e2e', "
+                " NOW() + INTERVAL '30 days', NULL, NULL), "
+                "('cidr', '185.220.101.0/24', 'Tor exit range during the incident', 'WARNING', 'e2e', "
+                " NOW() + INTERVAL '1 day', 'e2e', NOW() - INTERVAL '2 hours')")
+    cur.execute("INSERT INTO att_master.soc_suppressions (rule, kind, value, label, reason, created_by, expires_at, "
+                "held_back, last_held_at, last_detail) VALUES ('credential_stuffing', 'ip', '185.220.101.1', "
+                "'185.220.101.1', 'Partner pen test this week, authorised by the CTO', 'e2e', NOW() + INTERVAL '5 days', "
+                "4, NOW() - INTERVAL '10 minutes', 'One source failed authentication against 6 different accounts')")
     cur.execute("INSERT INTO public.banned_ips (ip, reason, banned_by, expires_at) VALUES "
                 "('45.33.32.156', 'Credential stuffing', 'e2e', NOW() + INTERVAL '1 day')")
     yield {"codes": codes, "url": base_url.replace("127.0.0.1", "localhost")}
@@ -738,3 +755,95 @@ def test_the_header_and_detections_say_when_rules_fail(browser, soc, db_conn):
         ctx.close()
         cur.execute("DELETE FROM att_master.detection_runs")
         cur.close()
+
+
+def test_watch_an_address_from_lookup_then_remove_it(browser, soc):
+    """Lookup -> Watch: the form, the "watched" mark on the address, the entry in
+    Watchlist, and removing it there."""
+    ctx = browser.new_context(viewport=VIEWPORTS["phone"])
+    page = ctx.new_page()
+    try:
+        problems, _ = _watch(page, {"view": "watchlist"})
+        _sign_in(page, soc)
+        page.goto(soc["url"] + "/socperson#/entity?ip=45.33.32.156")
+        page.locator("#view button", has_text="Watch").click()
+        drawer = page.locator("#drawer")
+        expect(drawer.locator("#wTarget")).to_have_value("45.33.32.156")
+        expect(drawer.locator("#wCompany")).to_be_hidden()          # only for accounts
+        drawer.locator("#wReason").fill("Banned for credential stuffing; tell us if it is back")
+        drawer.locator("button", has_text="Page on-call").click()
+        expect(drawer).to_contain_text("pages on-call and opens a case")
+        if SHOTS:
+            os.makedirs(SHOTS, exist_ok=True)
+            page.screenshot(path=os.path.join(SHOTS, "phone-watch-form.png"), full_page=True)
+        drawer.locator("button[type=submit]").click()
+        expect(page.locator("#toasts")).to_contain_text("Watching address 45.33.32.156 for 7 days")
+        expect(page.locator("#view a.chip", has_text="watched")).to_be_visible()
+        expect(page.locator("#view button", has_text="Watch")).to_have_count(0)
+
+        page.goto(soc["url"] + "/socperson#/watchlist")
+        row = page.locator("#view tr", has_text="45.33.32.156")
+        expect(row).to_contain_text("pages")
+        expect(row).to_contain_text("Banned for credential stuffing")
+        expect(page.locator("#view tr", has_text="185.220.101.0/24")).to_contain_text("removed")
+        assert page.evaluate("document.documentElement.scrollWidth - window.innerWidth") <= 1
+        if SHOTS:
+            page.screenshot(path=os.path.join(SHOTS, "phone-watchlist-added.png"), full_page=True)
+        row.locator("button", has_text="Remove").click()
+        page.locator(".soc-dialog button", has_text="Remove").click()
+        expect(page.locator("#toasts")).to_contain_text("Removed from the watchlist")
+        expect(page.locator("#view tr", has_text="45.33.32.156")).to_contain_text("removed")
+        assert problems == [], "\n".join(problems)
+    finally:
+        ctx.close()
+
+
+def test_silence_a_noisy_alert_from_its_drawer(browser, soc, db_conn):
+    """Event drawer -> Silence: the form keyed on the alert's own finding, the
+    Suppressions card and the rule's "silenced" mark on Detections, then Remove."""
+    cur = db_conn.cursor()
+    cur.execute("INSERT INTO public.security_events (event_type, level, message, identifier, tenant, extra_json) "
+                "VALUES ('detection.mass_export', 'WARNING', %s, 'hr_bob', 'e2e-co', %s)",
+                ("'hr_bob' performed 6 export/download actions in 10 minutes",
+                 json.dumps({"detection_key": "e2e-co:hr_bob", "pattern": "tenant=e2e-co"})))
+    cur.close()
+    ctx = browser.new_context(viewport=VIEWPORTS["desktop"])
+    page = ctx.new_page()
+    try:
+        problems, _ = _watch(page, {"view": "silence"})
+        _sign_in(page, soc)
+        page.goto(soc["url"] + "/socperson#/events?event_type=detection.mass_export")
+        page.wait_for_load_state("networkidle")
+        page.locator("#view tbody tr").first.locator("td").first.click()
+        drawer = page.locator("#drawer")
+        expect(drawer).to_contain_text("Event type")
+        drawer.locator("button", has_text="Silence").click()
+        expect(drawer.locator("#sRule")).to_be_disabled()
+        expect(drawer.locator("#sRule")).to_have_value("mass_export")
+        expect(drawer).to_contain_text("This finding: hr_bob")
+        drawer.locator("#sReason").fill("Weekly payroll export, confirmed with HR")
+        drawer.locator("#sDays").select_option("30")
+        if SHOTS:
+            os.makedirs(SHOTS, exist_ok=True)
+            page.screenshot(path=os.path.join(SHOTS, "desktop-silence-form.png"), full_page=True)
+        drawer.locator("button[type=submit]").click()
+        expect(page.locator("#toasts")).to_contain_text("silenced for hr_bob for 30 days")
+
+        page.goto(soc["url"] + "/socperson#/detections")
+        card = page.locator("#view section.card", has_text="Suppressions (")
+        row = card.locator("tr", has_text="Weekly payroll export")
+        expect(row).to_contain_text("Mass data export")
+        expect(row).to_contain_text("this finding")
+        expect(card.locator("tr", has_text="Partner pen test")).to_contain_text("4")
+        catalogue = page.locator("#view section.card", has_text="Rule catalogue")
+        expect(catalogue.locator("tr", has_text="Mass data export")).to_contain_text("silenced for 1 target")
+        if SHOTS:
+            page.screenshot(path=os.path.join(SHOTS, "desktop-suppressions.png"), full_page=True)
+        row.locator("button", has_text="Remove").click()
+        page.locator(".soc-dialog button", has_text="Remove").click()
+        expect(page.locator("#toasts")).to_contain_text("The rule alerts for it again")
+        expect(page.locator("#view section.card", has_text="Suppressions (").locator(
+            "tr", has_text="Weekly payroll export")).to_contain_text("removed")
+        assert problems == [], "\n".join(problems)
+    finally:
+        ctx.close()

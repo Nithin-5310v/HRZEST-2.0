@@ -247,6 +247,9 @@ DETECTIONS = {
     "payroll_diversion_risk": ("Payroll diversion risk", ["T1657", "T1565.001"],
                                "An employee's salary bank account changed shortly before a salary run that "
                                "pays them: the usual way stolen sign-ins are turned into money."),
+    "watchlist_hit": ("Watchlist activity", [],
+                      "Activity from an address, range or account an analyst put on the watchlist: the "
+                      "next attempt by someone already seen."),
     "repeat_liveness_failure": ("Repeated liveness failure", [],
                                 "Punch attempts failing the liveness check repeatedly (spoofing indicator)."),
     "impossible_travel": ("Impossible travel", ["T1078"],

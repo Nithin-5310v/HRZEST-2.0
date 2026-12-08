@@ -151,6 +151,9 @@
       }
       if (e.identifier && e.identifier !== 'None') actions.appendChild(h('a', { class: 'btn ghost small', href: '#/events?identifier=' + encodeURIComponent(e.identifier) }, 'Events for account'));
       actions.appendChild(h('a', { class: 'btn ghost small', href: SOC.explainHref('event_type', e.event_type) }, 'What does this mean?'));
+      if (needs('analyst') && SOC.silenceAlert && e.event_type.startsWith('detection.') && e.event_type !== 'detection.watchlist_hit') {
+        actions.appendChild(h('button', { class: 'btn ghost small', type: 'button', onclick: () => SOC.silenceAlert(e) }, 'Silence…'));
+      }
       if (needs('analyst')) {
         const existing = (e.cases || [])[0];
         actions.appendChild(existing
@@ -497,7 +500,8 @@
       const out = h('div', { class: 'stack' });
       const title = h('div', { class: 'row' }, h('h2', { class: 'mono' }, d.value),
         kind === 'ip' && res.geo ? h('span', { class: 'muted', title: SOC.geoTitle(res.geo) }, SOC.geoText(res.geo)) : null,
-        d.ban ? SOC.chip('banned', 'bad') : null, d.protected ? SOC.chip('shared / private', 'plain') : null);
+        d.ban ? SOC.chip('banned', 'bad') : null, d.protected ? SOC.chip('shared / private', 'plain') : null,
+        (res.watch || []).length ? h('a', { href: '#/watchlist', class: 'chip sev-medium', title: res.watch.map((w) => w.value + ': ' + w.reason).join(' · ') }, 'watched') : null);
       const acts = h('div', { class: 'row' });
       if (kind === 'ip' && needs('analyst')) {
         if (d.ban) acts.appendChild(h('button', { class: 'btn ghost small', type: 'button', onclick: () => {
@@ -507,6 +511,7 @@
         } }, 'Lift ban'));
         else if (!d.protected) acts.appendChild(h('button', { class: 'btn danger small', type: 'button', onclick: () => SOC.drawer.open('Ban ' + d.value, SOC.banForm(d.value, () => SOC.reload())) }, 'Ban IP'));
       }
+      if (needs('analyst') && SOC.watchForm && !(res.watch || []).some((w) => w.value === d.value)) acts.appendChild(h('button', { class: 'btn ghost small', type: 'button', onclick: () => SOC.drawer.open('Watch ' + d.value, SOC.watchForm(d.value, () => SOC.reload())) }, 'Watch'));
       if (needs('analyst')) acts.appendChild(h('button', { class: 'btn small', type: 'button', onclick: () => SOC.drawer.open('New case', SOC.caseForm({ title: 'Investigate ' + d.value, severity: d.high_severity ? 'high' : 'medium', summary: d.events + ' events in ' + d.days + ' days', source_type: kind === 'ip' ? 'ip' : 'manual' })) }, 'Open case'));
       acts.appendChild(h('a', { class: 'btn ghost small', href: '#/events?' + (kind === 'ip' ? 'ip=' : 'identifier=') + encodeURIComponent(d.value) }, 'All events'));
       out.append(title, acts);
@@ -837,11 +842,17 @@
   SOC.register({
     id: 'detections', label: 'Detections', title: 'Detection rules',
     async render(root) {
-      const d = await api.get('/socperson/api/detections', { hours: Math.max(SOC.hours, 24) });
+      const [d, s] = await Promise.all([api.get('/socperson/api/detections', { hours: Math.max(SOC.hours, 24) }),
+        api.get('/socperson/api/suppressions')]);
       root.textContent = '';
-      root.append(engineCard(d.engine), h('div', { class: 'stack' }), SOC.card('Rule catalogue', SOC.table({
+      const silenced = {};
+      s.suppressions.forEach((x) => { if (x.status === 'active') silenced[x.rule] = (silenced[x.rule] || 0) + 1; });
+      root.append(engineCard(d.engine), h('div', { class: 'stack' }),
+        SOC.suppressionsCard ? SOC.suppressionsCard(s, () => SOC.reload()) : null, h('div', { class: 'stack' }),
+        SOC.card('Rule catalogue', SOC.table({
         rows: d.rules,
-        columns: [{ label: 'Rule', render: (r) => [h('strong', null, r.label), h('div', { class: 'note' }, r.meaning)] }, { label: 'Level', render: (r) => SOC.level(r.level) },
+        columns: [{ label: 'Rule', render: (r) => [h('strong', null, r.label), h('div', { class: 'note' }, r.meaning),
+          silenced[r.name] ? SOC.chip('silenced for ' + silenced[r.name] + ' target' + (silenced[r.name] === 1 ? '' : 's'), 'warn') : null] }, { label: 'Level', render: (r) => SOC.level(r.level) },
           { label: 'Scope', key: 'scope' }, { label: 'Cooldown', render: (r) => span(r.cooldown_minutes) },
           { label: 'Thresholds', render: (r) => r.thresholds.length ? h('span', { class: 'mono' }, r.thresholds.join(' / ')) : null },
           { label: 'ATT&CK', render: (r) => SOC.mitre(r.mitre.map((m) => m.id)) },
