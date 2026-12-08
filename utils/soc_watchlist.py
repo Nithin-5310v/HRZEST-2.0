@@ -114,7 +114,7 @@ def add(target, reason, days, level, actor, actor_ip, company=None):
     reason = _text(reason)
     if not 3 <= len(reason) <= 240:
         return False, "Say why it is watched (3-240 characters).", None
-    days = clamp_int(days, 0, 0, max(EXPIRY_DAYS))
+    days = clamp_int(days, 0, 0, 10 ** 6)          # exactly one of the offered lengths, never clamped to one
     if days not in EXPIRY_DAYS:
         return False, "Choose how long to watch: " + ", ".join(f"{d} day{'s' if d > 1 else ''}" for d in EXPIRY_DAYS) + ".", None
     if level not in LEVELS:
