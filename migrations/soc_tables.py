@@ -20,6 +20,8 @@ able to read or write these rows.
   soc_alert_states where each alert stands: acknowledged or closed, by whom and
                   when. An alert with no row is new. Kept apart from
                   security_events, which is append-only and hash-chained
+  soc_watchlist   addresses, ranges and accounts being watched: any activity
+                  raises an alert until the entry expires
 
 The trigger is a speed bump against the application role, not a defence
 against a database owner; for that, ship these rows off-box with the rest of
@@ -202,6 +204,31 @@ STATEMENTS = [
         status_json   TEXT
     )
     """,
+    # Addresses, ranges and accounts an analyst watches (utils/soc_watchlist.py):
+    # any activity raises an alert until the entry expires or is removed. One
+    # live row per target (and company, for an account); removed rows stay for
+    # the history. `value` is the canonical address / network, or the account
+    # name; `account_key` its keyed fingerprint, as sign-in events store it.
+    """
+    CREATE TABLE IF NOT EXISTS soc_watchlist (
+        id           SERIAL       PRIMARY KEY,
+        kind         VARCHAR(8)   NOT NULL CHECK (kind IN ('ip','cidr','account')),
+        value        VARCHAR(160) NOT NULL,
+        account_key  VARCHAR(16),
+        tenant       VARCHAR(63),
+        reason       VARCHAR(240) NOT NULL,
+        level        VARCHAR(8)   NOT NULL DEFAULT 'WARNING' CHECK (level IN ('WARNING','ERROR')),
+        created_by   VARCHAR(60)  NOT NULL,
+        created_at   TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        expires_at   TIMESTAMP    NOT NULL,
+        updated_by   VARCHAR(60),
+        updated_at   TIMESTAMP,
+        removed_by   VARCHAR(60),
+        removed_at   TIMESTAMP
+    )
+    """,
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_soc_watchlist_live ON soc_watchlist (kind, value, (COALESCE(tenant, ''))) "
+    "WHERE removed_at IS NULL",
 ]
 
 

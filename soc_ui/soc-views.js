@@ -497,7 +497,8 @@
       const out = h('div', { class: 'stack' });
       const title = h('div', { class: 'row' }, h('h2', { class: 'mono' }, d.value),
         kind === 'ip' && res.geo ? h('span', { class: 'muted', title: SOC.geoTitle(res.geo) }, SOC.geoText(res.geo)) : null,
-        d.ban ? SOC.chip('banned', 'bad') : null, d.protected ? SOC.chip('shared / private', 'plain') : null);
+        d.ban ? SOC.chip('banned', 'bad') : null, d.protected ? SOC.chip('shared / private', 'plain') : null,
+        (res.watch || []).length ? h('a', { href: '#/watchlist', class: 'chip sev-medium', title: res.watch.map((w) => w.value + ': ' + w.reason).join(' · ') }, 'watched') : null);
       const acts = h('div', { class: 'row' });
       if (kind === 'ip' && needs('analyst')) {
         if (d.ban) acts.appendChild(h('button', { class: 'btn ghost small', type: 'button', onclick: () => {
@@ -507,6 +508,7 @@
         } }, 'Lift ban'));
         else if (!d.protected) acts.appendChild(h('button', { class: 'btn danger small', type: 'button', onclick: () => SOC.drawer.open('Ban ' + d.value, SOC.banForm(d.value, () => SOC.reload())) }, 'Ban IP'));
       }
+      if (needs('analyst') && SOC.watchForm && !(res.watch || []).some((w) => w.value === d.value)) acts.appendChild(h('button', { class: 'btn ghost small', type: 'button', onclick: () => SOC.drawer.open('Watch ' + d.value, SOC.watchForm(d.value, () => SOC.reload())) }, 'Watch'));
       if (needs('analyst')) acts.appendChild(h('button', { class: 'btn small', type: 'button', onclick: () => SOC.drawer.open('New case', SOC.caseForm({ title: 'Investigate ' + d.value, severity: d.high_severity ? 'high' : 'medium', summary: d.events + ' events in ' + d.days + ' days', source_type: kind === 'ip' ? 'ip' : 'manual' })) }, 'Open case'));
       acts.appendChild(h('a', { class: 'btn ghost small', href: '#/events?' + (kind === 'ip' ? 'ip=' : 'identifier=') + encodeURIComponent(d.value) }, 'All events'));
       out.append(title, acts);

@@ -269,6 +269,16 @@ DETECTION = {
          "If they did not make it: ask the company to hold the run, restore the old account, reset the "
          "employee's password and end their sessions.",
          "If the salary was already sent, the company should contact its bank at once."]),
+    "watchlist_hit": _b(
+        "Something an analyst put on the watchlist was active again: an address, a range or an account.",
+        "It was watched because it was already part of an incident or a suspicion. Its return is often the "
+        "next attempt, and no threshold rule needs to be crossed for this alert.",
+        ["What did it do this time (Lookup, All events)? Sign-ins that worked matter most.",
+         "Is the reason it was watched still true (Watchlist shows who added it and why)?",
+         "For an account: was the activity the owner's own (usual address, working hours)?"],
+        ["Ban the address or range if it is attacking again (Response).",
+         "For an account: reset its password and end its sessions if the activity was not the owner's.",
+         "Add a note to the case it came from; remove the entry once it no longer needs watching."]),
 }
 
 LEVEL = {"CRITICAL": KPI["critical"][1], "ERROR": KPI["errors"][1],
