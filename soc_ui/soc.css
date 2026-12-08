@@ -152,6 +152,14 @@ a:hover { text-decoration: underline; }
 .threat.engine.stalled { color: var(--high); }
 .threat.engine.stalled::before { animation: pulse 1.6s ease-out infinite; }
 .threat.engine.overdue { color: var(--high); }
+.threat.engine.certin { color: var(--medium); }
+.threat.engine.certin.overdue { color: var(--critical); }
+.threat.engine.certin.overdue::before { animation: pulse 1.6s ease-out infinite; }
+/* CERT-In 6-hour clock in a case drawer (soc-certin.js) */
+.certin-clock { font-weight: 700; font-size: 15px; }
+.certin-clock.good { color: var(--ok); } .certin-clock.warn { color: var(--medium); } .certin-clock.bad { color: var(--critical); }
+.check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; margin-bottom: 10px; }
+.check input { margin-top: 3px; accent-color: var(--accent); flex: none; }
 @keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 60%, transparent); }
                    100% { box-shadow: 0 0 0 7px transparent; } }
 
