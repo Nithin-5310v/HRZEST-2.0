@@ -151,6 +151,7 @@ a:hover { text-decoration: underline; }
 .threat.engine.failing, .threat.engine.never { color: var(--medium); }
 .threat.engine.stalled { color: var(--high); }
 .threat.engine.stalled::before { animation: pulse 1.6s ease-out infinite; }
+.threat.engine.overdue { color: var(--high); }
 @keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 60%, transparent); }
                    100% { box-shadow: 0 0 0 7px transparent; } }
 
