@@ -9,6 +9,7 @@ import json
 import pytest
 
 from utils import detections as det
+from utils.helpers import encrypt_amount
 
 
 class Sink:
@@ -213,8 +214,7 @@ class TestEngine:
         data exercises it."""
         cur = db_engine.cursor()
         for rule in det.RULES:
-            cur.execute(rule.sql, rule.params())
-            cur.fetchall()
+            rule.rows(cur)
 
     def test_rules_have_unique_names_and_valid_levels(self):
         names = [r.name for r in det.RULES]
@@ -463,3 +463,244 @@ class TestNewSignInAddressEvent:
         for ip in ("45.33.40.11", "45.33.40.12"):
             email_utils.notify_if_new_login_ip("geo-admin2", "admin", ip, "G", "g@example.invalid")
         assert [(f["country"], f["new_country"]) for f in seen] == [(None, False)]
+
+
+# ── a password that worked: guessed, or found by a stuffing list ──
+KEY_A, KEY_B = "aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"
+
+
+def _wrong(cur, key, ip, tenant="acme", minutes_ago=30, event_type="auth.failure"):
+    _sev(cur, event_type, "bo**s", ip, tenant, minutes_ago, level="WARNING", attempt_type="admin", account_key=key)
+
+
+def _accepted(cur, key, ip, tenant="acme", minutes_ago=0):
+    _sev(cur, "auth.password_accepted", "bo**s", ip, tenant, minutes_ago, attempt_type="admin", account_key=key)
+
+
+class TestPasswordGuessed:
+    def test_a_password_accepted_after_a_run_of_wrong_ones(self, db_engine, sink):
+        cur = db_engine.cursor()
+        for i in range(8):
+            _wrong(cur, KEY_A, f"198.51.100.{10 + i % 2}", minutes_ago=90 - i)
+        _accepted(cur, KEY_A, "198.51.100.10")
+        [hit] = _rules_fired(db_engine, sink, "password_guessed")
+        event = next(e for e in sink.events if e["event_type"] == "detection.password_guessed")
+        assert event["level"] == "ERROR" and hit["key"] == "acme:" + KEY_A
+        assert "accepted from 198.51.100.10 after 8 wrong attempts from 2 address(es)" in event["message"]
+        assert event["ip"] == "198.51.100.10" and event["failed_count"] == 8
+
+    def test_the_platform_admin_door_counts_too(self, db_engine, sink):
+        cur = db_engine.cursor()
+        for i in range(8):
+            _wrong(cur, KEY_A, "198.51.100.12", tenant=None, event_type="auth.platform_admin_login_failed")
+        _accepted(cur, KEY_A, "198.51.100.12", tenant=None)
+        assert len(_rules_fired(db_engine, sink, "password_guessed")) == 1
+
+    @pytest.mark.parametrize("case", ["too_few", "other_account", "other_company", "too_long_ago", "after", "mfa_only"])
+    def test_ordinary_sign_ins_do_not_alert(self, db_engine, sink, case):
+        cur = db_engine.cursor()
+        for i in range(7 if case == "too_few" else 8):
+            _wrong(cur, KEY_B if case == "other_account" else KEY_A, "198.51.100.13",
+                   tenant="globex" if case == "other_company" else "acme",
+                   minutes_ago=130 if case == "too_long_ago" else 30,
+                   event_type="auth.mfa_failure" if case == "mfa_only" else "auth.failure")
+        _accepted(cur, KEY_A, "198.51.100.13", minutes_ago=40 if case == "after" else 0)
+        assert _rules_fired(db_engine, sink, "password_guessed") == []
+
+
+class TestStuffingSuccess:
+    def _spray(self, cur, n, ip="203.0.113.20"):
+        for i in range(n):
+            _wrong(cur, f"{i:016x}", ip, minutes_ago=50 - i)
+
+    def test_an_address_that_failed_against_many_accounts_gets_one_right(self, db_engine, sink):
+        cur = db_engine.cursor()
+        self._spray(cur, 5)
+        _accepted(cur, KEY_A, "203.0.113.20")
+        [hit] = _rules_fired(db_engine, sink, "stuffing_success")
+        event = next(e for e in sink.events if e["event_type"] == "detection.stuffing_success")
+        assert event["level"] == "ERROR" and event["ip"] == "203.0.113.20"
+        assert "failed against 5 other accounts in the hour before (5 attempts)" in event["message"]
+
+    def test_accounts_in_other_companies_count_as_other_accounts(self, db_engine, sink):
+        cur = db_engine.cursor()
+        for t in ("acme", "globex", "initech", "umbrella", "hooli"):
+            _wrong(cur, KEY_A, "203.0.113.21", tenant=t)         # EMP001 exists in every company
+        _accepted(cur, KEY_A, "203.0.113.21", tenant="wayne")
+        assert len(_rules_fired(db_engine, sink, "stuffing_success")) == 1
+
+    @pytest.mark.parametrize("case", ["too_few", "own_account_only", "other_address", "office"])
+    def test_no_alert(self, db_engine, sink, case):
+        cur = db_engine.cursor()
+        if case == "own_account_only":
+            for _ in range(6):
+                _wrong(cur, KEY_A, "203.0.113.22")
+        else:
+            self._spray(cur, 4 if case == "too_few" else 5, ip="203.0.113.22")
+        if case == "office":        # one shared address: people mistype, and people sign in
+            _accepted(cur, "0000000000000001", "203.0.113.22", minutes_ago=20)
+        _accepted(cur, KEY_A, "203.0.113.99" if case == "other_address" else "203.0.113.22")
+        assert _rules_fired(db_engine, sink, "stuffing_success") == []
+
+
+# ── payroll diversion: bank account changed just before a salary run ──
+class TestPayrollDiversion:
+    def _run(self, cur, status="pending_approval", prepared_days_ago=0, approved_days_ago=None, emps=("E7",)):
+        cur.execute("INSERT INTO salary_disbursement_runs (year, month, status, prepared_at, approved_at) "
+                    "VALUES (2026, 11, %s, NOW() - (%s * INTERVAL '1 day'), "
+                    "CASE WHEN %s::int IS NULL THEN NULL ELSE NOW() - (%s * INTERVAL '1 day') END) RETURNING id",
+                    (status, prepared_days_ago, approved_days_ago, approved_days_ago))
+        run_id = cur.fetchone()[0]
+        for e in emps:
+            cur.execute("INSERT INTO salary_disbursement_items (run_id, employee_id, amount) VALUES (%s, %s, %s)",
+                        (run_id, e, encrypt_amount(1000)))      # pay columns only accept ciphertext
+        return run_id
+
+    def _bank_change(self, cur, emp="E7", days_ago=2.0, actor=None, ip="49.36.10.20"):
+        cur.execute("INSERT INTO audit_logs (actor, actor_type, action, target_table, target_id, detail, ip_address, "
+                    "created_at) VALUES (%s, 'employee', 'update_bank_details', 'employees', %s, 'Updated via mobile', %s, "
+                    "NOW() - (%s * INTERVAL '1 day'))", (actor or emp, emp, ip, days_ago))
+
+    def _fired(self, db_engine, sink):
+        return _rules_fired(db_engine, sink, "payroll_diversion_risk", "tenant", "acme")
+
+    def test_a_bank_change_days_before_a_run_waiting_for_approval(self, db_engine, sink):
+        cur = db_engine.cursor()
+        self._bank_change(cur, days_ago=2)
+        run_id = self._run(cur)
+        [hit] = self._fired(db_engine, sink)
+        event = next(e for e in sink.events if e["event_type"] == "detection.payroll_diversion_risk")
+        assert hit["key"] == f"acme:{run_id}:E7" and event["level"] == "ERROR" and event["identifier"] == "E7"
+        assert "from 49.36.10.20" in event["message"] and "salary run 2026-11 (pending approval)" in event["message"]
+        assert "before the run is approved" in event["message"] and "not by the employee" not in event["message"]
+        assert self._fired(db_engine, Sink()) == []           # once per run and employee
+
+    def test_a_change_while_the_run_waits_and_by_someone_else(self, db_engine, sink):
+        cur = db_engine.cursor()
+        self._run(cur, prepared_days_ago=1)
+        self._bank_change(cur, days_ago=0.1, actor="hr-intruder")
+        self._fired(db_engine, sink)
+        [event] = [e for e in sink.events if e["event_type"] == "detection.payroll_diversion_risk"]
+        assert "not by the employee themselves" in event["message"]
+
+    def test_a_run_waiting_for_days_is_still_checked(self, db_engine, sink):
+        cur = db_engine.cursor()
+        self._bank_change(cur, days_ago=8)
+        self._run(cur, prepared_days_ago=5)
+        assert len(self._fired(db_engine, sink)) == 1
+
+    def test_an_approved_run_says_the_money_may_have_gone(self, db_engine, sink):
+        cur = db_engine.cursor()
+        self._bank_change(cur, days_ago=3)
+        self._run(cur, status="completed", prepared_days_ago=1, approved_days_ago=0.5)
+        self._fired(db_engine, sink)
+        [event] = [e for e in sink.events if e["event_type"] == "detection.payroll_diversion_risk"]
+        assert "may already have gone to it" in event["message"]
+
+    @pytest.mark.parametrize("case", ["change_long_before", "not_in_the_run", "old_run", "after_approval", "cancelled"])
+    def test_no_alert(self, db_engine, sink, case):
+        cur = db_engine.cursor()
+        if case == "old_run":                        # run and change both settled weeks ago
+            self._bank_change(cur, days_ago=20)
+            self._run(cur, status="completed", prepared_days_ago=18, approved_days_ago=18)
+        elif case == "after_approval":               # changed after the run was paid: the next run's concern
+            self._run(cur, status="completed", prepared_days_ago=2, approved_days_ago=1)
+            self._bank_change(cur, days_ago=0.5)
+        else:
+            self._bank_change(cur, emp="E9" if case == "not_in_the_run" else "E7",
+                              days_ago=10 if case == "change_long_before" else 2)
+            self._run(cur, status="cancelled" if case == "cancelled" else "pending_approval")
+        assert self._fired(db_engine, sink) == []
+
+
+# ── the engine: one broken rule no longer silences the rest; every run is recorded ──
+def _broken(name="broken_rule", sql="SELECT nope FROM no_such_table", scope="global"):
+    return det.Rule(name, "WARNING", 30, scope, sql, lambda: (), lambda r: (r[0], "x", {}))
+
+
+def _stuffing_data(cur, ip="198.51.100.150"):
+    for i in range(6):
+        _event(cur, "auth.failure", identifier=f"user{i}", ip=ip, n=2)
+
+
+class TestEngineResilience:
+    def test_a_failing_rule_is_recorded_and_the_rules_after_it_still_run(self, db_engine, sink, monkeypatch):
+        rules = list(det.RULES)
+        monkeypatch.setattr(det, "RULES", [_broken()] + rules)
+        cur = db_engine.cursor()
+        _stuffing_data(cur)
+        report = det.RunReport()
+        out = det.run_global(cur, sink, report)
+        assert "credential_stuffing" in [f["rule"] for f in out]
+        assert report.rules_run == 1 + sum(r.scope == "global" for r in rules)
+        [err] = report.errors
+        assert err["rule"] == "broken_rule" and err["scope"] == "platform" and err["error"].startswith("UndefinedTable")
+
+    def test_without_a_report_a_broken_rule_still_raises(self, db_engine, sink, monkeypatch):
+        import psycopg2
+        monkeypatch.setattr(det, "RULES", [_broken()])
+        with pytest.raises(psycopg2.Error):
+            det.run_global(db_engine.cursor(), sink)
+
+    def _runs(self, db_engine):
+        cur = db_engine.cursor()
+        cur.execute("SELECT scopes, rules_run, rules_failed, findings, errors FROM att_master.detection_runs ORDER BY id")
+        rows = cur.fetchall()
+        cur.close()
+        return rows
+
+    def test_every_run_is_recorded(self, db_engine, sink):
+        _stuffing_data(db_engine.cursor(), ip="198.51.100.151")
+        out = det.run_detections(emit=sink)
+        [(scopes, rules_run, failed, findings, errors)] = self._runs(db_engine)
+        assert scopes >= 1 and rules_run >= len(det.RULES) and findings == len(out) >= 1
+        assert (failed, errors) == (0, None), errors
+        assert "soc.detection_rule_failed" not in sink.types()
+
+    def test_failing_rules_raise_one_alert_until_the_cooldown(self, db_engine, sink, monkeypatch):
+        monkeypatch.setattr(det, "RULES", [_broken(), _broken("broken_tenant_rule", scope="tenant")] + list(det.RULES))
+        det.run_detections(emit=sink)
+        det.run_detections(emit=sink)
+        runs = self._runs(db_engine)
+        assert len(runs) == 2 and all(r[2] >= 2 for r in runs)
+        errors = json.loads(runs[0][4])
+        assert {e["rule"] for e in errors} == {"broken_rule", "broken_tenant_rule"}
+        assert "platform" in {e["scope"] for e in errors if e["rule"] == "broken_rule"}
+        [alert] = [e for e in sink.events if e["event_type"] == "soc.detection_rule_failed"]
+        assert alert["level"] == "ERROR" and alert["reason"] == "broken_rule,broken_tenant_rule"
+        assert "broken_rule in platform" in alert["message"]
+
+    def test_a_slow_rule_is_cut_off_and_recorded(self, db_engine, sink, monkeypatch):
+        monkeypatch.setenv("DETECT_RULE_TIMEOUT_SECONDS", "1")
+        monkeypatch.setattr(det, "RULES", [_broken("slow_rule", "SELECT 'k' FROM pg_sleep(3)")])
+        det.run_detections(emit=sink)
+        [(_, _, failed, _, errors)] = self._runs(db_engine)
+        assert failed == 1 and json.loads(errors)[0]["error"].startswith("QueryCanceled")
+
+    def test_old_runs_are_purged(self, db_engine, sink, monkeypatch):
+        cur = db_engine.cursor()
+        cur.execute("INSERT INTO att_master.detection_runs (ran_at, duration_ms, scopes, rules_run, rules_failed, findings) "
+                    "VALUES (NOW() - INTERVAL '15 days', 1, 1, 1, 0, 0)")
+        cur.close()
+        monkeypatch.setattr(det, "RULES", [])
+        det.run_detections(emit=sink)
+        assert len(self._runs(db_engine)) == 1
+
+
+class TestPasswordAcceptedEvent:
+    """utils/auth.log_password_accepted: logged wherever a password checks out,
+    under the same account_key as that account's failures."""
+
+    def test_it_shares_the_failures_account_key(self, monkeypatch):
+        import extensions
+        from utils import auth
+        seen = []
+        monkeypatch.setattr(auth, "log_security_event", lambda et, msg, **f: seen.append((et, f)))
+        monkeypatch.setattr(auth, "enqueue_write", lambda *a, **k: None)
+        with extensions.app.app_context():
+            auth._record_login_failure("Boss@Example.com")
+            auth._clear_login_failures("boss@example.com")
+        (fail_type, fail), (ok_type, ok) = seen
+        assert (fail_type, ok_type) == ("auth.failure", "auth.password_accepted")
+        assert ok["account_key"] == fail["account_key"] and len(ok["account_key"]) == 16
+        assert ok["identifier"] == fail["identifier"] != "boss@example.com"     # masked, never the name

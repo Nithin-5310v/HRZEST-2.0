@@ -633,8 +633,28 @@ def _clear_login_failures(identifier: str, attempt_type: str = "admin"):
     through one FIFO queue with a single consumer thread guarantees this
     clear always executes after every failure recorded before it, with no
     ordering race possible.
+
+    Called exactly where a password has just checked out, so it also tells
+    the SOC (log_password_accepted).
     """
+    log_password_accepted(identifier, attempt_type)
     enqueue_write(_clear_login_failures_db, _lockout_key(identifier), attempt_type)
+
+
+def log_password_accepted(identifier: str, attempt_type: str = "admin"):
+    """The counterpart of auth.failure: this account's password was right.
+    With the emailed login code on (MANDATORY_LOGIN_MFA) nothing else was
+    logged at this point, so a password guessed after a run of failures, or
+    one that worked for a credential-stuffing source, was invisible until the
+    code was also beaten. The detection rules password_guessed and
+    stuffing_success (utils/detections.py) match it to the failures through
+    the same account_key."""
+    identifier = _lockout_key(identifier)
+    log_security_event(
+        "auth.password_accepted", "Password accepted", level="INFO",
+        identifier=_mask_identifier(identifier), attempt_type=attempt_type,
+        account_key=_account_key(identifier),
+    )
 
 
 def _clear_login_failures_db(identifier: str, attempt_type: str = "admin"):

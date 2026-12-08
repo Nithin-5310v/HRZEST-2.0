@@ -151,6 +151,9 @@
       }
       if (e.identifier && e.identifier !== 'None') actions.appendChild(h('a', { class: 'btn ghost small', href: '#/events?identifier=' + encodeURIComponent(e.identifier) }, 'Events for account'));
       actions.appendChild(h('a', { class: 'btn ghost small', href: SOC.explainHref('event_type', e.event_type) }, 'What does this mean?'));
+      if (needs('analyst') && SOC.silenceAlert && e.event_type.startsWith('detection.') && e.event_type !== 'detection.watchlist_hit') {
+        actions.appendChild(h('button', { class: 'btn ghost small', type: 'button', onclick: () => SOC.silenceAlert(e) }, 'Silence…'));
+      }
       if (needs('analyst')) {
         const existing = (e.cases || [])[0];
         actions.appendChild(existing
@@ -497,7 +500,8 @@
       const out = h('div', { class: 'stack' });
       const title = h('div', { class: 'row' }, h('h2', { class: 'mono' }, d.value),
         kind === 'ip' && res.geo ? h('span', { class: 'muted', title: SOC.geoTitle(res.geo) }, SOC.geoText(res.geo)) : null,
-        d.ban ? SOC.chip('banned', 'bad') : null, d.protected ? SOC.chip('shared / private', 'plain') : null);
+        d.ban ? SOC.chip('banned', 'bad') : null, d.protected ? SOC.chip('shared / private', 'plain') : null,
+        (res.watch || []).length ? h('a', { href: '#/watchlist', class: 'chip sev-medium', title: res.watch.map((w) => w.value + ': ' + w.reason).join(' · ') }, 'watched') : null);
       const acts = h('div', { class: 'row' });
       if (kind === 'ip' && needs('analyst')) {
         if (d.ban) acts.appendChild(h('button', { class: 'btn ghost small', type: 'button', onclick: () => {
@@ -507,6 +511,7 @@
         } }, 'Lift ban'));
         else if (!d.protected) acts.appendChild(h('button', { class: 'btn danger small', type: 'button', onclick: () => SOC.drawer.open('Ban ' + d.value, SOC.banForm(d.value, () => SOC.reload())) }, 'Ban IP'));
       }
+      if (needs('analyst') && SOC.watchForm && !(res.watch || []).some((w) => w.value === d.value)) acts.appendChild(h('button', { class: 'btn ghost small', type: 'button', onclick: () => SOC.drawer.open('Watch ' + d.value, SOC.watchForm(d.value, () => SOC.reload())) }, 'Watch'));
       if (needs('analyst')) acts.appendChild(h('button', { class: 'btn small', type: 'button', onclick: () => SOC.drawer.open('New case', SOC.caseForm({ title: 'Investigate ' + d.value, severity: d.high_severity ? 'high' : 'medium', summary: d.events + ' events in ' + d.days + ' days', source_type: kind === 'ip' ? 'ip' : 'manual' })) }, 'Open case'));
       acts.appendChild(h('a', { class: 'btn ghost small', href: '#/events?' + (kind === 'ip' ? 'ip=' : 'identifier=') + encodeURIComponent(d.value) }, 'All events'));
       out.append(title, acts);
@@ -795,15 +800,60 @@
   });
 
   /* ============ detections ============ */
+  // Is the engine running, and every rule in it? "No detections" means nothing
+  // only if the rules ran (utils/soc_queries.engine_status).
+  const ENGINE_STATES = { ok: ['Running', 'ok'], failing: ['Rules failing', 'warn'], stalled: ['Stopped', 'bad'],
+    never: ['No run recorded', 'warn'], unknown: ['Unknown', 'plain'] };
+  const ago = (s) => s == null ? '' : s < 60 ? s + 's ago' : s < 3600 ? Math.floor(s / 60) + ' min ago'
+    : s < 86400 ? Math.floor(s / 3600) + ' h ago' : Math.floor(s / 86400) + ' d ago';
+  const ms = (n) => n >= 1000 ? (n / 1000).toFixed(1) + ' s' : fmt.n(n) + ' ms';
+  const places = (list) => list.length <= 3 ? list.join(', ') : list.slice(0, 3).join(', ') + ' and ' + (list.length - 3) + ' more';
+  const span = (m) => m >= 1440 && m % 1440 === 0 ? (m / 1440) + (m === 1440 ? ' day' : ' days')
+    : m >= 120 && m % 60 === 0 ? (m / 60) + ' h' : m + ' min';
+  function engineCard(e) {
+    e = e || { state: 'unknown' };
+    const [label, tone] = ENGINE_STATES[e.state] || ENGINE_STATES.unknown;
+    const body = h('div', { class: 'stack' });
+    body.appendChild(h('div', { class: 'row' }, SOC.chip(label, tone),
+      e.last_run ? h('span', null, 'Last run ' + ago(e.age_seconds) + ', took ' + ms(e.duration_ms) + ': ' + fmt.n(e.rules_run) +
+        ' rule checks in ' + fmt.n(e.scopes) + ' place' + (e.scopes === 1 ? '' : 's') + ', ' + fmt.n(e.findings) + ' finding' + (e.findings === 1 ? '' : 's') + '.') : null));
+    if (e.day) {
+      const missed = Math.max(0, e.day.expected_runs - e.day.runs);
+      body.appendChild(h('div', { class: 'note' }, 'Last 24 h: ' + fmt.n(e.day.runs) + ' runs (every ' + e.interval_minutes + ' min' +
+        (missed > 1 ? ', about ' + fmt.n(missed) + ' missed' : '') + '), ' + fmt.n(e.day.failed_runs) + ' with failures, slowest ' + ms(e.day.slowest_ms) + ', ' + fmt.n(e.day.findings) + ' findings.'));
+    }
+    if (e.state === 'stalled') {
+      body.appendChild(SOC.callout('No run for ' + ago(e.age_seconds).replace(' ago', '') + '; it should run every ' + e.interval_minutes +
+        ' minutes. Nothing is being detected: the scheduler, or the app worker running it, has stopped. Check the app service and its log for "security_detections".', 'bad'));
+    } else if (e.state === 'never') {
+      body.appendChild(SOC.callout('No run recorded. After a deploy the first run comes within ' + e.interval_minutes +
+        ' minutes; if this stays, the scheduler is not running and nothing is being detected.', 'warn'));
+    }
+    if (e.failures && e.failures.length) {
+      body.appendChild(SOC.callout('These rules could not run in the latest run, so the patterns they look for are not being watched. The other rules ran.', 'warn'));
+      body.appendChild(SOC.table({ rows: e.failures, columns: [
+        { label: 'Rule', render: (f) => h('strong', null, f.label) },
+        { label: 'Where', render: (f) => places(f.scopes || []) },
+        { label: 'Error', cls: 'clip', render: (f) => h('span', { class: 'mono' }, f.error || '') }] }));
+    }
+    return SOC.card('Detection engine', body);
+  }
+
   SOC.register({
     id: 'detections', label: 'Detections', title: 'Detection rules',
     async render(root) {
-      const d = await api.get('/socperson/api/detections', { hours: Math.max(SOC.hours, 24) });
+      const [d, s] = await Promise.all([api.get('/socperson/api/detections', { hours: Math.max(SOC.hours, 24) }),
+        api.get('/socperson/api/suppressions')]);
       root.textContent = '';
-      root.append(SOC.card('Rule catalogue', SOC.table({
+      const silenced = {};
+      s.suppressions.forEach((x) => { if (x.status === 'active') silenced[x.rule] = (silenced[x.rule] || 0) + 1; });
+      root.append(engineCard(d.engine), h('div', { class: 'stack' }),
+        SOC.suppressionsCard ? SOC.suppressionsCard(s, () => SOC.reload()) : null, h('div', { class: 'stack' }),
+        SOC.card('Rule catalogue', SOC.table({
         rows: d.rules,
-        columns: [{ label: 'Rule', render: (r) => [h('strong', null, r.label), h('div', { class: 'note' }, r.meaning)] }, { label: 'Level', render: (r) => SOC.level(r.level) },
-          { label: 'Scope', key: 'scope' }, { label: 'Cooldown', render: (r) => r.cooldown_minutes + ' min' },
+        columns: [{ label: 'Rule', render: (r) => [h('strong', null, r.label), h('div', { class: 'note' }, r.meaning),
+          silenced[r.name] ? SOC.chip('silenced for ' + silenced[r.name] + ' target' + (silenced[r.name] === 1 ? '' : 's'), 'warn') : null] }, { label: 'Level', render: (r) => SOC.level(r.level) },
+          { label: 'Scope', key: 'scope' }, { label: 'Cooldown', render: (r) => span(r.cooldown_minutes) },
           { label: 'Thresholds', render: (r) => r.thresholds.length ? h('span', { class: 'mono' }, r.thresholds.join(' / ')) : null },
           { label: 'ATT&CK', render: (r) => SOC.mitre(r.mitre.map((m) => m.id)) },
           { label: 'Last fired', render: (r) => r.last_fired ? when(r.last_fired) : h('span', { class: 'muted' }, 'not in ' + d.history_days + ' days') },

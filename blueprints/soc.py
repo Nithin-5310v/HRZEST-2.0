@@ -253,7 +253,7 @@ _ASSET_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file
 _PUBLIC_ASSETS = frozenset({"login.css"})
 _PRIVATE_ASSETS = frozenset({"soc.css", "soc-core.js", "soc-views.js", "soc-analysis.js", "soc-banreview.js",
                              "soc-traffic.js", "soc-health.js",
-                             "soc-firewall.js"})
+                             "soc-firewall.js", "soc-watchlist.js", "soc-suppressions.js"})
 
 
 @soc_bp.route("/socperson/assets/<name>")
@@ -383,8 +383,9 @@ def api_entity_ip(ip):
     from utils.soc_util import looks_like_ip
     if not looks_like_ip(ip):
         return _err("That is not a valid IP address.")
+    from utils import soc_watchlist
     return _ok(entity=soc_queries.entity_ip(ip, request.args.get("days")),
-               geo=ip_geo.lookup(ip), geo_status=ip_geo.status())
+               geo=ip_geo.lookup(ip), geo_status=ip_geo.status(), watch=soc_watchlist.watching(ip))
 
 
 @soc_bp.route("/socperson/api/geo")
@@ -417,7 +418,9 @@ def api_entity_identifier():
     value = (request.args.get("value") or "").strip()
     if not value or len(value) > 150:
         return _err("Give an account identifier.")
-    return _ok(entity=soc_queries.entity_identifier(value, request.args.get("days")))
+    from utils import soc_watchlist
+    return _ok(entity=soc_queries.entity_identifier(value, request.args.get("days")),
+               watch=soc_watchlist.watching(value))
 
 
 @soc_bp.route("/socperson/api/bans")
@@ -627,6 +630,61 @@ def api_sign_out_everyone():
     person in every company at once."""
     ok, msg = soc_actions.sign_out_everyone(_actor(), _ip())
     return _ok(message=msg) if ok else _err(msg, 500)
+
+
+# ── API: watchlist (utils/soc_watchlist.py; view: soc_ui/soc-watchlist.js) ──
+@soc_bp.route("/socperson/api/watchlist")
+@soc_required("viewer")
+def api_watchlist():
+    from utils import soc_watchlist
+    return _ok(**soc_watchlist.entries())
+
+
+@soc_bp.route("/socperson/api/watchlist", methods=["POST"])
+@soc_required("analyst")
+def api_watchlist_add():
+    """Watch an address, range or account: {target, reason, days, level, company}."""
+    from utils import soc_watchlist
+    d = _body()
+    ok, msg, entry_id = soc_watchlist.add(d.get("target"), d.get("reason"), d.get("days"), d.get("level"),
+                                          _actor(), _ip(), company=d.get("company"))
+    return _ok(message=msg, id=entry_id) if ok else _err(msg)
+
+
+@soc_bp.route("/socperson/api/watchlist/<int:entry_id>/remove", methods=["POST"])
+@soc_required("analyst")
+def api_watchlist_remove(entry_id):
+    from utils import soc_watchlist
+    ok, msg = soc_watchlist.remove(entry_id, _actor(), _ip())
+    return _ok(message=msg) if ok else _err(msg)
+
+
+# ── API: rule suppressions (utils/soc_suppressions.py; view: soc_ui/soc-suppressions.js) ──
+@soc_bp.route("/socperson/api/suppressions")
+@soc_required("viewer")
+def api_suppressions():
+    from utils import soc_suppressions
+    return _ok(**soc_suppressions.entries())
+
+
+@soc_bp.route("/socperson/api/suppressions", methods=["POST"])
+@soc_required("analyst")
+def api_suppression_add():
+    """Silence one rule for {target} (address, range, account) or for one
+    finding {key, label} (an alert's detection_key): {rule, reason, days}."""
+    from utils import soc_suppressions
+    d = _body()
+    ok, msg, sid = soc_suppressions.add(d.get("rule"), d.get("reason"), d.get("days"), _actor(), _ip(),
+                                        target=d.get("target"), key=d.get("key"), label=d.get("label"))
+    return _ok(message=msg, id=sid) if ok else _err(msg)
+
+
+@soc_bp.route("/socperson/api/suppressions/<int:sid>/remove", methods=["POST"])
+@soc_required("analyst")
+def api_suppression_remove(sid):
+    from utils import soc_suppressions
+    ok, msg = soc_suppressions.remove(sid, _actor(), _ip())
+    return _ok(message=msg) if ok else _err(msg)
 
 
 # ── API: cases ───────────────────────────────────────────────────────

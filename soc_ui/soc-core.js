@@ -72,7 +72,8 @@
     lock: 'M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4',
     target: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM12 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2z',
     globe: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18',
-    ban: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM5.6 5.6l12.8 12.8'
+    ban: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM5.6 5.6l12.8 12.8',
+    watch: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z'
   };
   function icon(name) {
     var s = document.createElementNS(SVG, 'svg');
@@ -521,7 +522,7 @@
   var GROUPS = [
     ['Monitor', ['overview', 'alerts', 'events', 'traffic', 'health', 'firewall']],
     ['Investigate', ['entity', 'analysis', 'logs', 'cases']],
-    ['Respond', ['banreview', 'response']],
+    ['Respond', ['banreview', 'response', 'watchlist']],
     ['Assess', ['tenants', 'fraud', 'detections', 'integrity', 'posture']],
     ['Administer', ['admin']]
   ];
@@ -550,7 +551,23 @@
     var ts = Date.parse(String(p.now).replace(' ', 'T').slice(0, 19) + 'Z');
     if (!isNaN(ts)) SOC.skew = ts - Date.now();
     setBadge('alerts', p.alerts_new != null ? p.alerts_new : p.alerts_24h); setBadge('cases', p.open_cases);
+    applyEngine(p.engine);
     SOC.pulse = p;
+  }
+  // Shown only when detection is not healthy: a quiet console must mean quiet
+  // activity, not rules that stopped running (Detections has the details).
+  var ENGINE_TAG = {
+    stalled: ['Detections stopped', 'The detection engine has not run for a while: nothing is being detected. Open Detections.'],
+    failing: ['Detection rules failing', 'Some detection rules failed in the latest run: those patterns are not being watched. Open Detections.'],
+    never: ['Detections not run yet', 'No run of the detection engine is recorded. Open Detections.']
+  };
+  function applyEngine(e) {
+    var tag = document.getElementById('engineTag');
+    if (!tag) return;
+    var m = ENGINE_TAG[(e && e.state) || ''];
+    tag.className = 'threat engine ' + ((e && e.state) || '');
+    tag.textContent = m ? m[0] : '';            // empty hides it (.threat:empty)
+    tag.title = m ? m[1] : '';
   }
   SOC.refreshPulse = function (poll) {
     return SOC.api.get('/socperson/api/pulse', null, poll, true).then(applyPulse).catch(function () { /* transient */ });

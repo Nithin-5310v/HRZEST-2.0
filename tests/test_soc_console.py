@@ -845,6 +845,43 @@ class TestEntitiesAndDetections:
         assert {r["name"] for r in d["rules"]} == {r.name for r in RULES}
         assert all(r["label"] and r["meaning"] for r in d["rules"])
         assert [e["label"] for e in d["events"]] == ["Photo replay"]
+        assert all(isinstance(t, int) for r in d["rules"] for t in r["thresholds"])     # numbers, not action lists
+
+    def test_detection_engine_status(self, soc, db_engine):
+        """"No detections" means something only if the rules ran: Detections and the
+        header say whether the engine is running and which rules failed."""
+        c, _ = soc("viewer1", "viewer")
+        cur = db_engine.cursor()
+
+        def status():
+            return (c.get("/socperson/api/detections").get_json()["engine"],
+                    c.get("/socperson/api/pulse").get_json()["engine"])
+
+        def add_run(minutes_ago, failed=0, errors=None):
+            cur.execute("INSERT INTO att_master.detection_runs (ran_at, duration_ms, scopes, rules_run, rules_failed, "
+                        "findings, errors) VALUES (NOW() - (%s * INTERVAL '1 minute'), 420, 3, 60, %s, 1, %s)",
+                        (minutes_ago, failed, json.dumps(errors) if errors else None))
+
+        engine, header = status()
+        assert engine["state"] == header["state"] == "never" and engine["interval_minutes"] == 5
+        add_run(2)
+        engine, header = status()
+        assert engine["state"] == header["state"] == "ok" and "failures" not in header
+        assert (engine["rules_run"], engine["scopes"], engine["findings"], engine["failures"]) == (60, 3, 1, [])
+        assert engine["day"] == {"runs": 1, "failed_runs": 0, "slowest_ms": 420, "findings": 1, "expected_runs": 288}
+        add_run(1, 3, [{"rule": "payroll_off_hours", "scope": "acme", "error": "UndefinedTable: holidays"},
+                       {"rule": "payroll_off_hours", "scope": "globex", "error": "UndefinedTable: holidays"},
+                       {"rule": "*", "scope": "initech", "error": "OperationalError: no such schema"}])
+        engine, header = status()
+        assert engine["state"] == header["state"] == "failing"
+        assert engine["failures"] == [
+            {"rule": "*", "label": "Whole run", "scopes": ["initech"], "error": "OperationalError: no such schema"},
+            {"rule": "payroll_off_hours", "label": "Payroll access out of hours", "scopes": ["acme", "globex"],
+             "error": "UndefinedTable: holidays"}]
+        cur.execute("DELETE FROM att_master.detection_runs")
+        add_run(16)                                    # three 5-minute runs missed
+        assert [s["state"] for s in status()] == ["stalled", "stalled"]
+        cur.close()
 
 
 class TestIpLocations:

@@ -217,6 +217,68 @@ EVENT_TYPE = {
     "audit.chain_violation": FAMILY["audit"],
     "data.reveal": FAMILY["data"],
     "session.compromised": FAMILY["session"],
+    "auth.password_accepted": _b(
+        "A sign-in's password was right. With the emailed login code on, the code is asked for next.",
+        "Normal on its own. After a run of failures for the same account, or from an address that failed "
+        "against many accounts, it means the password is known to someone else (see the Password guessed and "
+        "Credential stuffing succeeded detections).",
+        ["Failures for this account, or from this address, just before?", "Was the sign-in finished with the code?"],
+        ["If unexpected, reset the password and end the account's sessions."]),
+    "soc.detection_rule_failed": _b(
+        "One or more detection rules could not run: the query failed or took too long.",
+        "Every pattern those rules look for is going unwatched, and the console shows the same calm as a "
+        "quiet day. Other rules kept running.",
+        ["Detections shows each failing rule, where it failed and the error.",
+         "A missing table or column in one company usually means a migration did not reach it.",
+         "A timeout means the rule's query is too slow for the data (DETECT_RULE_TIMEOUT_SECONDS)."],
+        ["Fix the cause and watch the next run (every few minutes) turn the engine status green.",
+         "Until then, check the affected patterns by hand (Events, Lookup)."]),
+}
+
+# Detection rules whose response is specific enough to spell out. The others
+# get their meaning from soc_taxonomy.DETECTIONS plus the generic detection brief.
+DETECTION = {
+    "password_guessed": _b(
+        "An account's password was accepted after many wrong attempts against that same account.",
+        "The password is now known to whoever was guessing. The emailed login code may have stopped them, but "
+        "the same password may open other services, and the next step is phishing the code.",
+        ["Did the wrong attempts come from the address that finally got in, or from many (Lookup)?",
+         "Was the sign-in completed with the emailed code? A later login success from that address says yes.",
+         "Anything changed since: password, MFA, recovery email, bank details (Events for the account)?"],
+        ["Reset the account's password and end its sessions (Response, Signed in).",
+         "Tell the account owner; ask whether the attempts were theirs.",
+         "Ban the source address if it is public and not the owner's."]),
+    "stuffing_success": _b(
+        "An address that had just failed against many different accounts got one password right.",
+        "That is how leaked credential lists are used: one try per account, and any account that reuses a "
+        "leaked password falls. This one did.",
+        ["How many accounts did the address try, in how many companies (Lookup)?",
+         "Did the sign-in complete with the emailed code (a login success from the same address)?",
+         "Has the address signed in to any other account?"],
+        ["Ban the address (Response) and reset the accepted account's password.",
+         "End that account's sessions and tell its owner the password was leaked elsewhere.",
+         "Check the other accounts it tried for a password accepted later."]),
+    "payroll_diversion_risk": _b(
+        "An employee's salary bank account changed shortly before a salary run that pays them.",
+        "Changing where salary goes, days before payday, is how a stolen employee sign-in is turned into money. "
+        "Once paid, it is rarely recovered.",
+        ["Was the change made from an address or device the employee normally uses (Events, Lookup)?",
+         "Any failed sign-ins, a new sign-in address or a password reset for the employee before it?",
+         "Is the run still waiting for approval?"],
+        ["Call the employee on a number already on file (not one from the changed profile) to confirm.",
+         "If they did not make it: ask the company to hold the run, restore the old account, reset the "
+         "employee's password and end their sessions.",
+         "If the salary was already sent, the company should contact its bank at once."]),
+    "watchlist_hit": _b(
+        "Something an analyst put on the watchlist was active again: an address, a range or an account.",
+        "It was watched because it was already part of an incident or a suspicion. Its return is often the "
+        "next attempt, and no threshold rule needs to be crossed for this alert.",
+        ["What did it do this time (Lookup, All events)? Sign-ins that worked matter most.",
+         "Is the reason it was watched still true (Watchlist shows who added it and why)?",
+         "For an account: was the activity the owner's own (usual address, working hours)?"],
+        ["Ban the address or range if it is attacking again (Response).",
+         "For an account: reset its password and end its sessions if the activity was not the owner's.",
+         "Add a note to the case it came from; remove the entry once it no longer needs watching."]),
 }
 
 LEVEL = {"CRITICAL": KPI["critical"][1], "ERROR": KPI["errors"][1],
@@ -245,7 +307,7 @@ def brief_for(kind, value):
             rule = value.split(".", 1)[1]
             _label, _, meaning = tax.DETECTIONS.get(rule, (cls["label"], [], ""))
             base = KPI["detections"][1]
-            b = _b(meaning or base["what"], base["why"], base["check"], base["respond"])
+            b = DETECTION.get(rule) or _b(meaning or base["what"], base["why"], base["check"], base["respond"])
         else:
             b = EVENT_TYPE.get(value) or FAMILY.get(cls["family"]) or GENERIC
     elif kind == "family":
