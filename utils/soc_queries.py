@@ -357,8 +357,13 @@ def pulse():
         engine = engine_status(detail=False)
     except Exception:           # the header must still load; Detections says more
         engine = {"state": "unknown"}
+    try:
+        from utils import soc_response
+        overdue = soc_response.overdue_now()
+    except Exception:           # the header must still load; Response times says more
+        overdue = None
     return {"now": iso(now), "threat": threat_level(lh), "last_hour": lh, "alerts_24h": alerts_24h,
-            "alerts_new": new_alert_count(), "open_cases": open_cases, "engine": engine}
+            "alerts_new": new_alert_count(), "open_cases": open_cases, "engine": engine, "overdue": overdue}
 
 
 def new_alert_count():

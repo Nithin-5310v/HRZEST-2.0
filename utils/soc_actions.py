@@ -247,11 +247,22 @@ def triage_alerts(ids, status, note, actor, actor_ip):
         if status == "new":
             cur.execute("DELETE FROM soc_alert_states WHERE event_id = ANY(%s)", (alerts,))
         else:
+            # The first acknowledgement and the closing are kept for response times
+            # (utils/soc_response.py): closing an alert also acknowledges it, if
+            # nobody had; moving a closed alert back to acknowledged reopens it.
             cur.execute(
-                "INSERT INTO soc_alert_states (event_id, status, actor, note) SELECT unnest(%s::bigint[]), %s, %s, %s "
+                "INSERT INTO soc_alert_states (event_id, status, actor, note, acknowledged_at, acknowledged_by, "
+                "closed_at, closed_by) SELECT unnest(%s::bigint[]), %s, %s, %s, CURRENT_TIMESTAMP, %s, "
+                "CASE WHEN %s = 'closed' THEN CURRENT_TIMESTAMP END, CASE WHEN %s = 'closed' THEN %s END "
                 "ON CONFLICT (event_id) DO UPDATE SET status=EXCLUDED.status, actor=EXCLUDED.actor, "
-                "note=COALESCE(EXCLUDED.note, soc_alert_states.note), updated_at=CURRENT_TIMESTAMP",
-                (alerts, status, actor[:60], note))
+                "note=COALESCE(EXCLUDED.note, soc_alert_states.note), updated_at=CURRENT_TIMESTAMP, "
+                "acknowledged_at=COALESCE(soc_alert_states.acknowledged_at, EXCLUDED.acknowledged_at), "
+                "acknowledged_by=COALESCE(soc_alert_states.acknowledged_by, EXCLUDED.acknowledged_by), "
+                "closed_at=CASE WHEN EXCLUDED.status = 'closed' "
+                "  THEN COALESCE(soc_alert_states.closed_at, EXCLUDED.closed_at) END, "
+                "closed_by=CASE WHEN EXCLUDED.status = 'closed' "
+                "  THEN COALESCE(soc_alert_states.closed_by, EXCLUDED.closed_by) END",
+                (alerts, status, actor[:60], note, actor[:60], status, status, actor[:60]))
     action = {"new": "alert_reopened", "acknowledged": "alert_acknowledged", "closed": "alert_closed"}[status]
     target = f"event:{alerts[0]}" if len(alerts) == 1 else f"{len(alerts)} alerts"
     soc_auth.audit(actor, action, target=target,
@@ -320,8 +331,8 @@ def create_case(title, severity, source_type, source_event_id, summary, actor, a
             if existing:
                 return True, "A case is already open for this event.", existing[0]
         cur.execute(
-            "INSERT INTO soc_cases (title, severity, source_type, source_event_id, summary, created_by, assignee) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING id",
+            "INSERT INTO soc_cases (title, severity, source_type, source_event_id, summary, created_by, assignee, "
+            "first_response_at) VALUES (%s,%s,%s,%s,%s,%s,%s, NOW()) RETURNING id",
             (title, severity, source_type, event_id, _text(summary)[:5000] or None, actor, actor))
         cid = cur.fetchone()[0]
     soc_auth.audit(actor, "case_created", target=f"case:{cid}", detail=title[:200], ip=actor_ip)
@@ -329,7 +340,8 @@ def create_case(title, severity, source_type, source_event_id, summary, actor, a
 
 
 def update_case(case_id, actor, actor_ip, *, status=None, assignee=None, severity=None, resolution=None):
-    sets, params = ["updated_at=NOW()"], []
+    # Any change a person makes is the case's first response, if it had none.
+    sets, params = ["updated_at=NOW()", "first_response_at=COALESCE(first_response_at, NOW())"], []
     if status is not None:
         if status not in CASE_STATUSES:
             return False, "Unknown status."
@@ -378,7 +390,8 @@ def add_note(case_id, body, actor, actor_ip):
         if not cur.fetchone():
             return False, "No such case."
         cur.execute("INSERT INTO soc_case_notes (case_id, author, body) VALUES (%s,%s,%s)", (case_id, actor, body))
-        cur.execute("UPDATE soc_cases SET updated_at=NOW() WHERE id=%s", (case_id,))
+        cur.execute("UPDATE soc_cases SET updated_at=NOW(), first_response_at=COALESCE(first_response_at, NOW()) "
+                    "WHERE id=%s", (case_id,))
     soc_auth.audit(actor, "case_note", target=f"case:{case_id}", ip=actor_ip)
     return True, "added"
 

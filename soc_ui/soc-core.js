@@ -67,6 +67,7 @@
     admin: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0',
     traffic: 'M3 12h4l3 7 4-14 3 7h4',
     health: 'M3 5h18v10H3zM8 21h8M12 15v6M7 10h2l1.5-3 2 6 1.5-3h3',
+    responsetimes: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2',
     // stat-tile icons
     error: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9 9l6 6M15 9l-6 6',
     lock: 'M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4',
@@ -523,7 +524,7 @@
     ['Monitor', ['overview', 'alerts', 'events', 'traffic', 'health', 'firewall']],
     ['Investigate', ['entity', 'analysis', 'logs', 'cases']],
     ['Respond', ['banreview', 'response', 'watchlist']],
-    ['Assess', ['tenants', 'fraud', 'detections', 'integrity', 'posture']],
+    ['Assess', ['responsetimes', 'tenants', 'fraud', 'detections', 'integrity', 'posture']],
     ['Administer', ['admin']]
   ];
   function buildNav() {
@@ -552,6 +553,7 @@
     if (!isNaN(ts)) SOC.skew = ts - Date.now();
     setBadge('alerts', p.alerts_new != null ? p.alerts_new : p.alerts_24h); setBadge('cases', p.open_cases);
     applyEngine(p.engine);
+    applyOverdue(p.overdue);
     SOC.pulse = p;
   }
   // Shown only when detection is not healthy: a quiet console must mean quiet
@@ -568,6 +570,17 @@
     tag.className = 'threat engine ' + ((e && e.state) || '');
     tag.textContent = m ? m[0] : '';            // empty hides it (.threat:empty)
     tag.title = m ? m[1] : '';
+  }
+  // Shown only when something urgent waits past its target: critical alerts nobody
+  // acknowledged, critical / high cases nobody responded to (utils/soc_response.py).
+  function applyOverdue(o) {
+    var tag = document.getElementById('slaTag');
+    if (!tag) return;
+    var n = o ? (o.alerts || 0) + (o.cases || 0) : 0;
+    tag.className = 'threat engine overdue';
+    tag.textContent = n ? n + ' overdue' : '';  // empty hides it (.threat:empty)
+    tag.title = n ? [o.alerts ? o.alerts + ' critical alert' + (o.alerts === 1 ? '' : 's') + ' not acknowledged within ' + o.ack_minutes + ' minutes' : '',
+      o.cases ? o.cases + ' urgent case' + (o.cases === 1 ? '' : 's') + ' nobody has responded to' : ''].filter(Boolean).join('; ') + '. Open Response times.' : '';
   }
   SOC.refreshPulse = function (poll) {
     return SOC.api.get('/socperson/api/pulse', null, poll, true).then(applyPulse).catch(function () { /* transient */ });
