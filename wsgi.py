@@ -124,7 +124,7 @@ else:
         from blueprints.disbursement import prepare_pending_disbursements
         from blueprints.trial_billing import check_trial_expirations, check_trial_ending_soon
         from utils.billing_notices import send_renewal_reminders
-        from utils.detections import run_detections
+        from utils.detections import interval_minutes as detections_interval, run_detections
         from utils.privacy_jobs import run_retention_purge
         from utils.workday import run_auto_logout
         from utils.audit_jobs import emit_anchors, run_full_verification
@@ -220,7 +220,7 @@ else:
             _scheduler.add_job(
                 func=_scheduled_job("security_detections", run_detections),
                 trigger="cron",
-                minute=f"*/{int(_os.environ.get('DETECTIONS_INTERVAL_MINUTES', '5'))}",
+                minute=f"*/{detections_interval()}",
                 id="security_detections",
                 replace_existing=True,
                 max_instances=1,
