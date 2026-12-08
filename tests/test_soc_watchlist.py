@@ -180,6 +180,7 @@ class TestWatchlistChanges:
     @pytest.mark.parametrize("reason, days, level, company, message", [
         ("no", 7, "WARNING", None, "Say why"),
         ("a good reason", 5, "WARNING", None, "Choose how long"),
+        ("a good reason", 365, "WARNING", None, "Choose how long"),
         ("a good reason", "7", "CRITICAL", None, "pages on-call"),
         ("a good reason", 7, "WARNING", "no-such-company", "No company"),
     ])
