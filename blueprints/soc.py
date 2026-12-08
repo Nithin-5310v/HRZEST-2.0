@@ -253,7 +253,7 @@ _ASSET_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file
 _PUBLIC_ASSETS = frozenset({"login.css"})
 _PRIVATE_ASSETS = frozenset({"soc.css", "soc-core.js", "soc-views.js", "soc-analysis.js", "soc-banreview.js",
                              "soc-traffic.js", "soc-health.js",
-                             "soc-firewall.js", "soc-watchlist.js"})
+                             "soc-firewall.js", "soc-watchlist.js", "soc-suppressions.js"})
 
 
 @soc_bp.route("/socperson/assets/<name>")
@@ -656,6 +656,34 @@ def api_watchlist_add():
 def api_watchlist_remove(entry_id):
     from utils import soc_watchlist
     ok, msg = soc_watchlist.remove(entry_id, _actor(), _ip())
+    return _ok(message=msg) if ok else _err(msg)
+
+
+# ── API: rule suppressions (utils/soc_suppressions.py; view: soc_ui/soc-suppressions.js) ──
+@soc_bp.route("/socperson/api/suppressions")
+@soc_required("viewer")
+def api_suppressions():
+    from utils import soc_suppressions
+    return _ok(**soc_suppressions.entries())
+
+
+@soc_bp.route("/socperson/api/suppressions", methods=["POST"])
+@soc_required("analyst")
+def api_suppression_add():
+    """Silence one rule for {target} (address, range, account) or for one
+    finding {key, label} (an alert's detection_key): {rule, reason, days}."""
+    from utils import soc_suppressions
+    d = _body()
+    ok, msg, sid = soc_suppressions.add(d.get("rule"), d.get("reason"), d.get("days"), _actor(), _ip(),
+                                        target=d.get("target"), key=d.get("key"), label=d.get("label"))
+    return _ok(message=msg, id=sid) if ok else _err(msg)
+
+
+@soc_bp.route("/socperson/api/suppressions/<int:sid>/remove", methods=["POST"])
+@soc_required("analyst")
+def api_suppression_remove(sid):
+    from utils import soc_suppressions
+    ok, msg = soc_suppressions.remove(sid, _actor(), _ip())
     return _ok(message=msg) if ok else _err(msg)
 
 
