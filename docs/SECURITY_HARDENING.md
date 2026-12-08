@@ -311,6 +311,9 @@ opens a case in the SOC console (one open case per rule).
 | `mass_delete` | ≥`DETECT_MASS_DELETE_COUNT` (5) deletes (`delete_*` audit actions, `privacy.erase`) by one actor in 10 min |
 | `admin_new_country` | an admin (the admin sign-in: admins, HR, managers) signs in from a country the account never signed in from (`auth.new_login_ip`; needs the GeoIP files) |
 | `account_takeover_pattern` (ERROR) | a sign-in from an address the account never used, then within 60 min, from that address and company, **that same account's** password, MFA or recovery email changed (matched on the keyed `account_key`, so an admin resetting someone else's password is not a hit) |
+| `password_guessed` (ERROR) | a password accepted (`auth.password_accepted`, logged wherever a password checks out, before the emailed code) after ≥`DETECT_PASSWORD_GUESSED_FAILURES` (8) wrong ones for that account and company in the 2 h before |
+| `stuffing_success` (ERROR) | a password accepted from an address that failed against ≥`DETECT_STUFFING_SUCCESS_ACCOUNTS` (5) **other** accounts in the hour before |
+| `payroll_diversion_risk` (ERROR) | an employee's bank details changed (`update_bank_details`) within `DETECT_BANK_CHANGE_DAYS` (7) days before a salary disbursement run that pays them, or while the run waits for approval |
 | `impossible_travel` | one employee's accepted punches ≥200 km apart within 60 min |
 | `shared_device` | one device id punched for ≥3 employees in 24 h |
 | `repeat_mock_location` / `repeat_liveness_failure` / `photo_replay` | repeated spoofing signals per employee |
@@ -318,6 +321,15 @@ opens a case in the SOC console (one open case per rule).
 | `session_browser_switch` | a signed-in session is used from a different browser family (`utils/session_context.py`) |
 | `session_network_hopping` | one account's session moves across ≥`DETECT_SESSION_NETWORKS` (4) networks (IPv4 /24, IPv6 /48) in 30 min |
 | `http_error_spike` | one status (401, 403, 404, 429, or any 5xx) answered ≥100 times in 10 min **and** ≥5× its average 10 minutes over the day before (request telemetry, `utils/http_telemetry.py`) |
+
+**When a rule cannot run.** Each rule runs on its own, with at most
+`DETECT_RULE_TIMEOUT_SECONDS` (30) per query: a rule that fails or times out is
+recorded and the others still run (before, one broken rule silently skipped
+every rule after it for that company). Every run is stored in
+`att_master.detection_runs` (14 days). The console's Detections view shows the
+engine's state and each failing rule with its error, the header shows a tag
+when the engine is failing or has not run for three intervals, and failing
+rules raise one `soc.detection_rule_failed` ERROR alert per 6 hours.
 
 Every threshold is an env var (`DETECT_*`). Loki rules for the dead-man's switch,
 detections, honeypot hits and "non-routable client IP" are in

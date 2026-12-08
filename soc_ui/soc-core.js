@@ -550,7 +550,23 @@
     var ts = Date.parse(String(p.now).replace(' ', 'T').slice(0, 19) + 'Z');
     if (!isNaN(ts)) SOC.skew = ts - Date.now();
     setBadge('alerts', p.alerts_new != null ? p.alerts_new : p.alerts_24h); setBadge('cases', p.open_cases);
+    applyEngine(p.engine);
     SOC.pulse = p;
+  }
+  // Shown only when detection is not healthy: a quiet console must mean quiet
+  // activity, not rules that stopped running (Detections has the details).
+  var ENGINE_TAG = {
+    stalled: ['Detections stopped', 'The detection engine has not run for a while: nothing is being detected. Open Detections.'],
+    failing: ['Detection rules failing', 'Some detection rules failed in the latest run: those patterns are not being watched. Open Detections.'],
+    never: ['Detections not run yet', 'No run of the detection engine is recorded. Open Detections.']
+  };
+  function applyEngine(e) {
+    var tag = document.getElementById('engineTag');
+    if (!tag) return;
+    var m = ENGINE_TAG[(e && e.state) || ''];
+    tag.className = 'threat engine ' + ((e && e.state) || '');
+    tag.textContent = m ? m[0] : '';            // empty hides it (.threat:empty)
+    tag.title = m ? m[1] : '';
   }
   SOC.refreshPulse = function (poll) {
     return SOC.api.get('/socperson/api/pulse', null, poll, true).then(applyPulse).catch(function () { /* transient */ });

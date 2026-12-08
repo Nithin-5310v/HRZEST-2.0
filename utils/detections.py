@@ -27,6 +27,8 @@ gateway that collapses every visitor to one address they cannot fire (see
 utils/client_ip.py) -- the app already logs that condition loudly.
 """
 import os
+import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Callable, Optional
 
@@ -44,6 +46,20 @@ PAYROLL_ACTIONS = ("view_salary_list", "view_salary_report", "export_salary_repo
 # and fall back to the masked name for rows written before it. Pulled out with a
 # regex, not a JSON cast, for the same reason as csp_violation_burst below.
 _ACCOUNT = "COALESCE(substring(extra_json from '\"account_key\": \"([0-9a-f]{16})\"'), identifier)"
+_KEY_OF = "substring({t}.extra_json from '\"account_key\": \"([0-9a-f]{{16}})\"')"
+
+# Wrong passwords, at every door that has one (company sign-in, the apps, the
+# platform admin). Not the emailed-code failures: those come after the password.
+PASSWORD_FAILURE_EVENTS = ("auth.failure", "auth.platform_admin_login_failed")
+_PW_FAIL_IN = "('" + "', '".join(PASSWORD_FAILURE_EVENTS) + "')"
+
+# Passwords that checked out in the last 10 minutes (auth.password_accepted, from
+# utils/auth.log_password_accepted): one row per account, company and address.
+_ACCEPTED = (
+    "WITH ok AS (SELECT " + _KEY_OF.format(t="security_events") + " AS acct, COALESCE(tenant, '') AS t, ip, "
+    "  MIN(created_at) AS at, MAX(identifier) AS who FROM security_events "
+    "  WHERE event_type = 'auth.password_accepted' AND created_at > NOW() - INTERVAL '10 minutes' "
+    "  GROUP BY 1, 2, 3) ")
 
 
 def _int(name, default):
@@ -51,6 +67,11 @@ def _int(name, default):
         return max(1, int(os.environ.get(name, str(default))))
     except ValueError:
         return default
+
+
+def interval_minutes():
+    """How often the scheduler runs the engine (wsgi.py, DETECTIONS_INTERVAL_MINUTES)."""
+    return _int("DETECTIONS_INTERVAL_MINUTES", 5)
 
 
 @dataclass
@@ -94,6 +115,9 @@ def _rules():
     csp_n = _int("DETECT_CSP_BURST_COUNT", 20)
     csp_sources = _int("DETECT_CSP_BURST_SOURCES", 3)
     delete_n = _int("DETECT_MASS_DELETE_COUNT", 5)
+    guessed_n = _int("DETECT_PASSWORD_GUESSED_FAILURES", 8)
+    stuffed_accounts = _int("DETECT_STUFFING_SUCCESS_ACCOUNTS", 5)
+    bank_days = _int("DETECT_BANK_CHANGE_DAYS", 7)
 
     return [
         Rule(
@@ -268,6 +292,51 @@ def _rules():
                        f"{r[4]} from the same address: the usual steps of an account takeover",
                        {"identifier": r[3], "ip": r[1], "reason": r[4]}),
         ),
+        # The other rules see attacks being tried; these two see one that worked.
+        # A password accepted after a run of wrong ones for the same account (in
+        # the same company): it was probably guessed. With the emailed login code
+        # on, the attacker still needs the mailbox, but the password is known and
+        # every other place it is reused is open. The default (8) is two lockouts'
+        # worth: someone who forgot their password stops long before that.
+        Rule(
+            "password_guessed", "ERROR", 120, "global",
+            _ACCEPTED +
+            "SELECT ok.t || ':' || ok.acct, MAX(ok.who), (array_agg(ok.ip ORDER BY ok.at DESC))[1], ok.t, "
+            "COUNT(DISTINCT f.id), COUNT(DISTINCT f.ip) FROM ok JOIN security_events f "
+            "ON f.event_type IN " + _PW_FAIL_IN + " AND COALESCE(f.tenant, '') = ok.t "
+            "AND " + _KEY_OF.format(t="f") + " = ok.acct "
+            "AND f.created_at >= ok.at - INTERVAL '2 hours' AND f.created_at < ok.at "
+            "WHERE ok.acct IS NOT NULL GROUP BY ok.t, ok.acct HAVING COUNT(DISTINCT f.id) >= %s",
+            lambda: (guessed_n,),
+            lambda r: (r[0], f"The password of '{r[1]}'{_at(r[3])} was accepted from {r[2]} after {r[4]} wrong "
+                       f"attempts from {r[5]} address(es) in the 2 hours before: treat it as guessed",
+                       {"identifier": r[1], "ip": r[2], "failed_count": int(r[4])}),
+        ),
+        # A password accepted from an address that, in the hour before, failed
+        # against many OTHER accounts: one line of a credential-stuffing list worked.
+        # An office behind one shared address also sees several people mistype,
+        # but they sign in too: so only an address with no password accepted in
+        # that hour counts (a stuffing source has none before its first hit).
+        Rule(
+            "stuffing_success", "ERROR", 120, "global",
+            _ACCEPTED +
+            "SELECT ok.ip || ':' || ok.t || ':' || ok.acct, ok.ip, MAX(ok.who), ok.t, "
+            "COUNT(DISTINCT COALESCE(f.tenant, '') || ':' || COALESCE(" + _KEY_OF.format(t="f") + ", f.identifier, '')), "
+            "COUNT(DISTINCT f.id) FROM ok JOIN security_events f "
+            "ON f.ip = ok.ip AND f.event_type IN " + _PW_FAIL_IN + " "
+            "AND f.created_at >= ok.at - INTERVAL '60 minutes' AND f.created_at < ok.at "
+            "AND NOT (COALESCE(f.tenant, '') = ok.t AND " + _KEY_OF.format(t="f") + " IS NOT DISTINCT FROM ok.acct) "
+            "WHERE ok.ip IS NOT NULL AND ok.acct IS NOT NULL AND NOT EXISTS (SELECT 1 FROM security_events o "
+            "  WHERE o.event_type = 'auth.password_accepted' AND o.ip = ok.ip "
+            "  AND o.created_at >= ok.at - INTERVAL '60 minutes' AND o.created_at < ok.at) "
+            "GROUP BY ok.ip, ok.t, ok.acct "
+            "HAVING COUNT(DISTINCT COALESCE(f.tenant, '') || ':' || COALESCE(" + _KEY_OF.format(t="f") +
+            ", f.identifier, '')) >= %s",
+            lambda: (stuffed_accounts,),
+            lambda r: (r[0], f"A password for '{r[2]}'{_at(r[3])} was accepted from {r[1]}, an address that failed "
+                       f"against {r[4]} other accounts in the hour before ({r[5]} attempts): a credential-stuffing "
+                       f"list found a working password", {"identifier": r[2], "ip": r[1], "failed_count": int(r[5])}),
+        ),
         # ── tenant-scoped ──
         Rule(
             "mass_export", "WARNING", 60, "tenant",
@@ -319,6 +388,37 @@ def _rules():
             lambda: (list(PAYROLL_ACTIONS), grace, grace, grace, grace),
             lambda r: (r[0], f"'{r[0]}' used payroll or bank data {r[1]} time(s) outside working hours "
                        f"({r[3]} to {r[4]}, company time): {r[2]}", {"identifier": r[0], "reason": r[2]}),
+        ),
+        # Payroll diversion: the bank account salary goes to was changed shortly
+        # before a salary disbursement run that pays that employee (or while the
+        # run waits for approval). Whoever holds the employee's sign-in -- a
+        # phished password, a shared phone -- changes the account a few days
+        # before payday. Only the employee's own portal and app change bank details
+        # (audit action update_bank_details). One alert per run and employee: for
+        # a run still waiting for approval whenever it is seen, otherwise while
+        # the run was approved or the change made in the last day.
+        Rule(
+            "payroll_diversion_risk", "ERROR", 45 * 24 * 60, "tenant",
+            "SELECT r.id::text || ':' || i.employee_id, i.employee_id, r.year, r.month, r.status, "
+            "to_char(MAX(a.created_at), 'DD Mon HH24:MI'), COUNT(DISTINCT a.id), "
+            "string_agg(DISTINCT COALESCE(NULLIF(a.ip_address, ''), 'unknown address'), ', '), "
+            "bool_or(a.actor <> i.employee_id) "
+            "FROM salary_disbursement_runs r JOIN salary_disbursement_items i ON i.run_id = r.id "
+            "JOIN audit_logs a ON a.action = 'update_bank_details' AND a.target_id = i.employee_id "
+            "AND a.created_at >= r.prepared_at - (%s * INTERVAL '1 day') "
+            "AND a.created_at <= COALESCE(r.approved_at, NOW()) "
+            "WHERE r.status IN ('pending_approval', 'approved', 'processing', 'completed') "
+            "AND (r.status = 'pending_approval' "
+            "  OR GREATEST(COALESCE(r.approved_at, r.prepared_at), a.created_at) > NOW() - INTERVAL '24 hours') "
+            "GROUP BY r.id, i.employee_id, r.year, r.month, r.status",
+            lambda: (bank_days,),
+            lambda r: (r[0], f"Employee {r[1]}'s salary bank account was changed {r[6]} time(s) (last {r[5]}, from "
+                       f"{r[7]}{'; not by the employee themselves' if r[8] else ''}) shortly before salary run "
+                       f"{r[2]}-{int(r[3]):02d} ({r[4].replace('_', ' ')}) that pays them: "
+                       + ("confirm the new account with the employee by phone before the run is approved"
+                          if r[4] == "pending_approval" else
+                          "the salary may already have gone to it; confirm with the employee by phone at once"),
+                       {"identifier": r[1], "reason": f"run {r[0].split(':', 1)[0]}"}),
         ),
         Rule(
             # Cooldown longer than the 10-minute window: with 5, a row still in the
@@ -425,72 +525,202 @@ def evaluate(cursor, rule: Rule, scope_label: Optional[str] = None, emit=None):
     return fired
 
 
-def run_global(cursor, emit=None):
+class RunReport:
+    """What one run of the engine did: how many rules ran and which failed
+    where. Stored in att_master.detection_runs, so the console can tell a
+    quiet day from an engine that stopped or a rule that breaks every run."""
+
+    def __init__(self):
+        self.started = time.monotonic()
+        self.scopes = 0
+        self.rules_run = 0
+        self.errors = []            # [{rule, scope, error}]; rule "*" = the whole scope
+
+    def failed(self, rule, scope, exc):
+        self.errors.append({"rule": rule, "scope": scope, "error": _error_text(exc)})
+
+    @property
+    def duration_ms(self):
+        return int((time.monotonic() - self.started) * 1000)
+
+
+def _error_text(exc):
+    """The exception class and the first line of its message (Postgres names
+    the column or table it could not find), cut short: enough to fix a rule."""
+    lines = str(exc).strip().splitlines()
+    return (type(exc).__name__ + (": " + lines[0] if lines else ""))[:200]
+
+
+def _run_scope(cursor, scope, label, emit, report):
+    """Every rule of one scope. Without a report a failing rule raises (tests
+    and direct calls see it); with one it is recorded and the next rule still
+    runs. Before, one broken rule ended the loop, so every rule after it in
+    that company stopped detecting, with only a log line to show for it."""
     out = []
     for rule in RULES:
-        if rule.scope == "global":
-            out.extend(evaluate(cursor, rule, None, emit))
+        if rule.scope != scope:
+            continue
+        if report is None:
+            out.extend(evaluate(cursor, rule, label, emit))
+            continue
+        report.rules_run += 1
+        try:
+            out.extend(evaluate(cursor, rule, label, emit))
+        except Exception as exc:
+            report.failed(rule.name, label or "platform", exc)
     return out
 
 
-def run_tenant(cursor, tenant_label, emit=None):
-    out = []
-    for rule in RULES:
-        if rule.scope == "tenant":
-            out.extend(evaluate(cursor, rule, tenant_label, emit))
-    return out
+def run_global(cursor, emit=None, report=None):
+    return _run_scope(cursor, "global", None, emit, report)
+
+
+def run_tenant(cursor, tenant_label, emit=None, report=None):
+    return _run_scope(cursor, "tenant", tenant_label, emit, report)
+
+
+def rule_timeout_ms():
+    try:
+        return max(1000, int(float(os.environ.get("DETECT_RULE_TIMEOUT_SECONDS", "30")) * 1000))
+    except ValueError:
+        return 30000
+
+
+@contextmanager
+def _time_limited(cursor):
+    """Each rule's query gets at most DETECT_RULE_TIMEOUT_SECONDS. The job runs
+    with max_instances=1, so one slow query (a self-join over a busy day of
+    security_events) used to hold back every later run; now it is cancelled
+    and recorded as that rule's failure. Reset before the connection goes
+    back to the pool."""
+    cursor.execute("SET statement_timeout = %s", (rule_timeout_ms(),))
+    try:
+        yield
+    finally:
+        try:
+            cursor.execute("RESET statement_timeout")
+        except Exception as exc:
+            from extensions import app_log
+            app_log.warning("detections: could not reset statement_timeout: %s", type(exc).__name__)
 
 
 def run_detections(emit=None):
     """Entry point for the scheduler. Never raises: a broken rule or schema
     must not be able to take the scheduler thread down, and one tenant's
-    failure must not hide detections in the others."""
+    failure must not hide detections in the others. Every run is recorded
+    (_record_run), failures included."""
     from extensions import app_log
     from database import get_db_connection, get_master_db, get_tenant_db
     findings = []
+    report = RunReport()
 
     def _guard(label, fn):
         try:
             return fn()
-        except Exception:
+        except Exception as exc:
             app_log.warning("detection run failed for %s", label, exc_info=True)
+            report.failed("*", label, exc)
             return []
 
     def _public():
         db = get_db_connection()
         cur = db.cursor()
         try:
-            return run_global(cur, emit) + run_tenant(cur, "public", emit)
+            with _time_limited(cur):
+                return run_global(cur, emit, report) + run_tenant(cur, "public", emit, report)
         finally:
             cur.close()
             db.close()
 
+    report.scopes += 1
     findings.extend(_guard("public", _public))
 
-    try:
+    def _schemas():
         mdb = get_master_db()
         mcur = mdb.cursor()
-        mcur.execute("SELECT db_name FROM tenants WHERE COALESCE(status,'active') <> 'deleted'")
-        schemas = [r[0] for r in mcur.fetchall()]
-        mcur.close()
-        mdb.close()
-    except Exception:
-        app_log.warning("detections: could not list tenants", exc_info=True)
-        schemas = []
+        try:
+            mcur.execute("SELECT db_name FROM tenants WHERE COALESCE(status,'active') <> 'deleted'")
+            return [r[0] for r in mcur.fetchall()]
+        finally:
+            mcur.close()
+            mdb.close()
 
-    for schema in schemas:
+    for schema in _guard("company list", _schemas):
         def _one(schema=schema):
             tdb = get_tenant_db(schema)
             tcur = tdb.cursor()
             try:
-                return run_tenant(tcur, schema, emit)
+                with _time_limited(tcur):
+                    return run_tenant(tcur, schema, emit, report)
             finally:
                 tcur.close()
                 tdb.close()
+        report.scopes += 1
         findings.extend(_guard(schema, _one))
     # An ERROR-level detection pages on-call; it also opens a case, so it is worked
     # and closed rather than just seen (utils/soc_actions.cases_for_detections).
     if findings:
         from utils import soc_actions
         _guard("cases for detections", lambda: soc_actions.cases_for_detections(findings))
+    try:
+        _record_run(report, findings, emit)
+    except Exception:
+        app_log.warning("detections: could not record the run", exc_info=True)
     return findings
+
+
+RUN_HISTORY_DAYS = 14
+FAILURE_ALERT_COOLDOWN_MINUTES = 6 * 60
+
+
+def _failure_summary(errors):
+    """'payroll_off_hours in 3 companies; whole run for acme' for the alert."""
+    where = {}
+    for e in errors:
+        where.setdefault(e["rule"], []).append(e["scope"])
+    parts = []
+    for rule in sorted(where):
+        scopes = sorted(set(where[rule]))
+        place = scopes[0] if len(scopes) == 1 else f"{len(scopes)} places"
+        parts.append(f"{'everything' if rule == '*' else rule} in {place}")
+    return "; ".join(parts)
+
+
+def _record_run(report, findings, emit=None):
+    """Store the run in att_master.detection_runs (kept RUN_HISTORY_DAYS) and,
+    when anything failed, raise one ERROR alert per set of failing rules every
+    FAILURE_ALERT_COOLDOWN_MINUTES. A rule that cannot run is a blind spot,
+    and until now nothing said so: the console showed the same calm as a day
+    with no attacks."""
+    import json
+    from database import get_db_connection, get_master_db
+    db = get_master_db()
+    cur = db.cursor()
+    try:
+        cur.execute(
+            "INSERT INTO detection_runs (duration_ms, scopes, rules_run, rules_failed, findings, errors) "
+            "VALUES (%s, %s, %s, %s, %s, %s)",
+            (report.duration_ms, report.scopes, report.rules_run, len(report.errors), len(findings),
+             json.dumps(report.errors[:200]) if report.errors else None))
+        cur.execute("DELETE FROM detection_runs WHERE ran_at < NOW() - (%s * INTERVAL '1 day')", (RUN_HISTORY_DAYS,))
+    finally:
+        cur.close()
+        db.close()
+    if not report.errors:
+        return
+    failing = sorted({e["rule"] for e in report.errors})
+    pdb = get_db_connection()
+    pcur = pdb.cursor()
+    try:
+        alert = _claim(pcur, "_engine", ",".join(failing), FAILURE_ALERT_COOLDOWN_MINUTES)
+    finally:
+        pcur.close()
+        pdb.close()
+    if not alert:
+        return
+    if emit is None:
+        from extensions import log_security_event as emit
+    emit("soc.detection_rule_failed",
+         f"Detection engine: {_failure_summary(report.errors)} failed to run. Those patterns are not being "
+         f"watched until it is fixed; SOC console, Detections, shows the error.",
+         level="ERROR", reason=",".join(failing)[:200])

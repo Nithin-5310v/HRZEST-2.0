@@ -11,6 +11,10 @@ server / database health (utils/health_telemetry.py).
                          quiet site apart from a collector that stopped.
   health_snapshots       one row per source (host, postgres, app) per minute: the
                          readings as JSON, or ok = false and a generic reason.
+  detection_runs         one row per run of the detection engine
+                         (utils/detections.py): how long it took, how many rules
+                         ran and which failed. Tells "nothing fired" apart from
+                         "nothing ran".
 
 Platform-wide like the SOC tables, never per company: a company admin has no
 business reading other companies' traffic.
@@ -52,6 +56,21 @@ STATEMENTS = [
     )
     """,
     "CREATE INDEX IF NOT EXISTS idx_health_snapshots_source ON health_snapshots (source, taken_at DESC)",
+    # errors: JSON list of {rule, scope, error}; the error is the exception class
+    # and the first line of its message, never row data.
+    """
+    CREATE TABLE IF NOT EXISTS detection_runs (
+        id            BIGSERIAL    PRIMARY KEY,
+        ran_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+        duration_ms   INTEGER      NOT NULL,
+        scopes        INTEGER      NOT NULL,
+        rules_run     INTEGER      NOT NULL,
+        rules_failed  INTEGER      NOT NULL,
+        findings      INTEGER      NOT NULL,
+        errors        TEXT
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_detection_runs_time ON detection_runs (ran_at DESC)",
 ]
 
 

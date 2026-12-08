@@ -46,6 +46,7 @@ MITRE = {
     "T1059": "Command and Scripting Interpreter",
     "T1059.007": "Command and Scripting Interpreter: JavaScript",
     "T1083": "File and Directory Discovery",
+    "T1657": "Financial Theft",
 }
 
 FAMILIES = {
@@ -97,6 +98,7 @@ _EXACT = {
     "auth.recovery_email_changed": ("auth", "Recovery email changed", ["T1098"]),
     "auth.recovery_email_change_refused": ("auth", "Recovery email change refused (wrong password)", ["T1098"]),
     "auth.new_login_ip": ("auth", "Sign-in from a new address", ["T1078"]),
+    "auth.password_accepted": ("auth", "Password accepted", ["T1078"]),
     "auth.admin_login_success": ("auth", "Admin login", ["T1078"]),
     "auth.employee_login_success": ("auth", "Employee app login", ["T1078"]),
     "auth.platform_admin_login_success": ("auth", "Platform-admin login", ["T1078"]),
@@ -162,6 +164,8 @@ _EXACT = {
     "device.wifi_risk_reported": ("device", "Risky Wi-Fi reported by device", []),
     # --- app health ---
     "app.server_error": ("app", "Unhandled server error", []),
+    # utils/detections._record_run: a rule that cannot run is a blind spot.
+    "soc.detection_rule_failed": ("soc", "Detection rule failed to run", []),
     "validation.failure": ("validation", "Input validation failure", []),
     # --- browser telemetry (blueprints/core.py: /csp-report, /api/client-log) ---
     # A CSP violation is how an injected script or a hijacked third-party
@@ -234,6 +238,15 @@ DETECTIONS = {
     "account_takeover_pattern": ("Account takeover pattern", ["T1078", "T1098"],
                                  "A sign-in from a new address, then the password, MFA or recovery email "
                                  "changed from that address."),
+    "password_guessed": ("Password guessed", ["T1110.001", "T1078"],
+                         "A password accepted after a run of wrong ones for the same account: it was "
+                         "probably guessed, and is now known to whoever guessed it."),
+    "stuffing_success": ("Credential stuffing succeeded", ["T1110.004", "T1078"],
+                         "A password accepted from an address that had just failed against many other "
+                         "accounts: one entry of a leaked credential list worked here."),
+    "payroll_diversion_risk": ("Payroll diversion risk", ["T1657", "T1565.001"],
+                               "An employee's salary bank account changed shortly before a salary run that "
+                               "pays them: the usual way stolen sign-ins are turned into money."),
     "repeat_liveness_failure": ("Repeated liveness failure", [],
                                 "Punch attempts failing the liveness check repeatedly (spoofing indicator)."),
     "impossible_travel": ("Impossible travel", ["T1078"],

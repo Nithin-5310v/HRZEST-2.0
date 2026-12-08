@@ -696,3 +696,45 @@ def test_an_alert_is_acknowledged_then_closed(browser, soc):
         assert problems == [], "\n".join(problems)
     finally:
         ctx.close()
+
+
+def test_the_header_and_detections_say_when_rules_fail(browser, soc, db_conn):
+    """A quiet console must mean quiet activity, not detection rules that stopped:
+    the header shows a tag only when the engine is unhealthy, and Detections says
+    which rules failed, where and why. It goes away once a clean run lands."""
+    cur = db_conn.cursor()
+
+    def run(failed, errors=None):
+        cur.execute("DELETE FROM att_master.detection_runs")
+        cur.execute("INSERT INTO att_master.detection_runs (ran_at, duration_ms, scopes, rules_run, rules_failed, "
+                    "findings, errors) VALUES (NOW() - INTERVAL '1 minute', 812, 4, 96, %s, 0, %s)",
+                    (failed, json.dumps(errors) if errors else None))
+    run(3, [{"rule": "payroll_off_hours", "scope": scope, "error": 'UndefinedTable: relation "holidays" does not exist'}
+            for scope in ("acme", "globex", "initech")])
+    ctx = browser.new_context(viewport=VIEWPORTS["phone"])
+    page = ctx.new_page()
+    try:
+        problems, _ = _watch(page, {"view": "detection-engine"})
+        _sign_in(page, soc)
+        tag = page.locator("#engineTag")
+        expect(tag).to_have_text("Detection rules failing", timeout=10_000)
+        tag.click()
+        expect(page).to_have_url(re.compile(r"#/detections$"))
+        card = page.locator("#view section.card").first
+        expect(card).to_contain_text("Rules failing", timeout=10_000)
+        expect(card).to_contain_text("Payroll access out of hours")
+        expect(card).to_contain_text("acme, globex, initech")
+        expect(card).to_contain_text("UndefinedTable")
+        assert page.evaluate("document.documentElement.scrollWidth - window.innerWidth") <= 1
+        if SHOTS:
+            os.makedirs(SHOTS, exist_ok=True)
+            page.screenshot(path=os.path.join(SHOTS, "phone-detection-engine-failing.png"), full_page=True)
+        run(0)
+        page.click("#refreshBtn")
+        expect(card).to_contain_text("Running", timeout=10_000)
+        expect(tag).to_have_text("")
+        assert problems == [], "\n".join(problems)
+    finally:
+        ctx.close()
+        cur.execute("DELETE FROM att_master.detection_runs")
+        cur.close()

@@ -353,8 +353,12 @@ def pulse():
     with read_cursor("att_master") as cur:
         cur.execute("SELECT COUNT(*) FROM soc_cases WHERE status IN ('open','investigating','contained')")
         open_cases = cur.fetchone()[0]
+    try:
+        engine = engine_status(detail=False)
+    except Exception:           # the header must still load; Detections says more
+        engine = {"state": "unknown"}
     return {"now": iso(now), "threat": threat_level(lh), "last_hour": lh, "alerts_24h": alerts_24h,
-            "alerts_new": new_alert_count(), "open_cases": open_cases}
+            "alerts_new": new_alert_count(), "open_cases": open_cases, "engine": engine}
 
 
 def new_alert_count():
@@ -631,7 +635,9 @@ def detections(hours=72):
     for r in RULES:
         label, techniques, meaning = tax.DETECTIONS.get(r.name, (r.name, [], r.summary))
         try:
-            thresholds = list(r.params())
+            # The numbers only: payroll_off_hours also binds its list of audit
+            # actions, which filled the column and squeezed the whole table.
+            thresholds = [p for p in r.params() if isinstance(p, (int, float))]
         except Exception:
             thresholds = []
         catalog.append({"name": r.name, "label": label, "level": r.level, "scope": r.scope,
@@ -639,7 +645,8 @@ def detections(hours=72):
                         "mitre": [tax._technique(t) for t in techniques], "thresholds": thresholds,
                         "last_fired": fired.get(r.name, {}).get("last"), "times_fired": fired.get(r.name, {}).get("times", 0),
                         "case_outcomes": outcomes.get(r.name)})
-    return {"hours": hours, "events": events, "rules": catalog, "history_days": DETECTION_HISTORY_DAYS}
+    return {"hours": hours, "events": events, "rules": catalog, "history_days": DETECTION_HISTORY_DAYS,
+            "engine": engine_status()}
 
 
 def detection_counts(hours=24):
@@ -652,6 +659,60 @@ def detection_counts(hours=24):
         cur.execute(ev + "SELECT substr(event_type, 11), COUNT(*) FROM ev "  # nosec B608 -- constant SQL
                     "WHERE event_type LIKE 'detection.%%' AND " + _WINDOW + " GROUP BY 1", ep + [hours])
         return {rule: int(n) for rule, n in cur.fetchall()}
+
+
+# A run older than this many scheduler intervals means the engine has stopped.
+ENGINE_STALL_INTERVALS = 3
+
+
+def engine_status(detail=True):
+    """Is the detection engine running, and are all its rules? From
+    att_master.detection_runs (utils/detections._record_run):
+
+      never    no run recorded (just deployed, or the scheduler never started)
+      stalled  no run in ENGINE_STALL_INTERVALS intervals: the scheduler, or the
+               worker that runs it, has stopped
+      failing  the latest run had rules that could not run
+      ok       the latest run ran every rule
+
+    Without this, "no detections" looked the same whether nothing happened or
+    nothing was checked. `detail` adds the failing rules and 24-hour figures."""
+    from utils.detections import interval_minutes
+    interval = interval_minutes()
+    out = {"state": "never", "interval_minutes": interval, "last_run": None, "age_seconds": None}
+    with read_cursor("att_master") as cur:
+        cur.execute("SELECT ran_at::timestamp, EXTRACT(EPOCH FROM NOW() - ran_at), duration_ms, scopes, rules_run, "
+                    "rules_failed, findings, errors FROM detection_runs ORDER BY ran_at DESC LIMIT 1")
+        last = cur.fetchone()
+        day = None
+        if detail and last:
+            cur.execute("SELECT COUNT(*), COUNT(*) FILTER (WHERE rules_failed > 0), COALESCE(MAX(duration_ms), 0), "
+                        "COALESCE(SUM(findings), 0) FROM detection_runs WHERE ran_at > NOW() - INTERVAL '24 hours'")
+            day = cur.fetchone()
+    if not last:
+        return out
+    ran_at, age, duration_ms, scopes, rules_run, rules_failed, findings, errors = last
+    age = max(0, int(age))
+    state = "stalled" if age > ENGINE_STALL_INTERVALS * interval * 60 else ("failing" if rules_failed else "ok")
+    out.update({"state": state, "last_run": iso(ran_at), "age_seconds": age, "duration_ms": duration_ms,
+                "scopes": scopes, "rules_run": rules_run, "rules_failed": rules_failed, "findings": findings})
+    if detail:
+        try:
+            errs = json.loads(errors) if errors else []
+        except ValueError:
+            errs = []
+        grouped = {}
+        for e in errs if isinstance(errs, list) else []:
+            rule = e.get("rule") or "*"
+            entry = grouped.setdefault(rule, {"rule": rule, "scopes": [], "error": e.get("error")})
+            entry["scopes"].append(e.get("scope"))
+        for entry in grouped.values():
+            entry["label"] = "Whole run" if entry["rule"] == "*" else tax.DETECTIONS.get(entry["rule"], (entry["rule"],))[0]
+        out["failures"] = sorted(grouped.values(), key=lambda g: g["rule"])
+        if day:
+            out["day"] = {"runs": day[0], "failed_runs": day[1], "slowest_ms": day[2], "findings": int(day[3]),
+                          "expected_runs": 24 * 60 // interval}
+    return out
 
 
 # ── platform activity as log lines (Log analysis without an upload) ──

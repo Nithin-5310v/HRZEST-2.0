@@ -5,8 +5,8 @@ from database import get_master_db
 from extensions import app_log, limiter, log_security_event
 from flask import current_app, flash, jsonify, redirect, render_template, request, session
 from utils.auth import (
-    _LOGIN_LOCKOUT_MINUTES, _count_failure, _forget_failures, _lock_ends, _lockout_key, _mask_identifier,
-    check_password_hash, dummy_password_check,
+    _LOGIN_LOCKOUT_MINUTES, _account_key, _count_failure, _forget_failures, _lock_ends, _lockout_key,
+    _mask_identifier, check_password_hash, dummy_password_check, log_password_accepted,
 )
 from utils.login_otp import (
     MAX_RESENDS, RESEND_AFTER_SEC, challenge_owner, discard_challenge, issue_challenge, json_requested,
@@ -203,6 +203,7 @@ def platform_admin_login():
             log_security_event(
                 "auth.platform_admin_login_failed", "Platform admin login refused: name locked after failed attempts",
                 level="WARNING", identifier=_mask_identifier(username), locked=True,
+                account_key=_account_key(_lockout_key(username)),
             )
             return render_template("super_admin_login.html", error=_LOCKED_MSG)
 
@@ -217,6 +218,7 @@ def platform_admin_login():
 
         if row and check_password_hash(row[0], password):
             _platform_attempts("cleared", username)
+            log_password_accepted(username, PLATFORM_ATTEMPT_TYPE)
             # Local-dev escape hatch, same convention as blueprints/auth.py's
             # MANDATORY_LOGIN_MFA -- defaults True (secure by default), only
             # off when explicitly set in .env. Password is still checked
@@ -251,6 +253,7 @@ def platform_admin_login():
             "auth.platform_admin_login_failed",
             "Failed platform admin login attempt",
             level="WARNING", identifier=_mask_identifier(username),
+            account_key=_account_key(_lockout_key(username)),
         )
         if username:
             _platform_attempts("failed", username)

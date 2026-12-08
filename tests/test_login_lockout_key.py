@@ -130,3 +130,19 @@ def test_password_reset_lifts_the_console_lock(client, console):
     assert b"Too many failed attempts." in _console_login(client, PA_USER, PA_PASSWORD).data
     seed_script.seed(PA_USER, "PaLockout@NewPass456", reset=True)
     assert b'name="otp_code"' in _console_login(client, PA_USER, "PaLockout@NewPass456").data
+
+
+def test_console_tells_the_soc_which_account_failed_and_when_the_password_worked(client, console, monkeypatch):
+    """Wrong and right passwords carry the same keyed account fingerprint, so the
+    password_guessed / stuffing_success detections can match them."""
+    import blueprints.platform_admin.auth as pa_auth
+    import utils.auth as auth_module
+    seen = []
+    monkeypatch.setattr(pa_auth, "log_security_event", lambda et, msg, **f: seen.append((et, f)))
+    monkeypatch.setattr(auth_module, "log_security_event", lambda et, msg, **f: seen.append((et, f)))
+    _console_login(client, PA_USER, "wrong-password")
+    _console_login(client, PA_USER, PA_PASSWORD)
+    [(_, failed)] = [(t, f) for t, f in seen if t == "auth.platform_admin_login_failed"]
+    [(_, accepted)] = [(t, f) for t, f in seen if t == "auth.password_accepted"]
+    assert accepted["attempt_type"] == "platform_admin"
+    assert failed["account_key"] == accepted["account_key"] and len(accepted["account_key"]) == 16
