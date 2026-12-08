@@ -50,6 +50,8 @@ ROUTES = [
     ("response-locked", "#/response?tab=locked"),
     ("banreview", "#/banreview"),
     ("watchlist", "#/watchlist"),
+    ("responsetimes", "#/responsetimes"),
+    ("responsetimes-90", "#/responsetimes?days=90"),
     ("tenants", "#/tenants"),
     ("fraud", "#/fraud"),
     ("detections", "#/detections"),
@@ -844,6 +846,34 @@ def test_silence_a_noisy_alert_from_its_drawer(browser, soc, db_conn):
         expect(page.locator("#toasts")).to_contain_text("The rule alerts for it again")
         expect(page.locator("#view section.card", has_text="Suppressions (").locator(
             "tr", has_text="Weekly payroll export")).to_contain_text("removed")
+        assert problems == [], "\n".join(problems)
+    finally:
+        ctx.close()
+
+
+def test_the_header_says_when_critical_alerts_are_overdue(browser, soc):
+    """The seeded honeypot hit (CRITICAL, 20 minutes old, nobody on it) is past the
+    15-minute target: the header says so and leads to Response times, which lists
+    the most urgent overdue alerts (at most 10; the rest are triaged in Alerts)."""
+    ctx = browser.new_context(viewport=VIEWPORTS["phone"])
+    page = ctx.new_page()
+    try:
+        problems, _ = _watch(page, {"view": "response-times"})
+        _sign_in(page, soc)
+        tag = page.locator("#slaTag")
+        expect(tag).to_contain_text("overdue", timeout=10_000)
+        tag.click()
+        expect(page).to_have_url(re.compile(r"#/responsetimes$"))
+        card = page.locator("#view section.card", has_text="Alerts overdue now")
+        rows = card.locator("tbody tr")
+        expect(rows.first).to_contain_text("late")
+        expect(rows.first).to_contain_text("critical")
+        assert rows.count() <= 10
+        expect(card.get_by_role("link", name="Triage in Alerts")).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth - window.innerWidth") <= 1
+        if SHOTS:
+            os.makedirs(SHOTS, exist_ok=True)
+            page.screenshot(path=os.path.join(SHOTS, "phone-response-times.png"), full_page=True)
         assert problems == [], "\n".join(problems)
     finally:
         ctx.close()

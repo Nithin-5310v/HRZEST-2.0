@@ -255,6 +255,27 @@ STATEMENTS = [
     """,
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_soc_suppressions_live ON soc_suppressions (rule, kind, value) "
     "WHERE removed_at IS NULL",
+    # Response times (utils/soc_response.py). An alert's first acknowledgement
+    # and its closing, kept apart from updated_at (the latest change), so closing
+    # an acknowledged alert no longer erases when it was acknowledged. Rows from
+    # before: their latest change stands in for both.
+    "ALTER TABLE soc_alert_states ADD COLUMN IF NOT EXISTS acknowledged_at TIMESTAMP",
+    "ALTER TABLE soc_alert_states ADD COLUMN IF NOT EXISTS acknowledged_by VARCHAR(60)",
+    "ALTER TABLE soc_alert_states ADD COLUMN IF NOT EXISTS closed_at TIMESTAMP",
+    "ALTER TABLE soc_alert_states ADD COLUMN IF NOT EXISTS closed_by VARCHAR(60)",
+    "UPDATE soc_alert_states SET acknowledged_at = updated_at, acknowledged_by = actor WHERE acknowledged_at IS NULL",
+    "UPDATE soc_alert_states SET closed_at = updated_at, closed_by = actor WHERE status = 'closed' AND closed_at IS NULL",
+    # A case's first response: the first thing a person did on it (a status,
+    # assignee or severity change, or a note). A case an analyst opens is
+    # answered as it is opened; one the detection engine opens waits for someone.
+    "ALTER TABLE soc_cases ADD COLUMN IF NOT EXISTS first_response_at TIMESTAMP",
+    """
+    UPDATE soc_cases c SET first_response_at = COALESCE(
+        CASE WHEN c.created_by NOT LIKE 'system:%' THEN c.created_at END,
+        (SELECT MIN(n.created_at) FROM soc_case_notes n WHERE n.case_id = c.id AND n.author NOT LIKE 'system:%'),
+        CASE WHEN c.status <> 'open' OR c.assignee IS NOT NULL THEN c.updated_at END)
+     WHERE c.first_response_at IS NULL
+    """,
 ]
 
 

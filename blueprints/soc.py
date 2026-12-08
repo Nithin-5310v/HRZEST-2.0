@@ -253,7 +253,7 @@ _ASSET_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file
 _PUBLIC_ASSETS = frozenset({"login.css"})
 _PRIVATE_ASSETS = frozenset({"soc.css", "soc-core.js", "soc-views.js", "soc-analysis.js", "soc-banreview.js",
                              "soc-traffic.js", "soc-health.js",
-                             "soc-firewall.js", "soc-watchlist.js", "soc-suppressions.js"})
+                             "soc-firewall.js", "soc-watchlist.js", "soc-suppressions.js", "soc-response.js"})
 
 
 @soc_bp.route("/socperson/assets/<name>")
@@ -374,6 +374,15 @@ def api_events_csv():
 @soc_required("viewer")
 def api_detections():
     return _ok(**soc_queries.detections(request.args.get("hours")))
+
+
+@soc_bp.route("/socperson/api/response-times")
+@soc_required("viewer")
+def api_response_times():
+    """Time to acknowledge and resolve alerts and cases against their targets,
+    and what is overdue now (utils/soc_response.py)."""
+    from utils import soc_response
+    return _ok(**soc_response.report(request.args.get("days")))
 
 
 @soc_bp.route("/socperson/api/entity/ip/<path:ip>")
