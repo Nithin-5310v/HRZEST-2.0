@@ -22,6 +22,8 @@ able to read or write these rows.
                   security_events, which is append-only and hash-chained
   soc_watchlist   addresses, ranges and accounts being watched: any activity
                   raises an alert until the entry expires
+  soc_suppressions one detection rule silenced for one address, range, account
+                  or finding until it expires, with the alerts it held back
 
 The trigger is a speed bump against the application role, not a defence
 against a database owner; for that, ship these rows off-box with the rest of
@@ -228,6 +230,30 @@ STATEMENTS = [
     )
     """,
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_soc_watchlist_live ON soc_watchlist (kind, value, (COALESCE(tenant, ''))) "
+    "WHERE removed_at IS NULL",
+    # One detection rule silenced for one address, range, account or finding key
+    # (utils/soc_suppressions.py), until it expires or is removed. The engine
+    # counts each alert it held back. One live row per (rule, kind, value).
+    """
+    CREATE TABLE IF NOT EXISTS soc_suppressions (
+        id            SERIAL       PRIMARY KEY,
+        rule          VARCHAR(60)  NOT NULL,
+        kind          VARCHAR(8)   NOT NULL CHECK (kind IN ('key','ip','cidr','account')),
+        value         VARCHAR(200) NOT NULL,
+        account_key   VARCHAR(16),
+        label         VARCHAR(200),
+        reason        VARCHAR(240) NOT NULL,
+        created_by    VARCHAR(60)  NOT NULL,
+        created_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        expires_at    TIMESTAMP    NOT NULL,
+        removed_by    VARCHAR(60),
+        removed_at    TIMESTAMP,
+        held_back     INT          NOT NULL DEFAULT 0,
+        last_held_at  TIMESTAMP,
+        last_detail   VARCHAR(500)
+    )
+    """,
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_soc_suppressions_live ON soc_suppressions (rule, kind, value) "
     "WHERE removed_at IS NULL",
 ]
 

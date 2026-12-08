@@ -526,7 +526,9 @@ def evaluate(cursor, rule: Rule, scope_label: Optional[str] = None, emit=None):
     log_security_event-compatible; defaults to the real one."""
     if emit is None:
         from extensions import log_security_event as emit
+    from utils import soc_suppressions
     fired = []
+    silencers = None
     for row in rule.rows(cursor):
         key, description, fields = rule.describe(row)
         full_key = f"{scope_label}:{key}" if scope_label else str(key)
@@ -537,6 +539,16 @@ def evaluate(cursor, rule: Rule, scope_label: Optional[str] = None, emit=None):
         level = extra.pop("level", None)
         if level not in ("WARNING", "ERROR"):
             level = rule.level
+        # An analyst silenced this rule for this address, account or finding
+        # (utils/soc_suppressions.py): counted there, not raised.
+        if silencers is None:
+            silencers = soc_suppressions.active_for(cursor, rule.name)
+        held = soc_suppressions.match(silencers, full_key, extra)
+        if held is not None:
+            soc_suppressions.held_back(cursor, held, description)
+            continue
+        # The finding's own key, so an analyst can silence exactly this one.
+        extra["detection_key"] = full_key[:200]
         if scope_label:
             extra["pattern"] = f"tenant={scope_label}"
         # `identifier` is the pivot the SOC dashboard shows; keep whatever the

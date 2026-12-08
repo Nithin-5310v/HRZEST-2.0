@@ -151,6 +151,9 @@
       }
       if (e.identifier && e.identifier !== 'None') actions.appendChild(h('a', { class: 'btn ghost small', href: '#/events?identifier=' + encodeURIComponent(e.identifier) }, 'Events for account'));
       actions.appendChild(h('a', { class: 'btn ghost small', href: SOC.explainHref('event_type', e.event_type) }, 'What does this mean?'));
+      if (needs('analyst') && SOC.silenceAlert && e.event_type.startsWith('detection.') && e.event_type !== 'detection.watchlist_hit') {
+        actions.appendChild(h('button', { class: 'btn ghost small', type: 'button', onclick: () => SOC.silenceAlert(e) }, 'Silence…'));
+      }
       if (needs('analyst')) {
         const existing = (e.cases || [])[0];
         actions.appendChild(existing
@@ -839,11 +842,17 @@
   SOC.register({
     id: 'detections', label: 'Detections', title: 'Detection rules',
     async render(root) {
-      const d = await api.get('/socperson/api/detections', { hours: Math.max(SOC.hours, 24) });
+      const [d, s] = await Promise.all([api.get('/socperson/api/detections', { hours: Math.max(SOC.hours, 24) }),
+        api.get('/socperson/api/suppressions')]);
       root.textContent = '';
-      root.append(engineCard(d.engine), h('div', { class: 'stack' }), SOC.card('Rule catalogue', SOC.table({
+      const silenced = {};
+      s.suppressions.forEach((x) => { if (x.status === 'active') silenced[x.rule] = (silenced[x.rule] || 0) + 1; });
+      root.append(engineCard(d.engine), h('div', { class: 'stack' }),
+        SOC.suppressionsCard ? SOC.suppressionsCard(s, () => SOC.reload()) : null, h('div', { class: 'stack' }),
+        SOC.card('Rule catalogue', SOC.table({
         rows: d.rules,
-        columns: [{ label: 'Rule', render: (r) => [h('strong', null, r.label), h('div', { class: 'note' }, r.meaning)] }, { label: 'Level', render: (r) => SOC.level(r.level) },
+        columns: [{ label: 'Rule', render: (r) => [h('strong', null, r.label), h('div', { class: 'note' }, r.meaning),
+          silenced[r.name] ? SOC.chip('silenced for ' + silenced[r.name] + ' target' + (silenced[r.name] === 1 ? '' : 's'), 'warn') : null] }, { label: 'Level', render: (r) => SOC.level(r.level) },
           { label: 'Scope', key: 'scope' }, { label: 'Cooldown', render: (r) => span(r.cooldown_minutes) },
           { label: 'Thresholds', render: (r) => r.thresholds.length ? h('span', { class: 'mono' }, r.thresholds.join(' / ')) : null },
           { label: 'ATT&CK', render: (r) => SOC.mitre(r.mitre.map((m) => m.id)) },

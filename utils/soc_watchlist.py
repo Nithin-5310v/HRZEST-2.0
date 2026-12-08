@@ -64,22 +64,24 @@ def _mask(value):
     return value
 
 
-def _target(raw):
+def parse_target(raw, verb="watch"):
     """-> (kind, value, problem). Works out what was typed: an address, a range
-    in CIDR form, or else an account (email, username or employee ID)."""
+    in CIDR form, or else an account (email, username or employee ID). Also
+    used by suppressions (utils/soc_suppressions.py), with verb "silence"."""
     from utils.client_ip import is_internal_ip, parse_ip
     raw = _text(raw)
     if not raw:
-        return None, None, "Say what to watch: an IP address, a range (CIDR) or an account."
+        return None, None, f"Say what to {verb}: an IP address, a range (CIDR) or an account."
     if "/" in raw:
         try:
             net = ipaddress.ip_network(raw, strict=False)
         except ValueError:
             return None, None, "That is not a valid address range (CIDR)."
         if net.prefixlen < MIN_PREFIX[net.version]:
-            return None, None, "Watch a range of at most /16 (IPv4) or /32 (IPv6): a wider one matches too much."
+            return None, None, (f"{verb.capitalize()} a range of at most /16 (IPv4) or /32 (IPv6): a wider one "
+                                "matches too much.")
         if net.num_addresses == 1:
-            return _target(str(net.network_address))
+            return parse_target(str(net.network_address), verb)
         if net.is_private or net.is_loopback or net.is_link_local:
             return None, None, "That range is private: the console leaves its events out as the server's own."
         return "cidr", str(net), None
@@ -108,7 +110,7 @@ def _company(raw):
 def add(target, reason, days, level, actor, actor_ip, company=None):
     """Watch `target` for `days` days, or change the entry already watching it
     (reason, level, a new expiry). -> (ok, message, entry id or None)."""
-    kind, value, problem = _target(target)
+    kind, value, problem = parse_target(target)
     if problem:
         return False, problem, None
     reason = _text(reason)

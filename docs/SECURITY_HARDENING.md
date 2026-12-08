@@ -332,6 +332,8 @@ engine's state and each failing rule with its error, the header shows a tag
 when the engine is failing or has not run for three intervals, and failing
 rules raise one `soc.detection_rule_failed` ERROR alert per 6 hours.
 
+**Suppressions.** An analyst can silence one rule for one address, range, account, or the exact finding an alert came from (its `detection_key`), for 1, 7 or 30 days, with a reason: from a detection's event drawer (Silence) or the Suppressions card on Detections (`utils/soc_suppressions.py`, `att_master.soc_suppressions`). The rule still fires for everything else and every other rule still fires for the same target. The engine counts each alert a suppression held back, with its latest description. If suppressions cannot be read, none applies. Adding and removing one is in the SOC audit log. Watchlist alerts cannot be suppressed: change or remove the watch instead.
+
 Every threshold is an env var (`DETECT_*`). Loki rules for the dead-man's switch,
 detections, honeypot hits and "non-routable client IP" are in
 `observability/log-server/rules/hrzest-security.yaml`.
