@@ -29,7 +29,7 @@ import re
 import threading
 import time
 
-from utils import soc_scope
+from utils import soc_certin, soc_scope
 from utils import soc_taxonomy as tax
 from utils.soc_db import each_tenant, list_tenants, read_cursor
 from utils.soc_util import clamp_int, iso, like_escape, looks_like_ip
@@ -362,8 +362,13 @@ def pulse():
         overdue = soc_response.overdue_now()
     except Exception:           # the header must still load; Response times says more
         overdue = None
+    try:
+        certin = soc_certin.clock()
+    except Exception:           # the header must still load; Cases says more
+        certin = None
     return {"now": iso(now), "threat": threat_level(lh), "last_hour": lh, "alerts_24h": alerts_24h,
-            "alerts_new": new_alert_count(), "open_cases": open_cases, "engine": engine, "overdue": overdue}
+            "alerts_new": new_alert_count(), "open_cases": open_cases, "engine": engine, "overdue": overdue,
+            "certin": certin}
 
 
 def new_alert_count():
@@ -959,19 +964,28 @@ def _is_test_entry(entry):
 
 
 # ── cases ────────────────────────────────────────────────────────────
-_CASE_COLS = "id, title, severity, status, assignee, source_type, source_event_id, summary, resolution, created_by, created_at, updated_at, closed_at"
+_CASE_KEYS = ("id", "title", "severity", "status", "assignee", "source_type", "source_event_id", "summary",
+              "resolution", "created_by", "created_at", "updated_at", "closed_at")
+_CASE_COLS = ", ".join(_CASE_KEYS) + ", " + soc_certin.CASE_COLS
 
 
 def _case(row):
-    keys = ("id", "title", "severity", "status", "assignee", "source_type", "source_event_id", "summary", "resolution",
-            "created_by", "created_at", "updated_at", "closed_at")
-    return {k: iso(v) for k, v in zip(keys, row)}
+    c = {k: iso(v) for k, v in zip(_CASE_KEYS, row)}
+    extra = row[len(_CASE_KEYS):]
+    c["certin"] = soc_certin.shape(extra, iso)       # None unless marked reportable to CERT-In
+    c["personal_data"] = bool(extra[6])
+    return c
 
 
 def cases(status=None, limit=200, assignee=None):
     where, params = [], []
+    order = "updated_at DESC"
     if status == "open":
         where.append("status IN ('open','investigating','contained')")
+    elif status == "certin":
+        # Reportable to CERT-In: the reports still owed first, soonest due first.
+        where.append("certin_type IS NOT NULL")
+        order = "certin_reported_at IS NOT NULL, certin_noticed_at, id"
     elif status:
         where.append("status=%s")
         params.append(status)
@@ -979,7 +993,7 @@ def cases(status=None, limit=200, assignee=None):
         where.append("assignee=%s")
         params.append(assignee[:60])
     sql = ("SELECT " + _CASE_COLS + " FROM soc_cases" + (" WHERE " + " AND ".join(where) if where else "") +  # nosec B608 -- fixed clauses
-           " ORDER BY updated_at DESC LIMIT %s")
+           " ORDER BY " + order + " LIMIT %s")
     with read_cursor("att_master") as cur:
         cur.execute(sql, params + [clamp_int(limit, 200, 1, 500)])
         return [_case(r) for r in cur.fetchall()]

@@ -45,3 +45,10 @@ button.link { background: none; color: var(--muted); width: auto; margin: 0; pad
   background: color-mix(in srgb, var(--accent) 12%, transparent); border-color: color-mix(in srgb, var(--accent) 40%, transparent);
 }
 .hint { color: var(--muted); font-size: 13px; text-align: center; margin: 12px 0 0; }
+/* "Sign in with a passkey" (soc-login.js) */
+.passkey[hidden], .passkey .alert[hidden] { display: none; }
+.or { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; margin: 18px 0 0; }
+.or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+button.secondary { margin-top: 12px; background: transparent; color: var(--text); border: 1px solid var(--line); }
+button.secondary:disabled { opacity: .6; cursor: progress; }
+.passkey .alert { margin: 12px 0 0; }

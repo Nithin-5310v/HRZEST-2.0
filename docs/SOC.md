@@ -43,6 +43,7 @@ are skipped. `SOC_DIGEST=off` turns it off; `SOC_DIGEST_HOUR` moves it.
 
 There are no default accounts. Sign-in is an emailed one-time code followed by your password,
 which you set yourself the first time, and only the addresses you list on the server can get a code.
+Once in, you can add a passkey and sign in with that instead (see *Passkeys* below).
 
 **Before going live (and after any change to the server's `.env`)**, run on that server:
 
@@ -89,6 +90,17 @@ every open session of that person; you set a new password at your next sign-in, 
 (and clears a lockout). **Left signed in somewhere?** **Sign out everywhere** (bottom of the
 sidebar) ends your sessions in every browser.
 
+**Passkeys.** **Passkeys** (bottom of the sidebar) lists the passkeys that can sign you in and
+adds one: your device asks for its screen lock or fingerprint, and you name it ("Work laptop").
+Adding works only in the first 10 minutes after you sign in, and each person can have up to 10.
+After that, **Sign in with a passkey** on the sign-in page's first screen opens the console
+with no emailed code and no password. A passkey works only on this console's own address. It
+still needs your address in `SOC_LOGIN_EMAILS`, an active account that is not locked, and an
+allowed network, and a failed one counts toward the same lockout. Remove a passkey from the same
+drawer; for a lost or stolen device an admin uses **Users & audit → Remove passkeys**. Passkeys
+from the console's old step after the code (removed in November 2026) are retired on upgrade:
+add a new one if you want it.
+
 Accounts from the earlier username + password + authenticator login keep their role and history,
 but their old password and authenticator are voided on upgrade: you set a new password at your
 first sign-in.
@@ -105,7 +117,7 @@ ends on its next request. **Users & audit → Disable** is the immediate switch 
 | Ban / unban IPs, decide Ban review items, revoke sessions | | ✔ | ✔ |
 | Log analysis, CSV export, audit-chain verification, Loki search | | ✔ | ✔ |
 | Sign out everyone (every company session and API token) | | | ✔ |
-| Disable / enable / unlock SOC accounts, reset passwords, read the SOC audit trail | | | ✔ |
+| Disable / enable / unlock SOC accounts, reset passwords, remove someone's passkeys, read the SOC audit trail | | | ✔ |
 
 Viewers never receive raw session identifiers. A role change in `SOC_LOGIN_EMAILS`, removal
 from it, deactivation, a password reset or "Sign out everywhere" ends that user's console sessions
@@ -200,10 +212,11 @@ GEN_ADMIN_USER=admin GEN_ADMIN_PASSWORD=... python scripts/generate_real_events.
 * Separate accounts, session keys and guard from every other login; other sessions grant nothing here and a console session grants nothing elsewhere.
 * Emailed one-time code for listed addresses only; the code is stored as an HMAC keyed with the app secret, expires in 10 minutes and is cleared by the statement that accepts it; lockout after 5 wrong codes for 15 minutes; listed and unlisted addresses see the same screens; session re-validated against the database and `SOC_LOGIN_EMAILS` on every request.
 * The account's own password after the code (Argon2id; a wrong one counts toward the same lockout). The code step can only *set* a password on an account that has none, so a stolen inbox is not enough once one is set; until the first sign-in sets it, whoever completes that sign-in chooses it. That window, and the fact that email is the only other factor, are why the network allow-list is enforced in production.
+* Or a passkey instead of the code and password: WebAuthn with user verification required, bound to the console's own address, discoverable (the sign-in options name nobody), the signature counter checked, each challenge single-use for 5 minutes; added only within 10 minutes of a sign-in; every addition, removal and use in the audit trail (`utils/soc_passkeys.py`).
 * Unreachable at `/<company>/socperson`; `socperson` (and the old `soc`) are reserved URL segments so no company can claim them. The old `/soc` path answers 404.
-* Every response is `no-store` and `noindex`; its JS/CSS are served only to a signed-in session.
+* Every response is `no-store` and `noindex`; its JS/CSS are served only to a signed-in session, except the sign-in page's stylesheet and its one optional script, `soc-login.js`, which only shows the passkey button.
 * Every query is parameterised and runs read-only with a statement timeout. Event data is rendered as text only (no `innerHTML`, no inline script), enforced by `tests/test_soc_frontend_static.py`.
-* Authenticated analysts are exempt from the WAF only on `/socperson/api/` so they can search for attack strings; the login page stays inspected. Pasted logs are uploaded as a file for the same reason.
+* Authenticated analysts are exempt from the WAF only on `/socperson/api/` so they can search for attack strings; the login page stays inspected, except the passkey sign-in's WebAuthn body, whose random base64url reads as attack text by chance (`docs/SECURITY_HARDENING.md`, *Passkeys*). Pasted logs are uploaded as a file for the same reason.
 * Every login, failure and action goes to `att_master.soc_audit_log` (append-only by trigger) and is mirrored into the normal security stream so it ships off-box with everything else.
 
 ## Limits to know about

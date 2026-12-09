@@ -45,6 +45,7 @@ ROUTES = [
     ("lookup-account", "#/entity?identifier=asha%40acme.example"),
     ("analysis", "#/analysis"),
     ("cases", "#/cases"),
+    ("cases-certin", "#/cases?status=certin"),
     ("response", "#/response"),
     ("response-signed-in", "#/response?tab=signedin"),
     ("response-locked", "#/response?tab=locked"),
@@ -127,6 +128,8 @@ def soc(monkeypatch, db_conn, base_url):
     cur = db_conn.cursor()
 
     def clean():
+        cur.execute("DELETE FROM att_master.soc_passkeys WHERE user_id IN "
+                    "(SELECT id FROM att_master.soc_users WHERE email=%s)", (EMAIL,))
         cur.execute("DELETE FROM att_master.soc_users WHERE email=%s", (EMAIL,))
         cur.execute("DELETE FROM att_master.tenants WHERE subdomain='e2e-co'")
         cur.execute("DELETE FROM att_master.soc_cases WHERE created_by='e2e'")
@@ -188,6 +191,11 @@ def soc(monkeypatch, db_conn, base_url):
                 "('e2e-quiet-host', NOW() - INTERVAL '2 hours', '127.0.0.1', 10, NULL)", (json.dumps(FIREWALL_STATUS),))
     cur.execute("INSERT INTO att_master.soc_cases (title, severity, status, created_by, summary) "
                 "VALUES ('Credential stuffing against Acme', 'high', 'investigating', 'e2e', 'Three accounts tried')")
+    # Reportable to CERT-In (Annexure I xi, Data Breach), noticed 2 hours ago, personal data involved.
+    cur.execute("INSERT INTO att_master.soc_cases (title, severity, status, created_by, summary, certin_type, "
+                "certin_noticed_at, personal_data) VALUES ('Payslips exported by a former employee', 'critical', "
+                "'investigating', 'e2e', 'Bulk payslip download after the account was meant to be closed', 11, "
+                "NOW() - INTERVAL '2 hours', TRUE)")
     cur.execute("INSERT INTO att_master.soc_ban_reviews (ip, source, reason, hits) VALUES "
                 "('185.220.101.1', 'waf', 'Repeated SQL injection payloads', 3)")
     cur.execute("INSERT INTO att_master.soc_watchlist (kind, value, reason, level, created_by, expires_at, removed_by, "
@@ -717,7 +725,25 @@ def test_an_alert_is_acknowledged_then_closed(browser, soc):
         ctx.close()
 
 
-def test_the_header_and_detections_say_when_rules_fail(browser, soc, db_conn):
+@pytest.fixture
+def detection_job_paused(soc):
+    """The live server runs the real detection engine on the clock (wsgi.py,
+    every 5 minutes: :00, :05, ...). A run landing mid-test becomes the newest
+    run, so the console rightly says "Running" instead of the failure the test
+    planted (develop push, 2026-12-09: the engine ran at 05:40:00 mid-test).
+    Pause that one job while a test plants its own runs."""
+    import wsgi
+    scheduler = getattr(wsgi, "_scheduler", None)
+    job = scheduler.get_job("security_detections") if scheduler else None
+    if job:
+        scheduler.pause_job("security_detections")
+        assert scheduler.get_job("security_detections").next_run_time is None
+    yield
+    if job:
+        scheduler.resume_job("security_detections")
+
+
+def test_the_header_and_detections_say_when_rules_fail(browser, soc, db_conn, detection_job_paused):
     """A quiet console must mean quiet activity, not detection rules that stopped:
     the header shows a tag only when the engine is unhealthy, and Detections says
     which rules failed, where and why. It goes away once a clean run lands."""
@@ -874,6 +900,104 @@ def test_the_header_says_when_critical_alerts_are_overdue(browser, soc):
         if SHOTS:
             os.makedirs(SHOTS, exist_ok=True)
             page.screenshot(path=os.path.join(SHOTS, "phone-response-times.png"), full_page=True)
+        assert problems == [], "\n".join(problems)
+    finally:
+        ctx.close()
+
+
+def test_a_reportable_case_counts_down_then_is_reported(browser, soc):
+    """The seeded data breach was noticed 2 hours ago: the header counts down to
+    CERT-In's 6 hours and opens the case; its card exports the report details,
+    then records the report, and the header tag goes away."""
+    ctx = browser.new_context(viewport=VIEWPORTS["phone"], accept_downloads=True)
+    page = ctx.new_page()
+    try:
+        problems, _ = _watch(page, {"view": "certin"})
+        _sign_in(page, soc)
+        tag = page.locator("#certinTag")
+        expect(tag).to_contain_text("CERT-In due in 3h", timeout=10_000)
+        tag.click()
+        expect(page).to_have_url(re.compile(r"#/cases\?status=certin&open=\d+$"))
+        card = page.locator("#drawer section.card", has_text="CERT-In report")
+        expect(card.locator(".certin-clock")).to_contain_text("Report to CERT-In due in 3 h")
+        expect(card).to_contain_text("xi. Data Breach")
+        expect(card).to_contain_text("not verified")                 # the DPDP note: no guessed deadline
+        expect(card.get_by_role("link", name="incident@cert-in.org.in")).to_be_visible()
+        with page.expect_download() as dl:
+            card.locator("button", has_text="Download .txt").click()
+        assert re.fullmatch(r"certin-case-\d+\.txt", dl.value.suggested_filename)
+        with open(dl.value.path(), encoding="utf-8") as f:
+            text = f.read()
+        assert "  Type (Annexure I): xi. Data Breach" in text and "PERSONAL DATA" in text
+        assert "  Reported:          not yet" in text
+        if SHOTS:
+            os.makedirs(SHOTS, exist_ok=True)
+            page.screenshot(path=os.path.join(SHOTS, "phone-certin-due.png"), full_page=True)
+
+        card.locator("button", has_text="Record as reported").click()
+        card.locator("#crChannel").select_option("email")
+        card.locator("#crRef").fill("CERTIn-E2E-1")
+        card.locator("button[type=submit]", has_text="Record as reported").click()
+        expect(page.locator("#toasts")).to_contain_text("Recorded as reported to CERT-In")
+        card = page.locator("#drawer section.card", has_text="CERT-In report")
+        expect(card.locator(".certin-clock")).to_contain_text("within the 6 hours")
+        expect(card).to_contain_text("ref CERTIn-E2E-1")
+        expect(page.locator("#drawer")).to_contain_text("Reported to CERT-In by email (reference CERTIn-E2E-1)")
+        expect(tag).to_have_text("")
+        assert page.evaluate("document.documentElement.scrollWidth - window.innerWidth") <= 1
+        if SHOTS:
+            page.screenshot(path=os.path.join(SHOTS, "phone-certin-reported.png"), full_page=True)
+        assert problems == [], "\n".join(problems)
+    finally:
+        ctx.close()
+
+
+def test_add_a_passkey_then_sign_in_with_it(browser, soc, db_conn):
+    """Passkeys (under the account name) -> Add: Chrome's virtual authenticator
+    answers as a laptop's fingerprint reader would. Then sign out, and "Sign in
+    with a passkey" opens the console with no emailed code and no password."""
+    ctx = browser.new_context(viewport=VIEWPORTS["desktop"])
+    page = ctx.new_page()
+    try:
+        cdp = ctx.new_cdp_session(page)
+        cdp.send("WebAuthn.enable")
+        cdp.send("WebAuthn.addVirtualAuthenticator", {"options": {
+            "protocol": "ctap2", "transport": "internal", "hasResidentKey": True, "hasUserVerification": True,
+            "isUserVerified": True, "automaticPresenceSimulation": True}})
+        problems, _ = _watch(page, {"view": "passkeys"})
+        _sign_in(page, soc)
+        # Once the console's scripts are in (SOC.start names the account), but
+        # before its first render: that render used to close this drawer.
+        expect(page.locator("#whoName")).not_to_be_empty()
+        page.locator("#passkeysBtn").click()
+        drawer = page.locator("#drawer")
+        expect(drawer).to_contain_text("No passkeys yet.")
+        drawer.locator("#pkName").fill("E2E laptop")
+        drawer.locator("button[type=submit]", has_text="Add a passkey").click()
+        expect(page.locator("#toasts")).to_contain_text("E2E laptop")
+        expect(drawer.locator("tr", has_text="E2E laptop")).to_contain_text("never")
+        if SHOTS:
+            os.makedirs(SHOTS, exist_ok=True)
+            page.screenshot(path=os.path.join(SHOTS, "desktop-passkeys.png"), full_page=True)
+        codes_sent = len(soc["codes"])
+
+        page.locator("#drawerClose").click()
+        page.locator("#logoutBtn").click()
+        expect(page).to_have_url(re.compile(r"/socperson/login$"))
+        expect(page.locator("#pkBtn")).to_be_visible()
+        if SHOTS:
+            page.screenshot(path=os.path.join(SHOTS, "desktop-login-passkey.png"), full_page=True)
+        page.locator("#pkBtn").click()
+        expect(page).to_have_url(soc["url"] + "/socperson")
+        assert len(soc["codes"]) == codes_sent                            # no emailed code
+        expect(page.locator("#whoName")).not_to_be_empty()
+        page.locator("#passkeysBtn").click()
+        expect(page.locator("#drawer tr", has_text="E2E laptop")).not_to_contain_text("never")
+        cur = db_conn.cursor()
+        cur.execute("SELECT detail FROM att_master.soc_audit_log WHERE actor=%s AND action='login' "
+                    "ORDER BY id DESC LIMIT 1", (EMAIL,))
+        assert cur.fetchone()[0].startswith("passkey:")
+        cur.close()
         assert problems == [], "\n".join(problems)
     finally:
         ctx.close()

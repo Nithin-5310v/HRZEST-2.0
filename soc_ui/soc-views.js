@@ -543,7 +543,7 @@
   /* ============ cases ============ */
   function openCase(id) {
     const token = SOC.drawer.open('Case #' + id, SOC.skeleton());
-    Promise.all([api.get('/socperson/api/cases/' + id), api.get('/socperson/api/assignees')]).then(([{ case: c }, { assignees }]) => {
+    Promise.all([api.get('/socperson/api/cases/' + id), api.get('/socperson/api/assignees')]).then(([{ case: c, certin }, { assignees }]) => {
       if (!SOC.drawer.showing(token)) return;      // closed or left while it loaded
       const box = h('div', { class: 'stack' });
       const status = select([['open', 'Open'], ['investigating', 'Investigating'], ['contained', 'Contained'], ['resolved', 'Resolved'], ['false_positive', 'False positive']], c.status, { id: 'cStatus' });
@@ -567,7 +567,11 @@
           .then(() => { SOC.refreshPulse(); openCase(id); }).catch(() => {});
       } }, field('Status', status, 'cStatus'), field('Severity', sev, 'cSev2'), field('Assignee', who, 'cWho'), field('Resolution / findings', res, 'cRes'),
         editable ? h('button', { class: 'btn', type: 'submit' }, 'Save changes') : null);
+      // CERT-In (soc-certin.js): a running 6-hour clock goes above the form, where it is seen first.
+      const certCard = SOC.certinCard(c, certin, () => openCase(id));
+      if (c.certin) box.appendChild(certCard);
       box.appendChild(form);
+      if (!c.certin) box.appendChild(certCard);
       const note = h('textarea', { class: 'textarea', id: 'cNote', maxlength: '5000', placeholder: 'Add an investigation note…' });
       box.appendChild(SOC.card('Timeline', h('div', { class: 'stack' },
         c.notes.length ? h('ul', { class: 'list' }, c.notes.map((n) => h('li', null, h('div', { class: 'note' }, n.author + ' · ' + fmt.time(n.created_at)), h('div', null, n.body)))) : SOC.empty('No notes yet.'),
@@ -584,14 +588,14 @@
       const mode = ctl.params.status || 'open';
       const d = await api.get('/socperson/api/cases', mode === 'mine' ? { status: 'open', assignee: SOC.user } : { status: mode === 'all' ? '' : mode });
       const top = h('div', { class: 'row' },
-        SOC.seg([{ value: 'mine', label: 'My open cases' }, { value: 'open', label: 'Open' }, { value: 'resolved', label: 'Resolved' }, { value: 'false_positive', label: 'False positive' }, { value: 'all', label: 'All' }], mode, (v) => SOC.go('cases', { status: v })),
+        SOC.seg([{ value: 'mine', label: 'My open cases' }, { value: 'open', label: 'Open' }, { value: 'certin', label: 'CERT-In' }, { value: 'resolved', label: 'Resolved' }, { value: 'false_positive', label: 'False positive' }, { value: 'all', label: 'All' }], mode, (v) => SOC.go('cases', { status: v })),
         h('span', { class: 'spacer' }),
         needs('analyst') ? h('button', { class: 'btn', type: 'button', onclick: () => SOC.drawer.open('New case', SOC.caseForm({}, (cid) => openCase(cid))) }, 'New case') : null);
       root.textContent = '';
       root.append(top, h('div', { class: 'stack' }), SOC.table({
-        empty: mode === 'mine' ? 'No open cases are assigned to you.' : 'No cases here. Open one from an alert, event or lookup.', rows: d.cases, onRow: (c) => openCase(c.id),
+        empty: mode === 'mine' ? 'No open cases are assigned to you.' : mode === 'certin' ? 'No case is marked reportable to CERT-In. Mark one from its drawer.' : 'No cases here. Open one from an alert, event or lookup.', rows: d.cases, onRow: (c) => openCase(c.id),
         columns: [{ label: '#', key: 'id' }, { label: 'Title', cls: 'clip', key: 'title' }, { label: 'Severity', render: (c) => SOC.sev(c.severity) },
-          { label: 'Status', render: (c) => SOC.chip(c.status.replace('_', ' '), 'plain') }, { label: 'Assignee', key: 'assignee' },
+          { label: 'Status', render: (c) => [SOC.chip(c.status.replace('_', ' '), 'plain'), c.certin ? [' ', SOC.certinChip(c)] : null] }, { label: 'Assignee', key: 'assignee' },
           { label: 'Updated', render: (c) => when(c.updated_at) }, { label: 'Source', render: (c) => c.source_type + (c.source_event_id ? ' #' + c.source_event_id : '') }]
       }));
       if (ctl.params.open) openCase(Number(ctl.params.open));
@@ -991,6 +995,7 @@
           { label: 'Role', key: 'role' },
           { label: 'Access', render: (x) => !x.listed ? SOC.chip('not listed', 'plain') : !x.active ? SOC.chip('disabled', 'bad') : x.is_locked ? SOC.chip('locked', 'bad') : SOC.chip('active', 'ok') },
           { label: 'Password', render: (x) => x.has_password ? SOC.chip('set', 'ok') : SOC.chip('not set yet', 'plain') },
+          { label: 'Passkeys', num: true, render: (x) => fmt.n(x.passkeys || 0) },
           { label: 'Last sign-in', render: (x) => x.last_login_at ? [fmt.time(x.last_login_at), h('div', { class: 'note mono' }, x.last_login_ip || '')] : null },
           { label: '', render: (x) => h('div', { class: 'row' },
             x.username === SOC.user ? null      // you cannot disable yourself (the server refuses it)
@@ -998,11 +1003,14 @@
             h('button', { class: 'btn ghost small', type: 'button', onclick: () => call(x.id, { action: 'unlock' }, 'Unlocked').then(refresh).catch(() => {}) }, 'Unlock'),
             x.has_password && x.username !== SOC.user ? h('button', { class: 'btn ghost small', type: 'button', onclick: async () => {
               if (await SOC.confirm('Reset ' + x.username + '\'s password and sign them out everywhere? They will set a new password at their next sign-in, after the emailed code.')) call(x.id, { action: 'reset_password' }, 'Password reset').then(refresh).catch(() => {});
-            } }, 'Reset password') : null) }
+            } }, 'Reset password') : null,
+            x.passkeys ? h('button', { class: 'btn ghost small', type: 'button', onclick: async () => {
+              if (await SOC.confirm('Remove all ' + x.passkeys + ' of ' + x.username + '\'s passkeys? Use this for a lost or stolen device. They sign in with the emailed code and password until they add a new one.')) call(x.id, { action: 'remove_passkeys' }, 'Passkeys removed').then(refresh).catch(() => {});
+            } }, 'Remove passkeys') : null) }
         ] }));
       };
       const refresh = () => api.get('/socperson/api/users').then((n) => table(n.users));
-      root.append(SOC.callout('Sign-in is an emailed one-time code followed by the person\'s password, which they set at their first sign-in. ' +
+      root.append(SOC.callout('Sign-in is an emailed one-time code followed by the person\'s password, which they set at their first sign-in, or a passkey the person added (Passkeys, under their name). ' +
         'To add or remove someone, or change a role, edit SOC_LOGIN_EMAILS on the server and restart; removing an address ends that person\'s session at once. ' +
         'Disable is the immediate switch for an account. Reset password is for a forgotten or leaked password.'), tableBox);
       table(d.users);

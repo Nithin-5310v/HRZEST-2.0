@@ -17,6 +17,10 @@ from cryptography.fernet import Fernet, InvalidToken
 from utils.pii_crypto import PiiCipher, DecryptionError
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# A fresh Python that imports utils.helpers: normally a few seconds, but on the
+# Jenkins PC under memory pressure it has taken over 120 s just to start
+# (main #98, develop #167). Generous, so that only a real hang fails.
+SUBPROCESS_TIMEOUT = 300
 
 
 def _load_script():
@@ -56,7 +60,7 @@ print("rotation-ok")
         env = dict(os.environ, ENCRYPTION_KEY=new, ENCRYPTION_KEY_PREVIOUS=old, OLD_KEY=old,
                    APP_ENV="development", SECRET_KEY="x" * 32)
         out = subprocess.run([sys.executable, "-c", self.CODE.format(root=REPO_ROOT)],
-                             cwd=REPO_ROOT, env=env, capture_output=True, text=True, timeout=120)
+                             cwd=REPO_ROOT, env=env, capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT)
         assert out.returncode == 0, out.stdout + out.stderr
         assert "rotation-ok" in out.stdout
 
@@ -72,7 +76,7 @@ print("rotation-ok")
         env = dict(os.environ, ENCRYPTION_KEY=new, OLD_KEY=old, APP_ENV="development", SECRET_KEY="x" * 32)
         env.pop("ENCRYPTION_KEY_PREVIOUS", None)
         out = subprocess.run([sys.executable, "-c", code], cwd=REPO_ROOT, env=env,
-                             capture_output=True, text=True, timeout=120)
+                             capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT)
         assert out.returncode == 0, out.stderr
         assert out.stdout.strip().splitlines()[-1] == "[unable to decrypt]"
 

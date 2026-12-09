@@ -476,7 +476,9 @@
     var r = parseHash(), view = SOC.views[r.name];
     if (!view || !SOC.can(view.min || 'viewer')) { SOC.go('overview'); return; }
     clearTimers(); destroyCharts();
-    if (SOC.drawer.isOpen()) SOC.drawer.close();
+    // Leaving a view closes its drawer. The first render waits for the pulse, and
+    // Passkeys (side bar) works before it, so that one leaves an open drawer be.
+    if (current && SOC.drawer.isOpen()) SOC.drawer.close();
     document.getElementById('title').textContent = view.title || view.label;
     document.title = (view.title || view.label) + ' · SOC';
     Array.prototype.forEach.call(document.querySelectorAll('#nav a'), function (a) {
@@ -554,6 +556,7 @@
     setBadge('alerts', p.alerts_new != null ? p.alerts_new : p.alerts_24h); setBadge('cases', p.open_cases);
     applyEngine(p.engine);
     applyOverdue(p.overdue);
+    applyCertin(p.certin);
     SOC.pulse = p;
   }
   // Shown only when detection is not healthy: a quiet console must mean quiet
@@ -581,6 +584,20 @@
     tag.textContent = n ? n + ' overdue' : '';  // empty hides it (.threat:empty)
     tag.title = n ? [o.alerts ? o.alerts + ' critical alert' + (o.alerts === 1 ? '' : 's') + ' not acknowledged within ' + o.ack_minutes + ' minutes' : '',
       o.cases ? o.cases + ' urgent case' + (o.cases === 1 ? '' : 's') + ' nobody has responded to' : ''].filter(Boolean).join('; ') + '. Open Response times.' : '';
+  }
+  // Shown while a case marked reportable to CERT-In has not been reported: the
+  // 6 hours run from when the incident was noticed (utils/soc_certin.py).
+  function applyCertin(c) {
+    var tag = document.getElementById('certinTag');
+    if (!tag) return;
+    var n = c ? c.pending || 0 : 0, left = c ? c.next_left_s : null;
+    tag.className = 'threat engine certin' + (n && c.overdue ? ' overdue' : '');
+    tag.href = n === 1 ? '#/cases?status=certin&open=' + c.case_id : '#/cases?status=certin';
+    if (!n) { tag.textContent = ''; tag.title = ''; return; }    // empty hides it (.threat:empty)
+    var short = function (s) { var m = Math.max(1, Math.floor(s / 60)); return m < 60 ? m + 'm' : Math.floor(m / 60) + 'h ' + (m % 60) + 'm'; };
+    tag.textContent = c.overdue ? 'CERT-In report overdue' + (c.overdue > 1 ? ' (' + c.overdue + ')' : '') : 'CERT-In due in ' + short(left);
+    tag.title = n + ' case' + (n === 1 ? '' : 's') + ' marked reportable to CERT-In and not yet reported' +
+      (c.overdue ? ', ' + c.overdue + ' past the 6 hours' : '; the next is due in ' + short(left)) + '. Open Cases.';
   }
   SOC.refreshPulse = function (poll) {
     return SOC.api.get('/socperson/api/pulse', null, poll, true).then(applyPulse).catch(function () { /* transient */ });

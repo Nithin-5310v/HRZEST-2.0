@@ -90,14 +90,22 @@ def test_assets_are_exactly_the_whitelisted_files():
     pub, priv = _blueprint_assets()
     on_disk = {p.name for p in UI.iterdir() if p.is_file()}
     assert on_disk == pub | priv, f"on disk only: {sorted(on_disk - pub - priv)}; whitelisted only: {sorted((pub | priv) - on_disk)}"
-    assert pub == {"login.css"}, "only the sign-in page's own stylesheet may be served without a session"
+    assert pub == {"login.css", "soc-login.js"}, \
+        "only the sign-in page's stylesheet and its passkey button may be served without a session"
 
 
-def test_the_sign_in_page_runs_no_script():
-    """The sign-in page is plain forms: nothing served before sign-in can document the
-    console's API or be swapped for a script that reads the password field."""
+def test_the_sign_in_page_runs_only_the_passkey_button():
+    """Nothing served before sign-in may document the console's API or read the
+    password field. The one script there, soc-login.js, is the optional "Sign in
+    with a passkey" button: no inline script, it is on the email step only (the
+    code and password steps run none; tests/test_soc_passkeys.py renders them),
+    it touches no password, and it calls only the two passkey sign-in routes."""
     src = _read(TPL / "login.html")
-    assert "<script" not in src.lower()
+    assert re.findall(r"<script[^>]*>", src, re.I) == ['<script src="/socperson/assets/soc-login.js" defer>']
+    js = _read(UI / "soc-login.js")
+    assert "password" not in js.lower() and "innerhtml" not in js.lower()
+    assert set(re.findall(r"['\"](/socperson[^'\"]*)['\"]", js)) == {
+        "/socperson/login/passkey/options", "/socperson/login/passkey", "/socperson"}
 
 
 def test_every_resource_the_templates_load_exists_and_is_served():
