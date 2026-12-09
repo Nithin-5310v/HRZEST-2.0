@@ -9,8 +9,8 @@
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/socperson/assets/login.css">
   {% if step == "code" %}
-  {#- The glass code card (templates/_glass_otp.html), its look only: this
-      page runs no script, so the code box is drawn as six CSS slots. #}
+  {#- The glass code card (templates/_glass_otp.html), its look only: the code
+      step runs no script, so the code box is drawn as six CSS slots. #}
   <link rel="stylesheet" href="/static/glass-otp.css">
   {% endif %}
 </head>
@@ -89,6 +89,13 @@
         <input id="e" name="email" type="email" autocomplete="email" autocapitalize="none" spellcheck="false" required autofocus>
         <button type="submit">Send sign-in code</button>
       </form>
+      {#- Shown by soc-login.js only where the browser supports passkeys. #}
+      <div class="passkey" id="pkBox" hidden>
+        <p class="or"><span>or</span></p>
+        <button type="button" class="secondary" id="pkBtn">Sign in with a passkey</button>
+        <div class="alert" role="alert" id="pkError" hidden></div>
+      </div>
+      <script src="/socperson/assets/soc-login.js" defer></script>
       {% endif %}
     </section>
     {% endif %}

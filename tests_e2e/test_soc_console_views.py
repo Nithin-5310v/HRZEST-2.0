@@ -128,6 +128,8 @@ def soc(monkeypatch, db_conn, base_url):
     cur = db_conn.cursor()
 
     def clean():
+        cur.execute("DELETE FROM att_master.soc_passkeys WHERE user_id IN "
+                    "(SELECT id FROM att_master.soc_users WHERE email=%s)", (EMAIL,))
         cur.execute("DELETE FROM att_master.soc_users WHERE email=%s", (EMAIL,))
         cur.execute("DELETE FROM att_master.tenants WHERE subdomain='e2e-co'")
         cur.execute("DELETE FROM att_master.soc_cases WHERE created_by='e2e'")
@@ -927,6 +929,57 @@ def test_a_reportable_case_counts_down_then_is_reported(browser, soc):
         assert page.evaluate("document.documentElement.scrollWidth - window.innerWidth") <= 1
         if SHOTS:
             page.screenshot(path=os.path.join(SHOTS, "phone-certin-reported.png"), full_page=True)
+        assert problems == [], "\n".join(problems)
+    finally:
+        ctx.close()
+
+
+def test_add_a_passkey_then_sign_in_with_it(browser, soc, db_conn):
+    """Passkeys (under the account name) -> Add: Chrome's virtual authenticator
+    answers as a laptop's fingerprint reader would. Then sign out, and "Sign in
+    with a passkey" opens the console with no emailed code and no password."""
+    ctx = browser.new_context(viewport=VIEWPORTS["desktop"])
+    page = ctx.new_page()
+    try:
+        cdp = ctx.new_cdp_session(page)
+        cdp.send("WebAuthn.enable")
+        cdp.send("WebAuthn.addVirtualAuthenticator", {"options": {
+            "protocol": "ctap2", "transport": "internal", "hasResidentKey": True, "hasUserVerification": True,
+            "isUserVerified": True, "automaticPresenceSimulation": True}})
+        problems, _ = _watch(page, {"view": "passkeys"})
+        _sign_in(page, soc)
+        # Once the console's scripts are in (SOC.start names the account), but
+        # before its first render: that render used to close this drawer.
+        expect(page.locator("#whoName")).not_to_be_empty()
+        page.locator("#passkeysBtn").click()
+        drawer = page.locator("#drawer")
+        expect(drawer).to_contain_text("No passkeys yet.")
+        drawer.locator("#pkName").fill("E2E laptop")
+        drawer.locator("button[type=submit]", has_text="Add a passkey").click()
+        expect(page.locator("#toasts")).to_contain_text("E2E laptop")
+        expect(drawer.locator("tr", has_text="E2E laptop")).to_contain_text("never")
+        if SHOTS:
+            os.makedirs(SHOTS, exist_ok=True)
+            page.screenshot(path=os.path.join(SHOTS, "desktop-passkeys.png"), full_page=True)
+        codes_sent = len(soc["codes"])
+
+        page.locator("#drawerClose").click()
+        page.locator("#logoutBtn").click()
+        expect(page).to_have_url(re.compile(r"/socperson/login$"))
+        expect(page.locator("#pkBtn")).to_be_visible()
+        if SHOTS:
+            page.screenshot(path=os.path.join(SHOTS, "desktop-login-passkey.png"), full_page=True)
+        page.locator("#pkBtn").click()
+        expect(page).to_have_url(soc["url"] + "/socperson")
+        assert len(soc["codes"]) == codes_sent                            # no emailed code
+        expect(page.locator("#whoName")).not_to_be_empty()
+        page.locator("#passkeysBtn").click()
+        expect(page.locator("#drawer tr", has_text="E2E laptop")).not_to_contain_text("never")
+        cur = db_conn.cursor()
+        cur.execute("SELECT detail FROM att_master.soc_audit_log WHERE actor=%s AND action='login' "
+                    "ORDER BY id DESC LIMIT 1", (EMAIL,))
+        assert cur.fetchone()[0].startswith("passkey:")
+        cur.close()
         assert problems == [], "\n".join(problems)
     finally:
         ctx.close()

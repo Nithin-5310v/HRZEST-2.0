@@ -222,6 +222,41 @@ def login():
     return redirect("/socperson/login", 303)
 
 
+# ── passkey sign-in (utils/soc_passkeys.py) ──────────────────────────
+# The sign-in page's "Sign in with a passkey": a challenge, then the browser's
+# signed answer. Same network guard and rate limit as the form; a passkey sign-in
+# is a whole sign-in (it replaces the emailed code and the password).
+_PASSKEY_REFUSED = "That passkey could not sign you in."
+
+
+@soc_bp.route("/socperson/login/passkey/options", methods=["POST"])
+@limiter.limit("20 per 15 minutes")
+def login_passkey_options():
+    blocked = _guard_network()
+    if blocked:
+        return blocked
+    from utils import soc_passkeys
+    ok, msg, options = soc_passkeys.login_options()
+    return _ok(options=options) if ok else _err(msg, 503)
+
+
+@soc_bp.route("/socperson/login/passkey", methods=["POST"])
+@limiter.limit("20 per 15 minutes")
+def login_passkey():
+    blocked = _guard_network()
+    if blocked:
+        return blocked
+    from utils import soc_passkeys
+    user, status = soc_passkeys.login(_body().get("credential"), _ip())
+    if status == "ok":
+        return _ok(redirect="/socperson")
+    if status == "locked":
+        return _err(_LOCKED_MSG, 429)
+    if status == "expired":
+        return _err("The passkey request expired. Try again.", 401)
+    return _err(_PASSKEY_REFUSED, 401)
+
+
 @soc_bp.route("/socperson/logout", methods=["POST"])
 def logout():
     blocked = _guard_network()
@@ -247,14 +282,15 @@ def logout_everywhere():
 # ── assets ───────────────────────────────────────────────────────────
 # The console's own JS/CSS live in soc_ui/ (not static/) and are served only to a
 # signed-in session, so the page code -- which documents every API route -- is
-# not downloadable by anonymous visitors. Only the login page's own stylesheet is
-# public (the sign-in page itself runs no script).
+# not downloadable by anonymous visitors. Only the sign-in page's own files are
+# public: its stylesheet, and soc-login.js, the optional "Sign in with a passkey"
+# button on the email step (it calls only the two /socperson/login/passkey routes).
 _ASSET_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "soc_ui")
-_PUBLIC_ASSETS = frozenset({"login.css"})
+_PUBLIC_ASSETS = frozenset({"login.css", "soc-login.js"})
 _PRIVATE_ASSETS = frozenset({"soc.css", "soc-core.js", "soc-views.js", "soc-analysis.js", "soc-banreview.js",
                              "soc-traffic.js", "soc-health.js",
                              "soc-firewall.js", "soc-watchlist.js", "soc-suppressions.js", "soc-response.js",
-                             "soc-certin.js"})
+                             "soc-certin.js", "soc-passkeys.js"})
 
 
 @soc_bp.route("/socperson/assets/<name>")
@@ -783,11 +819,50 @@ def api_case_certin_report(case_id):
     return _err(msg, 404 if msg == "No such case." else 400)
 
 
+# ── API: your passkeys (utils/soc_passkeys.py) ───────────────────────
+@soc_bp.route("/socperson/api/passkeys")
+@soc_required("viewer")
+def api_passkeys():
+    from utils import soc_passkeys
+    me = soc_auth.current_user()
+    return _ok(passkeys=soc_passkeys.mine(me["id"]), available=soc_passkeys.available(),
+               fresh_seconds_left=soc_passkeys.fresh_seconds_left())
+
+
+@soc_bp.route("/socperson/api/passkeys/options", methods=["POST"])
+@soc_required("viewer")
+def api_passkey_options():
+    from utils import soc_passkeys
+    ok, msg, options = soc_passkeys.registration_options(soc_auth.current_user())
+    return _ok(options=options) if ok else _err(msg)
+
+
+@soc_bp.route("/socperson/api/passkeys", methods=["POST"])
+@soc_required("viewer")
+def api_passkey_add():
+    from utils import soc_passkeys
+    d = _body()
+    ok, msg = soc_passkeys.register(soc_auth.current_user(), d.get("credential"), d.get("name"), _ip())
+    return _ok(message=msg) if ok else _err(msg)
+
+
+@soc_bp.route("/socperson/api/passkeys/<int:passkey_id>/remove", methods=["POST"])
+@soc_required("viewer")
+def api_passkey_remove(passkey_id):
+    from utils import soc_passkeys
+    ok, msg = soc_passkeys.remove(passkey_id, soc_auth.current_user(), _ip())
+    return _ok(message=msg) if ok else _err(msg)
+
+
 # ── API: administration ──────────────────────────────────────────────
 @soc_bp.route("/socperson/api/users")
 @soc_required("admin")
 def api_users():
-    return _ok(users=soc_auth.list_users())
+    from utils import soc_passkeys
+    users, counts = soc_auth.list_users(), soc_passkeys.counts()
+    for u in users:
+        u["passkeys"] = counts.get(u["id"], 0)
+    return _ok(users=users)
 
 
 # Who may sign in, and with which role, is SOC_LOGIN_EMAILS on the server -- not
@@ -823,6 +898,10 @@ def api_user_update(uid):
         soc_auth.reset_password(uid)
         soc_auth.audit(me["username"], "user_password_reset", target=target["username"],
                        detail="all sessions ended", ip=_ip())
+    elif action == "remove_passkeys":
+        # A lost or stolen device: none of the person's passkeys signs in any more.
+        from utils import soc_passkeys
+        soc_passkeys.remove_all(target, me, _ip())
     else:
         return _err("Unknown action.")
     return _ok()

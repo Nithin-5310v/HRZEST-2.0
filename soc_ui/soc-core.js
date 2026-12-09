@@ -476,7 +476,9 @@
     var r = parseHash(), view = SOC.views[r.name];
     if (!view || !SOC.can(view.min || 'viewer')) { SOC.go('overview'); return; }
     clearTimers(); destroyCharts();
-    if (SOC.drawer.isOpen()) SOC.drawer.close();
+    // Leaving a view closes its drawer. The first render waits for the pulse, and
+    // Passkeys (side bar) works before it, so that one leaves an open drawer be.
+    if (current && SOC.drawer.isOpen()) SOC.drawer.close();
     document.getElementById('title').textContent = view.title || view.label;
     document.title = (view.title || view.label) + ' · SOC';
     Array.prototype.forEach.call(document.querySelectorAll('#nav a'), function (a) {

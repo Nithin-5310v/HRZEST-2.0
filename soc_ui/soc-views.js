@@ -995,6 +995,7 @@
           { label: 'Role', key: 'role' },
           { label: 'Access', render: (x) => !x.listed ? SOC.chip('not listed', 'plain') : !x.active ? SOC.chip('disabled', 'bad') : x.is_locked ? SOC.chip('locked', 'bad') : SOC.chip('active', 'ok') },
           { label: 'Password', render: (x) => x.has_password ? SOC.chip('set', 'ok') : SOC.chip('not set yet', 'plain') },
+          { label: 'Passkeys', num: true, render: (x) => fmt.n(x.passkeys || 0) },
           { label: 'Last sign-in', render: (x) => x.last_login_at ? [fmt.time(x.last_login_at), h('div', { class: 'note mono' }, x.last_login_ip || '')] : null },
           { label: '', render: (x) => h('div', { class: 'row' },
             x.username === SOC.user ? null      // you cannot disable yourself (the server refuses it)
@@ -1002,11 +1003,14 @@
             h('button', { class: 'btn ghost small', type: 'button', onclick: () => call(x.id, { action: 'unlock' }, 'Unlocked').then(refresh).catch(() => {}) }, 'Unlock'),
             x.has_password && x.username !== SOC.user ? h('button', { class: 'btn ghost small', type: 'button', onclick: async () => {
               if (await SOC.confirm('Reset ' + x.username + '\'s password and sign them out everywhere? They will set a new password at their next sign-in, after the emailed code.')) call(x.id, { action: 'reset_password' }, 'Password reset').then(refresh).catch(() => {});
-            } }, 'Reset password') : null) }
+            } }, 'Reset password') : null,
+            x.passkeys ? h('button', { class: 'btn ghost small', type: 'button', onclick: async () => {
+              if (await SOC.confirm('Remove all ' + x.passkeys + ' of ' + x.username + '\'s passkeys? Use this for a lost or stolen device. They sign in with the emailed code and password until they add a new one.')) call(x.id, { action: 'remove_passkeys' }, 'Passkeys removed').then(refresh).catch(() => {});
+            } }, 'Remove passkeys') : null) }
         ] }));
       };
       const refresh = () => api.get('/socperson/api/users').then((n) => table(n.users));
-      root.append(SOC.callout('Sign-in is an emailed one-time code followed by the person\'s password, which they set at their first sign-in. ' +
+      root.append(SOC.callout('Sign-in is an emailed one-time code followed by the person\'s password, which they set at their first sign-in, or a passkey the person added (Passkeys, under their name). ' +
         'To add or remove someone, or change a role, edit SOC_LOGIN_EMAILS on the server and restart; removing an address ends that person\'s session at once. ' +
         'Disable is the immediate switch for an account. Reset password is for a forgotten or leaked password.'), tableBox);
       table(d.users);

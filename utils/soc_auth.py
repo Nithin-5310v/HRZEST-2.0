@@ -27,6 +27,9 @@ Controls
 * network allow-list (SOC_ALLOWED_CIDRS): other sources get a 404. Unset, the
   console is closed everywhere except APP_ENV=development
 * roles: viewer < analyst < admin, enforced per route
+* or a passkey instead of the code and password (utils/soc_passkeys.py): added by
+  the person from the console soon after signing in, user verification required,
+  and subject to the same list, active, lockout and network checks
 * every login, failure and action is written to the append-only soc_audit_log
 """
 import functools
@@ -558,7 +561,7 @@ def reset_password(uid):
 
 # ── session ──────────────────────────────────────────────────────────
 _SESSION_KEYS = ("soc_uid", "soc_user", "soc_role", "soc_at", "soc_last", "soc_epoch", "soc_pending_email",
-                 "soc_pending_at", "soc_pw_uid", "soc_pw_at")
+                 "soc_pending_at", "soc_pw_uid", "soc_pw_at", "soc_pk_auth")
 
 
 def start_password_step(user):
@@ -596,9 +599,10 @@ def pending_email():
     return email
 
 
-def establish(user, ip):
+def establish(user, ip, how=None):
     """Promote a fully-verified user to a session. Starts a fresh session (and a
-    fresh CSRF token) so nothing from before login survives into it."""
+    fresh CSRF token) so nothing from before login survives into it. `how` goes
+    into the audit entry (e.g. "passkey:7"); the code and password say nothing."""
     session.clear()
     now = time.time()
     session["soc_uid"] = user["id"]
@@ -616,7 +620,7 @@ def establish(user, ip):
     with write_cursor("att_master") as cur:
         cur.execute("UPDATE soc_users SET failed_count=0, locked_until=NULL, last_login_at=NOW(), last_login_ip=%s "
                     "WHERE id=%s", (ip, user["id"]))
-    audit(user["username"], "login", ip=ip)
+    audit(user["username"], "login", detail=how, ip=ip)
     event("soc.login_success", "SOC console login", level="INFO", identifier=user["username"])
 
 
