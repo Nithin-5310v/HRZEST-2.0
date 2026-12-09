@@ -289,6 +289,49 @@ STATEMENTS = [
     "ALTER TABLE soc_cases ADD COLUMN IF NOT EXISTS personal_data BOOLEAN NOT NULL DEFAULT FALSE",
     "CREATE INDEX IF NOT EXISTS idx_soc_cases_certin_owed ON soc_cases (certin_noticed_at) "
     "WHERE certin_type IS NOT NULL AND certin_reported_at IS NULL",
+    # Passkeys (utils/soc_passkeys.py): WebAuthn credentials that sign a console
+    # account in. The public key only (no secret is stored); sign_count catches a
+    # cloned authenticator; a removed one is kept, marked, for the audit trail.
+    # The table first came with the passkey step after the emailed code (ed3b625b),
+    # which f1e4d600 replaced with a password and left the table behind, unused.
+    # So: that first shape if the table is missing, then the columns added since,
+    # which leaves an old table and a new one the same.
+    """
+    CREATE TABLE IF NOT EXISTS soc_passkeys (
+        id             SERIAL PRIMARY KEY,
+        user_id        INT          NOT NULL,
+        credential_id  TEXT         NOT NULL UNIQUE,
+        public_key     TEXT         NOT NULL,
+        sign_count     BIGINT       NOT NULL DEFAULT 0,
+        created_at     TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+        last_used_at   TIMESTAMP
+    )
+    """,
+    "ALTER TABLE soc_passkeys ADD COLUMN IF NOT EXISTS user_handle VARCHAR(100)",
+    "ALTER TABLE soc_passkeys ADD COLUMN IF NOT EXISTS name VARCHAR(60)",
+    "ALTER TABLE soc_passkeys ADD COLUMN IF NOT EXISTS backed_up BOOLEAN NOT NULL DEFAULT FALSE",
+    "ALTER TABLE soc_passkeys ADD COLUMN IF NOT EXISTS last_used_ip VARCHAR(64)",
+    "ALTER TABLE soc_passkeys ADD COLUMN IF NOT EXISTS removed_at TIMESTAMP",
+    "ALTER TABLE soc_passkeys ADD COLUMN IF NOT EXISTS removed_by VARCHAR(60)",
+    # A passkey left from that old step has no name (every passkey added now has
+    # one). It was enrolled as a second step, not as a whole sign-in: retire it,
+    # so none signs anyone in until its owner adds a passkey again.
+    "UPDATE soc_passkeys SET removed_at = NOW(), removed_by = 'system:old-passkey-step' "
+    "WHERE name IS NULL AND removed_at IS NULL",
+    "CREATE INDEX IF NOT EXISTS idx_soc_passkeys_live ON soc_passkeys (user_id) WHERE removed_at IS NULL",
+    # The challenge for adding a passkey, one per account, bound to the session
+    # id that asked and taken once. Not in the session cookie: each console
+    # request rewrites that cookie as it finishes, so one in flight when the
+    # challenge was issued would put the older cookie back. issued_at is epoch
+    # seconds, the same clock as the check.
+    """
+    CREATE TABLE IF NOT EXISTS soc_passkey_challenges (
+        user_id    INT              PRIMARY KEY,
+        challenge  VARCHAR(100)     NOT NULL,
+        sid        VARCHAR(64),
+        issued_at  DOUBLE PRECISION NOT NULL
+    )
+    """,
 ]
 
 

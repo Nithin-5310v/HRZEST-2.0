@@ -428,8 +428,9 @@ jobs:
 
       - name: Run the SOC console tests as the restricted runtime role
         # The SOC console as a hardened production host runs it: sign-in, passwords,
-        # bans across company schemas, the audit trail and the daily summary all
-        # under the runtime role, which cannot alter schema or rewrite audit rows.
+        # passkeys, bans across company schemas, the audit trail and the daily
+        # summary all under the runtime role, which cannot alter schema or rewrite
+        # audit rows.
         env:
           DB_USER: hrzest_app
           DB_PASS: app_ci_pass
@@ -440,7 +441,7 @@ jobs:
         run: >-
           python -m pytest -v --tb=short
           tests/test_soc_console.py tests/test_soc_ban_review.py tests/test_soc_password.py
-          tests/test_soc_digest.py tests/test_soc_posture_alerts.py tests/test_platform_admin_soc.py
+          tests/test_soc_passkeys.py tests/test_soc_digest.py tests/test_soc_posture_alerts.py tests/test_platform_admin_soc.py
           tests/test_soc_loganalysis.py tests/test_soc_taxonomy.py tests/test_http_telemetry.py
           tests/test_health_telemetry.py tests/test_soc_live_feed.py
 
@@ -450,7 +451,9 @@ jobs:
     #   sign in again with it (a break locks every analyst out);
     # - tests_e2e/test_soc_console_views.py: every view at desktop and phone
     #   width, failing on a JS error, a failed /socperson call or a page wider
-    #   than the screen (none of which the API tests can see).
+    #   than the screen (none of which the API tests can see). It also adds a
+    #   passkey with Chromium's virtual authenticator and signs in with it, so
+    #   soc-passkeys.js, soc-login.js and py_webauthn's checks run together.
     # The rest of tests_e2e/ stays a manual check (see its README).
     name: Browser tests (SOC console)
     runs-on: ubuntu-latest

@@ -100,8 +100,13 @@ ALLOWED_UNGUARDED = {
     "platform_admin.platform_admin_logout": "logout (POST + CSRF)",
     "soc.login": ("SOC console login: emailed code (listed addresses only) -> password, set at the first "
                   "sign-in only when none exists (rate-limited, lockout)"),
+    "soc.login_passkey_options": ("SOC passkey sign-in: a single-use, 5-minute challenge in the session; names no "
+                                  "account (rate-limited, network guard)"),
+    "soc.login_passkey": ("SOC passkey sign-in: the passkey must verify (user verification required) and its "
+                          "account may sign in; failures count toward lockout (rate-limited, network guard)"),
     "soc.logout": "SOC console logout (POST + CSRF)",
-    "soc.asset": "SOC console assets; the login page's stylesheet is public, everything else needs a SOC session (checked inline)",
+    "soc.asset": ("SOC console assets; the login page's stylesheet and passkey-button script are public, "
+                  "everything else needs a SOC session (checked inline)"),
 
     # ── kiosk / WebAuthn (identity proven by QR signature, face or passkey) ──
     "attendance.attendance": "kiosk check-in; signed QR + server-decided factors",

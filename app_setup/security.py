@@ -124,8 +124,15 @@ def _enforce_ip_ban():
 # it -- so exempting them costs no actual protection.
 # Every /api/x route also answers as /api/v1/x (app.py, _register_api_v1_aliases),
 # so the versioned sign-in paths get the same treatment.
+# /socperson/login/passkey takes a WebAuthn assertion: random base64url text
+# ('-' and '_' anywhere, too short or too dashed for the blob exemption), which
+# can match "0x" + hex or "or-...--" by chance and would ban an analyst's
+# address. py_webauthn parses every field strictly and checks the signature;
+# nothing in it reaches SQL except the credential id, as a bound parameter.
+# Headers are still inspected above.
 _WAF_EXEMPT_PATHS = {"/login", "/admin_login", "/employee_login", "/api/login", "/api/employee/login", "/api/signin",
-                     "/api/v1/login", "/api/v1/employee/login", "/api/v1/signin"}
+                     "/api/v1/login", "/api/v1/employee/login", "/api/v1/signin",
+                     "/socperson/login/passkey"}
 
 
 @app.before_request
