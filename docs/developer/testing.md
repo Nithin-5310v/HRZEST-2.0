@@ -44,6 +44,11 @@ a third time before anything reaches production.
   `/att-test-suite/...`. Use it to test company-prefixed URLs.
 - **Relaxed for tests.** `TESTING=True` turns off the CSRF check and rate limits,
   and `PASSWORD_BREACH_CHECK` is off (no calls to the Pwned Passwords API).
+- **Cheap password hashing.** Passwords are still real Argon2id hashes, but at
+  1 MiB / t=1 instead of production's 19 MiB / t=2. At production cost, test
+  setup on the low-memory Jenkins PC failed with `argon2 ... Memory allocation
+  error`. To check production's parameters, use the `production_password_hasher`
+  fixture.
 
 ### Fixtures you'll use most
 
@@ -58,6 +63,7 @@ a third time before anything reaches production.
 | `signed_qr` | `signed_qr("TST001")` returns a valid signed employee QR value |
 | `app_gps_checkin_on` | Turns on location-only app check-in for the company |
 | `razorpay_demo_mode` | Payments in demo mode (no Razorpay calls) |
+| `production_password_hasher` | Password hashing with production's Argon2id parameters (the suite uses cheaper ones) |
 | `mock_package(mocker, "blueprints.employee_portal", "get_auth_config", ...)` | Patches a name everywhere a package re-exports it |
 
 Signing in inside a test: post to `/login`, or set the session directly with

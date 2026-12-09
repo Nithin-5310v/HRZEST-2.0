@@ -717,7 +717,25 @@ def test_an_alert_is_acknowledged_then_closed(browser, soc):
         ctx.close()
 
 
-def test_the_header_and_detections_say_when_rules_fail(browser, soc, db_conn):
+@pytest.fixture
+def detection_job_paused(soc):
+    """The live server runs the real detection engine on the clock (wsgi.py,
+    every 5 minutes: :00, :05, ...). A run landing mid-test becomes the newest
+    run, so the console rightly says "Running" instead of the failure the test
+    planted (develop push, 2026-12-09: the engine ran at 05:40:00 mid-test).
+    Pause that one job while a test plants its own runs."""
+    import wsgi
+    scheduler = getattr(wsgi, "_scheduler", None)
+    job = scheduler.get_job("security_detections") if scheduler else None
+    if job:
+        scheduler.pause_job("security_detections")
+        assert scheduler.get_job("security_detections").next_run_time is None
+    yield
+    if job:
+        scheduler.resume_job("security_detections")
+
+
+def test_the_header_and_detections_say_when_rules_fail(browser, soc, db_conn, detection_job_paused):
     """A quiet console must mean quiet activity, not detection rules that stopped:
     the header shows a tag only when the engine is unhealthy, and Detections says
     which rules failed, where and why. It goes away once a clean run lands."""

@@ -42,10 +42,18 @@ class TestPasswordHashing:
         legacy = wz_hash("OldPass123", method="pbkdf2:sha256")
         assert check_password_hash(legacy, "OldPass123")
 
-    def test_new_hashes_are_argon2id(self):
+    def test_new_hashes_are_argon2id(self, production_password_hasher):
+        # production's parameters: the rest of the suite hashes cheaply (tests/conftest.py)
         pw_hash = generate_password_hash("anything")
         assert pw_hash.startswith("$argon2id$")
         assert "m=19456,t=2,p=1" in pw_hash
+
+    def test_the_suite_hashes_cheaply(self):
+        """tests/conftest.py swaps in 1 MiB / t=1 so the suite doesn't need 19 MiB
+        per hash on the Jenkins PC (main #192). Real Argon2id all the same."""
+        pw_hash = generate_password_hash("anything")
+        assert pw_hash.startswith("$argon2id$") and "m=1024,t=1,p=1" in pw_hash
+        assert check_password_hash(pw_hash, "anything")
 
     def test_legacy_bcrypt_still_verifies_and_needs_rehash(self):
         import bcrypt
