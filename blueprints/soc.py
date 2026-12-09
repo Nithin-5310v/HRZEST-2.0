@@ -253,7 +253,8 @@ _ASSET_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file
 _PUBLIC_ASSETS = frozenset({"login.css"})
 _PRIVATE_ASSETS = frozenset({"soc.css", "soc-core.js", "soc-views.js", "soc-analysis.js", "soc-banreview.js",
                              "soc-traffic.js", "soc-health.js",
-                             "soc-firewall.js", "soc-watchlist.js", "soc-suppressions.js", "soc-response.js"})
+                             "soc-firewall.js", "soc-watchlist.js", "soc-suppressions.js", "soc-response.js",
+                             "soc-certin.js"})
 
 
 @soc_bp.route("/socperson/assets/<name>")
@@ -713,8 +714,9 @@ def api_assignees():
 @soc_bp.route("/socperson/api/cases/<int:case_id>")
 @soc_required("viewer")
 def api_case(case_id):
+    from utils import soc_certin
     c = soc_queries.case_detail(case_id)
-    return _ok(case=c) if c else _err("No such case.", 404)
+    return _ok(case=c, certin=soc_certin.meta()) if c else _err("No such case.", 404)
 
 
 @soc_bp.route("/socperson/api/cases", methods=["POST"])
@@ -740,6 +742,45 @@ def api_case_update(case_id):
 def api_case_note(case_id):
     ok, msg = soc_actions.add_note(case_id, _body().get("body"), _actor(), _ip())
     return _ok(message=msg) if ok else _err(msg)
+
+
+# ── API: CERT-In 6-hour reporting on a case (utils/soc_certin.py) ─────
+@soc_bp.route("/socperson/api/cases/<int:case_id>/certin", methods=["POST"])
+@soc_required("analyst")
+def api_case_certin(case_id):
+    from utils import soc_certin
+    d = _body()
+    ok, msg = soc_certin.mark(case_id, d.get("type"), d.get("noticed_ago_s"), d.get("personal_data"), _actor(), _ip())
+    return _ok(message=msg) if ok else _err(msg)
+
+
+@soc_bp.route("/socperson/api/cases/<int:case_id>/certin/clear", methods=["POST"])
+@soc_required("analyst")
+def api_case_certin_clear(case_id):
+    from utils import soc_certin
+    ok, msg = soc_certin.unmark(case_id, _body().get("reason"), _actor(), _ip())
+    return _ok(message=msg) if ok else _err(msg)
+
+
+@soc_bp.route("/socperson/api/cases/<int:case_id>/certin/reported", methods=["POST"])
+@soc_required("analyst")
+def api_case_certin_reported(case_id):
+    from utils import soc_certin
+    d = _body()
+    ok, msg = soc_certin.record_report(case_id, d.get("reported_ago_s"), d.get("channel"), d.get("reference"),
+                                       _actor(), _ip())
+    return _ok(message=msg) if ok else _err(msg)
+
+
+@soc_bp.route("/socperson/api/cases/<int:case_id>/certin/report")
+@soc_required("analyst")
+def api_case_certin_report(case_id):
+    """The details to send CERT-In, as text (audited: it carries case evidence)."""
+    from utils import soc_certin
+    ok, msg, rep = soc_certin.report(case_id, _actor(), _ip())
+    if ok:
+        return _ok(**rep)
+    return _err(msg, 404 if msg == "No such case." else 400)
 
 
 # ── API: administration ──────────────────────────────────────────────

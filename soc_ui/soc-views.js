@@ -543,7 +543,7 @@
   /* ============ cases ============ */
   function openCase(id) {
     const token = SOC.drawer.open('Case #' + id, SOC.skeleton());
-    Promise.all([api.get('/socperson/api/cases/' + id), api.get('/socperson/api/assignees')]).then(([{ case: c }, { assignees }]) => {
+    Promise.all([api.get('/socperson/api/cases/' + id), api.get('/socperson/api/assignees')]).then(([{ case: c, certin }, { assignees }]) => {
       if (!SOC.drawer.showing(token)) return;      // closed or left while it loaded
       const box = h('div', { class: 'stack' });
       const status = select([['open', 'Open'], ['investigating', 'Investigating'], ['contained', 'Contained'], ['resolved', 'Resolved'], ['false_positive', 'False positive']], c.status, { id: 'cStatus' });
@@ -567,7 +567,11 @@
           .then(() => { SOC.refreshPulse(); openCase(id); }).catch(() => {});
       } }, field('Status', status, 'cStatus'), field('Severity', sev, 'cSev2'), field('Assignee', who, 'cWho'), field('Resolution / findings', res, 'cRes'),
         editable ? h('button', { class: 'btn', type: 'submit' }, 'Save changes') : null);
+      // CERT-In (soc-certin.js): a running 6-hour clock goes above the form, where it is seen first.
+      const certCard = SOC.certinCard(c, certin, () => openCase(id));
+      if (c.certin) box.appendChild(certCard);
       box.appendChild(form);
+      if (!c.certin) box.appendChild(certCard);
       const note = h('textarea', { class: 'textarea', id: 'cNote', maxlength: '5000', placeholder: 'Add an investigation note…' });
       box.appendChild(SOC.card('Timeline', h('div', { class: 'stack' },
         c.notes.length ? h('ul', { class: 'list' }, c.notes.map((n) => h('li', null, h('div', { class: 'note' }, n.author + ' · ' + fmt.time(n.created_at)), h('div', null, n.body)))) : SOC.empty('No notes yet.'),
@@ -584,14 +588,14 @@
       const mode = ctl.params.status || 'open';
       const d = await api.get('/socperson/api/cases', mode === 'mine' ? { status: 'open', assignee: SOC.user } : { status: mode === 'all' ? '' : mode });
       const top = h('div', { class: 'row' },
-        SOC.seg([{ value: 'mine', label: 'My open cases' }, { value: 'open', label: 'Open' }, { value: 'resolved', label: 'Resolved' }, { value: 'false_positive', label: 'False positive' }, { value: 'all', label: 'All' }], mode, (v) => SOC.go('cases', { status: v })),
+        SOC.seg([{ value: 'mine', label: 'My open cases' }, { value: 'open', label: 'Open' }, { value: 'certin', label: 'CERT-In' }, { value: 'resolved', label: 'Resolved' }, { value: 'false_positive', label: 'False positive' }, { value: 'all', label: 'All' }], mode, (v) => SOC.go('cases', { status: v })),
         h('span', { class: 'spacer' }),
         needs('analyst') ? h('button', { class: 'btn', type: 'button', onclick: () => SOC.drawer.open('New case', SOC.caseForm({}, (cid) => openCase(cid))) }, 'New case') : null);
       root.textContent = '';
       root.append(top, h('div', { class: 'stack' }), SOC.table({
-        empty: mode === 'mine' ? 'No open cases are assigned to you.' : 'No cases here. Open one from an alert, event or lookup.', rows: d.cases, onRow: (c) => openCase(c.id),
+        empty: mode === 'mine' ? 'No open cases are assigned to you.' : mode === 'certin' ? 'No case is marked reportable to CERT-In. Mark one from its drawer.' : 'No cases here. Open one from an alert, event or lookup.', rows: d.cases, onRow: (c) => openCase(c.id),
         columns: [{ label: '#', key: 'id' }, { label: 'Title', cls: 'clip', key: 'title' }, { label: 'Severity', render: (c) => SOC.sev(c.severity) },
-          { label: 'Status', render: (c) => SOC.chip(c.status.replace('_', ' '), 'plain') }, { label: 'Assignee', key: 'assignee' },
+          { label: 'Status', render: (c) => [SOC.chip(c.status.replace('_', ' '), 'plain'), c.certin ? [' ', SOC.certinChip(c)] : null] }, { label: 'Assignee', key: 'assignee' },
           { label: 'Updated', render: (c) => when(c.updated_at) }, { label: 'Source', render: (c) => c.source_type + (c.source_event_id ? ' #' + c.source_event_id : '') }]
       }));
       if (ctl.params.open) openCase(Number(ctl.params.open));

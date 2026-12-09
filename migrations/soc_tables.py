@@ -276,6 +276,19 @@ STATEMENTS = [
         CASE WHEN c.status <> 'open' OR c.assignee IS NOT NULL THEN c.updated_at END)
      WHERE c.first_response_at IS NULL
     """,
+    # CERT-In reporting (utils/soc_certin.py): a case marked reportable carries
+    # its Annexure I type (1-20) and when the incident was noticed, which starts
+    # the 6-hour clock; then when, how and by whom it was reported. personal_data
+    # flags a DPDP personal data breach (its timing is not tracked here).
+    "ALTER TABLE soc_cases ADD COLUMN IF NOT EXISTS certin_type SMALLINT CHECK (certin_type BETWEEN 1 AND 20)",
+    "ALTER TABLE soc_cases ADD COLUMN IF NOT EXISTS certin_noticed_at TIMESTAMP",
+    "ALTER TABLE soc_cases ADD COLUMN IF NOT EXISTS certin_reported_at TIMESTAMP",
+    "ALTER TABLE soc_cases ADD COLUMN IF NOT EXISTS certin_reported_by VARCHAR(60)",
+    "ALTER TABLE soc_cases ADD COLUMN IF NOT EXISTS certin_channel VARCHAR(10)",
+    "ALTER TABLE soc_cases ADD COLUMN IF NOT EXISTS certin_reference VARCHAR(120)",
+    "ALTER TABLE soc_cases ADD COLUMN IF NOT EXISTS personal_data BOOLEAN NOT NULL DEFAULT FALSE",
+    "CREATE INDEX IF NOT EXISTS idx_soc_cases_certin_owed ON soc_cases (certin_noticed_at) "
+    "WHERE certin_type IS NOT NULL AND certin_reported_at IS NULL",
 ]
 
 

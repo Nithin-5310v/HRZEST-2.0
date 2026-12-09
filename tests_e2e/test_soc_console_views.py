@@ -45,6 +45,7 @@ ROUTES = [
     ("lookup-account", "#/entity?identifier=asha%40acme.example"),
     ("analysis", "#/analysis"),
     ("cases", "#/cases"),
+    ("cases-certin", "#/cases?status=certin"),
     ("response", "#/response"),
     ("response-signed-in", "#/response?tab=signedin"),
     ("response-locked", "#/response?tab=locked"),
@@ -188,6 +189,11 @@ def soc(monkeypatch, db_conn, base_url):
                 "('e2e-quiet-host', NOW() - INTERVAL '2 hours', '127.0.0.1', 10, NULL)", (json.dumps(FIREWALL_STATUS),))
     cur.execute("INSERT INTO att_master.soc_cases (title, severity, status, created_by, summary) "
                 "VALUES ('Credential stuffing against Acme', 'high', 'investigating', 'e2e', 'Three accounts tried')")
+    # Reportable to CERT-In (Annexure I xi, Data Breach), noticed 2 hours ago, personal data involved.
+    cur.execute("INSERT INTO att_master.soc_cases (title, severity, status, created_by, summary, certin_type, "
+                "certin_noticed_at, personal_data) VALUES ('Payslips exported by a former employee', 'critical', "
+                "'investigating', 'e2e', 'Bulk payslip download after the account was meant to be closed', 11, "
+                "NOW() - INTERVAL '2 hours', TRUE)")
     cur.execute("INSERT INTO att_master.soc_ban_reviews (ip, source, reason, hits) VALUES "
                 "('185.220.101.1', 'waf', 'Repeated SQL injection payloads', 3)")
     cur.execute("INSERT INTO att_master.soc_watchlist (kind, value, reason, level, created_by, expires_at, removed_by, "
@@ -892,6 +898,53 @@ def test_the_header_says_when_critical_alerts_are_overdue(browser, soc):
         if SHOTS:
             os.makedirs(SHOTS, exist_ok=True)
             page.screenshot(path=os.path.join(SHOTS, "phone-response-times.png"), full_page=True)
+        assert problems == [], "\n".join(problems)
+    finally:
+        ctx.close()
+
+
+def test_a_reportable_case_counts_down_then_is_reported(browser, soc):
+    """The seeded data breach was noticed 2 hours ago: the header counts down to
+    CERT-In's 6 hours and opens the case; its card exports the report details,
+    then records the report, and the header tag goes away."""
+    ctx = browser.new_context(viewport=VIEWPORTS["phone"], accept_downloads=True)
+    page = ctx.new_page()
+    try:
+        problems, _ = _watch(page, {"view": "certin"})
+        _sign_in(page, soc)
+        tag = page.locator("#certinTag")
+        expect(tag).to_contain_text("CERT-In due in 3h", timeout=10_000)
+        tag.click()
+        expect(page).to_have_url(re.compile(r"#/cases\?status=certin&open=\d+$"))
+        card = page.locator("#drawer section.card", has_text="CERT-In report")
+        expect(card.locator(".certin-clock")).to_contain_text("Report to CERT-In due in 3 h")
+        expect(card).to_contain_text("xi. Data Breach")
+        expect(card).to_contain_text("not verified")                 # the DPDP note: no guessed deadline
+        expect(card.get_by_role("link", name="incident@cert-in.org.in")).to_be_visible()
+        with page.expect_download() as dl:
+            card.locator("button", has_text="Download .txt").click()
+        assert re.fullmatch(r"certin-case-\d+\.txt", dl.value.suggested_filename)
+        with open(dl.value.path(), encoding="utf-8") as f:
+            text = f.read()
+        assert "  Type (Annexure I): xi. Data Breach" in text and "PERSONAL DATA" in text
+        assert "  Reported:          not yet" in text
+        if SHOTS:
+            os.makedirs(SHOTS, exist_ok=True)
+            page.screenshot(path=os.path.join(SHOTS, "phone-certin-due.png"), full_page=True)
+
+        card.locator("button", has_text="Record as reported").click()
+        card.locator("#crChannel").select_option("email")
+        card.locator("#crRef").fill("CERTIn-E2E-1")
+        card.locator("button[type=submit]", has_text="Record as reported").click()
+        expect(page.locator("#toasts")).to_contain_text("Recorded as reported to CERT-In")
+        card = page.locator("#drawer section.card", has_text="CERT-In report")
+        expect(card.locator(".certin-clock")).to_contain_text("within the 6 hours")
+        expect(card).to_contain_text("ref CERTIn-E2E-1")
+        expect(page.locator("#drawer")).to_contain_text("Reported to CERT-In by email (reference CERTIn-E2E-1)")
+        expect(tag).to_have_text("")
+        assert page.evaluate("document.documentElement.scrollWidth - window.innerWidth") <= 1
+        if SHOTS:
+            page.screenshot(path=os.path.join(SHOTS, "phone-certin-reported.png"), full_page=True)
         assert problems == [], "\n".join(problems)
     finally:
         ctx.close()
