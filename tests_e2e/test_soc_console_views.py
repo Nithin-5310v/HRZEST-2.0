@@ -212,6 +212,10 @@ def soc(monkeypatch, db_conn, base_url):
                 "4, NOW() - INTERVAL '10 minutes', 'One source failed authentication against 6 different accounts')")
     cur.execute("INSERT INTO public.banned_ips (ip, reason, banned_by, expires_at) VALUES "
                 "('45.33.32.156', 'Credential stuffing', 'e2e', NOW() + INTERVAL '1 day')")
+    # The live server runs in this process. Counts the previous test cached (for up
+    # to 10 s, e.g. "0 overdue" before anything was seeded on a fresh CI database)
+    # must not hide what was just seeded.
+    soc_queries.clear_cache()
     yield {"codes": codes, "url": base_url.replace("127.0.0.1", "localhost")}
     clean()
     cur.close()
