@@ -145,6 +145,18 @@ if not _face_utils._face_recognition_available and os.name == "nt":
     })
     _face_utils._face_recognition_available = True
 
+# Cheap password hashing for the test run. Production hashes with Argon2id at
+# 19 MiB, t=2 (utils/auth.py), and so did every test: the seed fixtures alone
+# hash for most tests. On the 7.7 GB Jenkins PC, a hash that couldn't get its
+# 19 MiB failed test setup with "argon2 ... Memory allocation error" (main #192,
+# 2026-12-08). Tests use 1 MiB, t=1: still real Argon2id hashes, so verify and
+# needs-rehash behave the same. Swapped before `import app`, because the seed
+# migration hashes passwords at start-up. A test that checks production's own
+# parameters uses the production_password_hasher fixture below.
+import utils.auth as _auth  # noqa: E402
+PRODUCTION_ARGON2 = _auth._argon2
+_auth._argon2 = type(PRODUCTION_ARGON2)(time_cost=1, memory_cost=1024, parallelism=1, hash_len=32, salt_len=16)
+
 # wsgi.py (the real production entrypoint) registers the migrated
 # blueprints on the shared `app` instance from extensions.py BEFORE
 # importing app.py — mirror that exact order here. app.py's
@@ -262,6 +274,14 @@ def patch_package(monkeypatch, package, name, value, raising=True):
             found = True
     if raising and not found:
         raise AttributeError(f"no module in {package} holds {name!r}")
+
+
+@pytest.fixture
+def production_password_hasher(monkeypatch):
+    """utils.auth hashing with production's Argon2id parameters, not the test
+    run's cheap ones (see PRODUCTION_ARGON2 above)."""
+    monkeypatch.setattr(_auth, "_argon2", PRODUCTION_ARGON2)
+    return PRODUCTION_ARGON2
 
 
 @pytest.fixture
