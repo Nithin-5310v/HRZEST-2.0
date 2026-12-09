@@ -27,11 +27,13 @@ from utils.auth import (
     role_required, require_payout_2fa, payout_settings_step_up_refresh,
     payout_settings_step_up_clear,
 )
-from utils.totp import verify_totp_code, mark_totp_enabled
+from utils.kyc_gate import kyc_verified_required
+from utils.totp import TOTP_LOCKED_MSG, mark_totp_enabled, totp_locked, verify_totp_code
 from utils.helpers import tpath, _audit, encrypt_pii, decrypt_pii, company_today, encrypt_amount
 from utils.helpers import amount as _amt
 from utils.email_utils import send_email_async
 from utils.salary_utils import build_salary_slip_html
+from utils.data_cache import data_cache
 from utils.payout_utils import (
     get_payout_bank_config, validate_ifsc, mask_account_number,
     execute_payout, payout_provider_configured,
@@ -45,6 +47,7 @@ disbursement_bp = Blueprint("disbursement", __name__)
 @disbursement_bp.route("/api/payout/bank_config")
 @role_required("admin")
 @require_payout_2fa
+@data_cache("disbursement")
 def api_get_payout_bank_config():
     cfg = get_payout_bank_config()
     if not cfg:
@@ -64,6 +67,7 @@ def api_get_payout_bank_config():
 @disbursement_bp.route("/api/payout/bank_config", methods=["POST"])
 @role_required("admin")
 @require_payout_2fa
+@kyc_verified_required()
 def api_save_payout_bank_config():
     data = request.get_json(silent=True) or {}
     holder = (data.get("account_holder_name") or "").strip()
@@ -138,6 +142,8 @@ def api_payout_verify_2fa():
     has never scanned a QR code at all, with no way forward)."""
     username = session.get("admin_username")
     code = (request.get_json(silent=True) or {}).get("code", "")
+    if totp_locked(username):
+        return jsonify({"ok": False, "msg": TOTP_LOCKED_MSG}), 429
     if not verify_totp_code(username, code, require_enabled=True):
         log_security_event("access.denied", "Invalid 2FA code for Payout Settings step-up",
                            level="WARNING", identifier=username)
@@ -162,6 +168,8 @@ def api_payout_2fa_enable():
     must unlock the screen the admin was actually trying to get into."""
     username = session.get("admin_username")
     code = (request.get_json(silent=True) or {}).get("code", "")
+    if totp_locked(username):
+        return jsonify({"ok": False, "msg": TOTP_LOCKED_MSG}), 429
     if not verify_totp_code(username, code, require_enabled=False):
         log_security_event("auth.2fa_enroll_failed", "TOTP enrollment confirmation failed (Payout Settings)",
                            level="WARNING", identifier=username)
@@ -190,6 +198,7 @@ def api_payout_lock():
 @disbursement_bp.route("/disbursement/<int:run_id>/approve", methods=["POST"])
 @role_required("admin")
 @require_payout_2fa
+@kyc_verified_required(redirect_path="/settings?tab=payroll")
 def approve_disbursement_run(run_id):
     """Authorizes real money movement -- the one explicit human click the
     plan requires before anything executes.
@@ -463,7 +472,7 @@ def _run_disbursement_prep():
     cur.close()
     conn.close()
 
-    for tenant_id, company_name, subdomain, db_name in rows:
+    for _tenant_id, _company_name, subdomain, db_name in rows:
         try:
             _prepare_one_tenant(db_name)
         except Exception:

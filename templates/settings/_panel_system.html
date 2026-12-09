@@ -33,6 +33,24 @@
                     SMTP settings include a stored password. Confirm it's you before this loads.
                   </div>
 
+                  {# Linking an authenticator starts with a code emailed to the account
+                     (static/js/totp-setup.js); the QR below comes after it. #}
+                  <div id="email-2fa-emailcode" hidden>
+                    <div data-totp-email="before" hidden>
+                      <div class="u-fs-12 u-c-64748b u-mb-10">No authenticator app is linked to your account yet. To link one, we'll first email a 6-digit code to <b data-totp-email="sent-to"></b>.</div>
+                      <button type="button" class="btn-submit" data-totp-email="send">Email me a code</button>
+                    </div>
+                    <div data-totp-email="after" hidden>
+                      <div class="u-fs-12 u-c-64748b u-mb-10">To link an authenticator app, enter the 6-digit code we emailed to <b data-totp-email="sent-to"></b>.</div>
+                      <div class="u-d-flex u-gap-8">
+                        <input class="u-p-9-12 u-bd-1d5-solid-e2e8f0 u-br-9 u-fs-14 u-ff-monospace" type="text" data-totp-email="code" placeholder="6-digit code" maxlength="6" inputmode="numeric" autocomplete="one-time-code" />
+                        <button type="button" class="btn-submit" data-totp-email="submit">Continue</button>
+                      </div>
+                      <div class="u-mt-10"><a href="#" class="u-fs-11 u-c-94a3b8" data-totp-email="resend">Send a new code</a></div>
+                    </div>
+                    <div class="u-fs-12 u-c-dc2626 u-mt-6" data-totp-email="err" hidden></div>
+                  </div>
+
                   {# First-time enrollment sub-view (hidden unless no TOTP is set up yet) #}
                   <div id="email-2fa-enroll" class="u-d-none">
                     <div class="u-fs-12 u-c-64748b u-mb-10">Scan with Google Authenticator (or any TOTP app), then enter the 6-digit code it shows to confirm setup.</div>
@@ -145,7 +163,11 @@
               {% elif request.args.get('pwd_error') == 'mismatch' %}
                 <div class="u-mb-14 u-c-dc2626 u-fs-13"><i class="ti ti-circle-x"></i> New passwords do not match.</div>
               {% elif request.args.get('pwd_error') == 'weak' %}
-                <div class="u-mb-14 u-c-dc2626 u-fs-13"><i class="ti ti-circle-x"></i> Password must be at least 8 characters.</div>
+                <div class="u-mb-14 u-c-dc2626 u-fs-13"><i class="ti ti-circle-x"></i> Password must be at least 12 characters.</div>
+              {% elif request.args.get('pwd_error') == 'personal' %}
+                <div class="u-mb-14 u-c-dc2626 u-fs-13"><i class="ti ti-circle-x"></i> Password must not contain your name, username, email, company name or &#39;HRzest&#39;.</div>
+              {% elif request.args.get('pwd_error') == 'breached' %}
+                <div class="u-mb-14 u-c-dc2626 u-fs-13"><i class="ti ti-circle-x"></i> This password has appeared in a known data breach, so attackers try it first. Please choose a different one.</div>
               {% endif %}
 
               <div class="u-d-grid u-gtc-1fr-1fr u-gap-24 u-ai-start">
@@ -191,6 +213,14 @@
 
               </div>
 
+              {# Where this admin account is signed in (blueprints/my_sessions.py) #}
+              <div class="u-mt-20 u-bg-eff6ff u-bd-1-solid-bfdbfe u-br-14 u-p-22" id="my-sessions">
+                <div class="u-fs-13 u-fw-700 u-c-0f172a u-mb-4"><i class="ti ti-devices"></i> Where you're signed in</div>
+                <div class="u-fs-12 u-c-64748b u-mb-16">Every browser signed in to your account right now. Sign out any you don't recognise, then change your password.</div>
+                <div data-my-sessions data-endpoint="{{ tpath('/api/my/sessions') }}"></div>
+              </div>
+              <script src="{{ static_url('js/my-sessions.js') }}" defer></script>
+
               {# Set Admin Recovery Email #}
               <div class="u-mt-20 u-bg-eff6ff u-bd-1-solid-bfdbfe u-br-14 u-p-22">
                 <div class="u-fs-13 u-fw-700 u-c-1e3a8a u-mb-4"><i class="ti ti-mail"></i> Admin Recovery Email</div>
@@ -204,12 +234,21 @@
                 <form id="recoveryEmailForm" class="u-d-flex u-ai-flex-end u-gap-12 u-fxw-wrap{% if admin_recovery_email %} u-d-none{% endif %}" action="{{ tpath('/admin_set_recovery_email') }}" method="POST">
                   <div class="field u-fx-1 u-minw-200 u-mb-0">
                     <label>Recovery Email</label>
-                    <input type="email" id="recoveryEmailInput" name="recovery_email" placeholder="admin@example.com" value="{{ admin_recovery_email or '' }}" required />
+                    <input type="email" id="recoveryEmailInput" name="recovery_email" placeholder="admin@example.com" value="{{ admin_recovery_email or '' }}" maxlength="150" required />
+                  </div>
+                  <div class="field u-fx-1 u-minw-200 u-mb-0">
+                    <label for="recoveryEmailPassword">Your password or authenticator code</label>
+                    <input type="password" id="recoveryEmailPassword" name="current_password" autocomplete="current-password" maxlength="128" required />
                   </div>
                   <button type="submit" class="btn-submit u-mb-0"><i class="ti ti-device-floppy"></i> Save Email</button>
                 </form>
+                <div class="u-mt-8 u-fs-12 u-c-64748b">Changing it needs your password (or, if you sign in with Google, a code from your authenticator app), and the previous address is told.</div>
                 {% if request.args.get('email_ok') %}
                   <div class="u-mt-12 u-c-15803d u-fs-13"><i class="ti ti-circle-check"></i> Recovery email saved successfully.</div>
+                {% elif request.args.get('email_error') == 'password' %}
+                  <div class="u-mt-12 u-c-dc2626 u-fs-13"><i class="ti ti-circle-x"></i> That password or code was not correct, so the recovery email was not changed.</div>
+                {% elif request.args.get('email_error') == 'invalid' %}
+                  <div class="u-mt-12 u-c-dc2626 u-fs-13"><i class="ti ti-circle-x"></i> Enter a valid email address.</div>
                 {% endif %}
               </div>
 

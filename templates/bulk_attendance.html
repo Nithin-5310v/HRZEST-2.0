@@ -82,6 +82,25 @@
     .form-footer .count { font-size:15px;color:#64748b; }
     .btn-save { padding:7px 18px;border:none;border-radius:8px;background:#3b82f6;color:#fff;font-size:14px;font-weight:700;cursor:pointer;transition:.2s;box-shadow:0 4px 14px rgba(59,130,246,.3); }
     .btn-save:hover { background:#2563eb;transform:translateY(-1px); }
+    .pick-bar { display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:10px 14px;margin-bottom:12px; }
+    .pick-count { font-size:13px;font-weight:700;color:#1e3a8a;margin-right:6px; }
+    .pick-bar select, .pick-bar input[type=time] { padding:6px 10px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:14px;background:#fff; }
+    .pick-time { display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:#475569; }
+    .pick-bar button[disabled] { opacity:.45;cursor:not-allowed; }
+    .pick-col { width:34px;text-align:center; }
+    .pick-col input { width:17px;height:17px;cursor:pointer; }
+    tr.picked td { background:#eff6ff !important; }
+    body.dark-mode .pick-bar { background:#161b22;border-color:#30363d; }
+    body.dark-mode .pick-bar select, body.dark-mode .pick-bar input[type=time] { background:#0d1117;border-color:#30363d;color:#cdd9e5; }
+    body.dark-mode tr.picked td { background:#0f1f3d !important; }
+    .import-link { display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border:1.5px solid #bfdbfe;border-radius:9px;background:#fff;color:#1e3a8a;font-size:14px;font-weight:700;text-decoration:none; }
+    .import-link:hover { background:#eff6ff; }
+    .range-line { display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px;font-weight:600;color:#334155; }
+    .range-line input { padding:6px 10px;border:1.5px solid #dbeafe;border-radius:8px;font-size:14px; }
+    .range-hint { font-size:12px;font-weight:400;color:#94a3b8; }
+    body.dark-mode .import-link { background:#161b22;border-color:#30363d;color:#93c5fd; }
+    body.dark-mode .range-line { color:#cdd9e5; }
+    body.dark-mode .range-line input { background:#0d1117;border-color:#30363d;color:#cdd9e5; }
     .empty { text-align:center;padding:48px 20px;color:#94a3b8; }
   </style>
 {% endblock %}
@@ -90,8 +109,9 @@
     <div class="page-header">
       <div>
         <h1><i class="ti ti-pencil hz-ico" aria-hidden="true"></i> Mark Attendance</h1>
-        <p>Select a date and mark attendance for all employees at once.</p>
+        <p>Select a date and mark attendance for all employees at once &mdash; for one day, or every working day up to a date.</p>
       </div>
+      <a class="import-link" href="{{ tpath('/attendance/import') }}"><i class="ti ti-file-spreadsheet hz-ico" aria-hidden="true"></i> Import a month from Excel</a>
     </div>
 
     {# Flash messages #}
@@ -115,6 +135,25 @@
       <button type="button" class="qbtn" data-on-click="markAll('Leave')"><i class="ti ti-beach hz-ico" aria-hidden="true"></i> All On Leave</button>
     </div>
 
+    {# Select employees, set them all at once; Save then sends only them. #}
+    <div class="pick-bar" id="pickBar">
+      <span class="pick-count" id="pickCount">Tick employees to change only them</span>
+      <select id="pickType" aria-label="Set the selected employees to">
+        <option value="">Set selected to…</option>
+        <option value="Full Day">Full Day</option>
+        <option value="Late - Full Day">Late – Full Day</option>
+        <option value="Half Day">Half Day</option>
+        <option value="Absent">Absent</option>
+        <option value="Leave">Leave</option>
+        <option value="Holiday">Holiday</option>
+        <option value="Week Off">Week Off</option>
+      </select>
+      <label class="pick-time">In <input type="time" id="pickIn" aria-label="Check-in time for the selected employees"></label>
+      <label class="pick-time">Out <input type="time" id="pickOut" aria-label="Check-out time for the selected employees"></label>
+      <button type="button" class="qbtn" id="pickApply" data-on-click="pickApply()" disabled><i class="ti ti-checks"></i> Apply to selected</button>
+      <button type="button" class="qbtn" data-on-click="pickSet(false)">Clear selection</button>
+    </div>
+
     {# Search #}
     <div class="search-wrap">
       <i class="ti ti-search"></i>
@@ -128,6 +167,7 @@
         <table>
           <thead>
             <tr>
+              <th class="pick-col"><input type="checkbox" id="pickAllBox" aria-label="Select every employee shown" data-on-change="pickSet(this.checked)"></th>
               <th>#</th>
               <th>Employee</th>
               <th>Department / Designation</th>
@@ -145,7 +185,8 @@
             {%- set cur_login = cur[1].strftime('%H:%M') if cur and cur[1] else (st if st else '') -%}
             {%- set cur_logout = cur[2].strftime('%H:%M') if cur and cur[2] else (et if et else '') -%}
             {%- set ms = month_summary.get(eid) -%}
-            <tr data-name="{{ ename|lower }}" data-id="{{ eid|lower }}" data-dept="{{ dept|lower }}" data-role="{{ role|lower }}">
+            <tr data-name="{{ ename|lower }}" data-id="{{ eid|lower }}" data-dept="{{ dept|lower }}" data-role="{{ role|lower }}" data-eid="{{ eid }}">
+              <td class="pick-col"><input type="checkbox" class="emp-pick" aria-label="Select {{ ename }}" data-on-change="pickChanged()"></td>
               <td class="u-c-94a3b8 u-fs-12">{{ loop.index }}</td>
               <td>
                 <div class="u-d-flex u-ai-center u-gap-10">
@@ -209,7 +250,12 @@
 
         <div class="form-footer">
           <div class="count" id="visibleCount">{{ employees|length }} employee(s) shown</div>
-          <button type="submit" class="btn-save"><i class="ti ti-device-floppy hz-ico" aria-hidden="true"></i> Save Attendance for {{ date_obj.strftime('%d %b %Y') }}</button>
+          <label class="range-line" for="date_to">
+            Also every working day up to
+            <input type="date" id="date_to" name="date_to" min="{{ date_str }}" max="{{ today.isoformat() }}"/>
+            <span class="range-hint">(optional &mdash; holidays and non-working days are skipped)</span>
+          </label>
+          <button type="submit" class="btn-save" id="saveBtn" data-label="Save Attendance for {{ date_obj.strftime('%d %b %Y') }}"><i class="ti ti-device-floppy hz-ico" aria-hidden="true"></i> <span id="saveLabel">Save Attendance for {{ date_obj.strftime('%d %b %Y') }}</span></button>
         </div>
       </div>
     </form>
@@ -241,6 +287,56 @@
       else if (v === 'Holiday' || v === 'Week Off') sel.classList.add('sel-holiday');
     }
 
+    // ── Select employees and change only them ──
+    function empPicks() { return Array.prototype.slice.call(document.querySelectorAll('.emp-pick')); }
+    function pickChanged() {
+      var picks = empPicks(), n = 0, shown = 0, shownPicked = 0;
+      picks.forEach(function (c) {
+        var row = c.closest('tr');
+        row.classList.toggle('picked', c.checked);
+        if (c.checked) n++;
+        if (row.style.display !== 'none') { shown++; if (c.checked) shownPicked++; }
+      });
+      document.getElementById('pickCount').textContent = n ? n + ' selected' : 'Tick employees to change only them';
+      document.getElementById('pickApply').disabled = !n;
+      var all = document.getElementById('pickAllBox');
+      all.checked = shown > 0 && shownPicked === shown;
+      all.indeterminate = shownPicked > 0 && shownPicked < shown;
+      var btn = document.getElementById('saveBtn');
+      document.getElementById('saveLabel').textContent = n ? 'Save ' + n + ' selected' : btn.dataset.label;
+    }
+    function pickSet(on) {
+      empPicks().forEach(function (c) {
+        if (!on || c.closest('tr').style.display !== 'none') c.checked = on;   // "all" means the ones shown
+      });
+      pickChanged();
+    }
+    function pickApply() {
+      var type = document.getElementById('pickType').value;
+      var tIn = document.getElementById('pickIn').value, tOut = document.getElementById('pickOut').value;
+      if (!type && !tIn && !tOut) {
+        window.alert('Nothing to apply: choose a status or a time first.');
+        return;
+      }
+      empPicks().forEach(function (c) {
+        if (!c.checked) return;
+        var row = c.closest('tr');
+        if (type) { var sel = row.querySelector('.att-select'); sel.value = type; styleSelect(sel); }
+        if (tIn) row.querySelector('input[name^="login_"]').value = tIn;
+        if (tOut) row.querySelector('input[name^="logout_"]').value = tOut;
+      });
+    }
+    // With employees selected, Save sends only their rows.
+    var bulkForm = document.getElementById('bulkForm');
+    if (bulkForm) bulkForm.addEventListener('submit', function () {
+      var picks = empPicks();
+      if (!picks.some(function (c) { return c.checked; })) return;
+      picks.forEach(function (c) {
+        if (c.checked) return;
+        c.closest('tr').querySelectorAll('select, input[type=time]').forEach(function (el) { el.disabled = true; });
+      });
+    });
+
     function markAll(val) {
       document.querySelectorAll('.att-select').forEach(function(sel) {
         if (sel.closest('tr').style.display === 'none') return;
@@ -259,6 +355,7 @@
         if (match) visible++;
       });
       document.getElementById('visibleCount').textContent = visible + ' employee(s) shown';
+      pickChanged();
     }
   </script>
 {% endblock %}

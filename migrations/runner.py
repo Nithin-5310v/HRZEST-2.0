@@ -19,7 +19,7 @@ import hashlib
 import os
 import pathlib
 
-from database import get_db_connection
+from database import get_db_connection, owner_privileges
 from extensions import app_log
 
 # Arbitrary, fixed key for pg_advisory_lock ("HRZM").
@@ -58,7 +58,17 @@ def _record_version(cur, version):
 def run_startup_migrations(init_master_db, init_db, run_all_tenant_migrations):
     """Returns True if this process ran the migrations, False if they were
     already current. Exceptions from the migrations propagate (wsgi.py logs
-    them) after the lock is released."""
+    them) after the lock is released.
+
+    Runs on the owner role (DB_OWNER_USER) when one is set: the gate itself
+    creates att_master.schema_migrations, which is DDL. On the runtime role
+    that failed with "permission denied for schema att_master", and every
+    boot skipped its migrations."""
+    with owner_privileges():
+        return _run_gated(init_master_db, init_db, run_all_tenant_migrations)
+
+
+def _run_gated(init_master_db, init_db, run_all_tenant_migrations):
     def _migrate():
         init_master_db()
         init_db()

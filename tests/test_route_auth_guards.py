@@ -19,6 +19,11 @@ ALLOWED_UNGUARDED = {
     "health.healthz": "load-balancer health check",
     "seo.robots_txt": "public",
     "seo.sitemap_xml": "public",
+    "seo.llms_txt": "public site summary for AI assistants",
+    "legal.privacy_policy": "public Privacy Policy",
+    "legal.terms_of_service": "public Terms of Service",
+    "legal.privacy_policy_alias": "redirect only",
+    "legal.terms_alias": "redirect only",
     "security_txt.well_known_security_txt": "RFC 9116 security.txt (public by definition)",
     "security_txt.legacy_security_txt": "redirect only",
     "security_txt.security_policy": "public vulnerability-disclosure policy page",
@@ -32,6 +37,7 @@ ALLOWED_UNGUARDED = {
     "core.security_lockout": "lockout notice page",
     "org.get_started_page": "public signup",
     "org.create_org_page": "public signup",
+    "org.create_org_old_address": "redirect only (old sign-up address)",
     "org.create_org": "public signup (rate-limited)",
     "org.create_org_verify_otp_page": "signup OTP step; application token checked",
     "org.create_org_verify_otp": "signup OTP step; application token checked",
@@ -58,6 +64,8 @@ ALLOWED_UNGUARDED = {
     "billing.create_order": "signup checkout; re-checks application status",
     "billing.verify_payment": "Razorpay signature verified",
     "webhooks.receive_webhook": "provider signature verified",
+    "firewall_ingest.report_events": "firewall agent HMAC verified (FIREWALL_AGENT_SECRET); 404 when unset",
+    "firewall_ingest.blocklist": "firewall agent HMAC verified (FIREWALL_AGENT_SECRET); 404 when unset",
     "oauth_signup.oauth_signup_start": "OAuth start",
     "oauth_signup.oauth_signup_callback": "OAuth callback; server-side state + PKCE",
     "oauth_signup.oauth_signup_verify_page": "signup OTP step; pending-signup token checked",
@@ -72,6 +80,7 @@ ALLOWED_UNGUARDED = {
     "auth.admin_login": "login",
     "auth.api_company_resolve": "company lookup for the app's sign-in (public, like each /<company>/login page)",
     "auth.mfa_verify": "login step 2; server-side challenge",
+    "auth.mfa_resend": "login step 2 resend; needs the pending server-side challenge",
     "auth.logout": "logout (POST + CSRF)",
     "auth.employee_logout": "logout (POST + CSRF)",
     "auth.forgot_password": "password reset request (also /admin_ and /employee_forgot_password; rate-limited)",
@@ -87,20 +96,23 @@ ALLOWED_UNGUARDED = {
     "core.api_employee_logout": "revokes the presented Bearer token",
     "core.mobile_bridge_login": "single-use, 5-minute, hashed bridge token minted only for MFA'd tokens",
     "platform_admin.platform_admin_login": "super-admin login",
+    "platform_admin.platform_admin_resend_code": "super-admin login code resend; needs the pending challenge",
     "platform_admin.platform_admin_logout": "logout (POST + CSRF)",
     "soc.login": ("SOC console login: emailed code (listed addresses only) -> password, set at the first "
                   "sign-in only when none exists (rate-limited, lockout)"),
+    "soc.login_passkey_options": ("SOC passkey sign-in: a single-use, 5-minute challenge in the session; names no "
+                                  "account (rate-limited, network guard)"),
+    "soc.login_passkey": ("SOC passkey sign-in: the passkey must verify (user verification required) and its "
+                          "account may sign in; failures count toward lockout (rate-limited, network guard)"),
     "soc.logout": "SOC console logout (POST + CSRF)",
-    "soc.asset": "SOC console assets; the login page's stylesheet is public, everything else needs a SOC session (checked inline)",
+    "soc.asset": ("SOC console assets; the login page's stylesheet and passkey-button script are public, "
+                  "everything else needs a SOC session (checked inline)"),
 
     # ── kiosk / WebAuthn (identity proven by QR signature, face or passkey) ──
     "attendance.attendance": "kiosk check-in; signed QR + server-decided factors",
     "attendance.api_attendance_challenge": (
         "kiosk liveness challenge; only redeemable together with that employee's face + "
         "signed QR; same-shape response, rate-limited"),
-    "employee_portal.api_employee_qr_face_checkin": (
-        "check-in; needs an employee session or a live app token (checked inline), "
-        "then signed QR + server-decided factors"),
     "employee_portal.api_employee_auth_config": "public: which check-in factors are enabled",
     "auth.webauthn_status": "public capability probe",
     "auth.webauthn_registration_options": "gated by _wa_authorize_enrollment",
@@ -111,15 +123,9 @@ ALLOWED_UNGUARDED = {
     "auth.webauthn_unenroll": "checks session inline",
     "auth.webauthn_register_kiosk": "requires prior kiosk face match + challenge",
 
-    # ── session OR Bearer, checked inline (session_account_ok / token lookup) ──
-    "auth.get_employee_webauthn_credential": "session (session_account_ok) or Bearer, ownership-checked",
-    "employee_portal.api_employee_portal": "session (session_account_ok) or employee Bearer",
-    "employees.generate_emp_id": "admin session + session_account_ok, JSON 401",
-    "attendance.api_breaks": "session or Bearer (resolve_bearer_identity_any)",
-    "ai_hrms.api_hr_helpdesk": "session (session_account_ok) or Bearer",
-    "ai_hrms.api_evaluate_interview": "resolve_admin_identity",
-    "ai_hrms.api_attrition_analytics": "resolve_admin_identity",
-    "email_blast.api_email_blast": "resolve_admin_identity",
+    # ── checks the session inline ──
+    # (Routes taking a session OR a Bearer token use
+    # utils.auth.session_or_bearer_required since security audit P2.)
     "core.session_risk_stream": "per-session kill-switch SSE stream",
 
     # ── redirects only ──

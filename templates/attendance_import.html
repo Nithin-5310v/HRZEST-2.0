@@ -1,0 +1,117 @@
+{% extends "admin_base.html" %}
+
+{% block title %}Import Attendance{% endblock %}
+
+{% block page_css %}
+  <style>
+    .page-header{margin-bottom:22px;display:flex;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;gap:12px}
+    .page-header h1{font-size:24px;font-weight:800;color:#1e293b}
+    .page-header p{font-size:15px;color:#64748b;margin-top:4px;max-width:760px}
+    .back-link{display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border:1.5px solid #dbeafe;border-radius:9px;background:#fff;color:#1e3a8a;font-size:14px;font-weight:700;text-decoration:none}
+    .imp-card{background:#fff;border:1px solid #dbeafe;border-radius:16px;padding:22px;margin-bottom:20px;max-width:980px}
+    .imp-step{display:flex;gap:14px;align-items:flex-start;padding:14px 0;border-bottom:1px solid #f1f5f9}
+    .imp-step:last-child{border-bottom:none}
+    .imp-num{flex:0 0 30px;height:30px;border-radius:50%;background:#1e3a8a;color:#fff;font-weight:800;display:flex;align-items:center;justify-content:center}
+    .imp-body{flex:1;min-width:0}
+    .imp-body h2{font-size:16px;font-weight:800;color:#1e293b;margin-bottom:6px}
+    .imp-body p{font-size:14px;color:#64748b;margin-bottom:10px}
+    .imp-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+    .imp-row input[type=month],.imp-row input[type=file]{padding:8px 12px;border:1.5px solid #dbeafe;border-radius:9px;font-size:15px;background:#f8fafc;color:#1e293b;max-width:100%}
+    .imp-btn{display:inline-flex;align-items:center;gap:6px;padding:8px 18px;border:none;border-radius:9px;background:#1e3a8a;color:#fff;font-size:14px;font-weight:700;cursor:pointer;text-decoration:none}
+    .imp-btn:hover{background:#1e40af}
+    .imp-btn.alt{background:#fff;color:#1e3a8a;border:1.5px solid #bfdbfe}
+    .imp-btn[disabled]{opacity:.5;cursor:not-allowed}
+    .codes{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+    .code{font-size:13px;padding:3px 9px;border-radius:999px;background:#eff6ff;color:#1e3a8a;font-weight:600}
+    .code b{font-weight:800}
+    .chk{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600;color:#334155;margin-top:10px}
+    .imp-error{background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;border-radius:10px;padding:10px 14px;font-size:14px;margin-top:12px}
+    .imp-warn{background:#fffbeb;border:1px solid #fde68a;color:#92400e;border-radius:10px;padding:10px 14px;font-size:14px;margin-top:12px}
+    .imp-ok{background:#f0fdf4;border:1px solid #bbf7d0;color:#15803d;border-radius:10px;padding:10px 14px;font-size:14px;margin-top:12px}
+    .imp-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-top:12px}
+    .imp-stat{background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px}
+    .imp-stat .n{font-size:20px;font-weight:800;color:#1e293b}
+    .imp-stat .l{font-size:12px;color:#64748b;text-transform:uppercase;letter-spacing:.4px;font-weight:700}
+    .imp-problems{margin-top:12px;max-height:280px;overflow:auto;font-size:14px;color:#b91c1c;padding-left:20px}
+    .imp-problems li{margin-bottom:4px}
+    body.dark-mode .page-header h1,body.dark-mode .imp-body h2{color:#cdd9e5}
+    body.dark-mode .page-header p,body.dark-mode .imp-body p{color:#768390}
+    body.dark-mode .imp-card,body.dark-mode .back-link,body.dark-mode .imp-btn.alt{background:#161b22;border-color:#30363d}
+    body.dark-mode .back-link,body.dark-mode .imp-btn.alt{color:#93c5fd}
+    body.dark-mode .imp-step{border-color:#30363d}
+    body.dark-mode .imp-row input{background:#0d1117;border-color:#30363d;color:#cdd9e5}
+    body.dark-mode .code{background:#0f1f3d;color:#93c5fd}
+    body.dark-mode .chk{color:#cdd9e5}
+    body.dark-mode .imp-stat{background:#0d1117;border-color:#30363d}
+    body.dark-mode .imp-stat .n{color:#cdd9e5}
+  </style>
+{% endblock %}
+
+{% block main %}
+  <div class="page-header">
+    <div>
+      <h1><i class="ti ti-file-spreadsheet hz-ico" aria-hidden="true"></i> Import Attendance from Excel</h1>
+      <p>Enter a whole month of attendance in Excel &mdash; one row per employee, one column per day &mdash; and upload it here.</p>
+    </div>
+    <a class="back-link" href="{{ tpath('/bulk_mark_attendance') }}"><i class="ti ti-arrow-left"></i> Mark Attendance</a>
+  </div>
+
+  <div class="imp-card" id="attImport" data-template-url="{{ tpath('/attendance/import/template') }}"
+       data-preview-url="{{ tpath('/api/attendance/import/preview') }}" data-import-url="{{ tpath('/api/attendance/import') }}">
+    <div class="imp-step">
+      <div class="imp-num">1</div>
+      <div class="imp-body">
+        <h2>Choose the month and download its sheet</h2>
+        <p>The sheet lists your active employees with the attendance already on file. Grey columns are non-working days, yellow ones holidays.</p>
+        <div class="imp-row">
+          <label for="impMonth" class="u-fw-700">Month</label>
+          <input type="month" id="impMonth" value="{{ month_value }}" max="{{ max_month }}" data-on-change="attImportMonth(this)"/>
+          <a class="imp-btn alt" id="impTemplate" href="{{ tpath('/attendance/import/template') }}?month={{ month_value }}">
+            <i class="ti ti-download"></i> Download the sheet
+          </a>
+        </div>
+      </div>
+    </div>
+    <div class="imp-step">
+      <div class="imp-num">2</div>
+      <div class="imp-body">
+        <h2>Fill in each day with a code</h2>
+        <div class="codes">
+          {% for code, name in codes.items() %}<span class="code"><b>{{ code }}</b> {{ name }}</span>{% endfor %}
+        </div>
+        <p class="u-mt-8">Leave a day blank to keep it as it is. Days in the future can only be LV, H or WO. LV is paid leave only with an approved leave request for that day, and H only for a holiday in Settings &rarr; Holidays.</p>
+      </div>
+    </div>
+    <div class="imp-step">
+      <div class="imp-num">3</div>
+      <div class="imp-body">
+        <h2>Upload, check and import</h2>
+        <div class="imp-row">
+          <input type="file" id="impFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                 aria-label="Attendance sheet (.xlsx)" data-on-change="attImportReset()"/>
+          <button type="button" class="imp-btn" id="impCheck" data-on-click="attImportCheck()"><i class="ti ti-search"></i> Check the file</button>
+          <button type="button" class="imp-btn" id="impGo" hidden data-on-click="attImportGo()"><i class="ti ti-upload"></i> Import</button>
+        </div>
+        <label class="chk"><input type="checkbox" id="impReplace" data-on-change="attImportReset()"/> Replace days that already have attendance</label>
+        <div class="imp-error" id="impError" hidden></div>
+        <div id="impPreview" hidden>
+          <div class="imp-warn" id="impWarn" hidden></div>
+          <div class="imp-stats">
+            <div class="imp-stat"><div class="n" id="impNew">0</div><div class="l">New days</div></div>
+            <div class="imp-stat"><div class="n" id="impReplaceN">0</div><div class="l">Replaced</div></div>
+            <div class="imp-stat"><div class="n" id="impKept">0</div><div class="l">Kept as on file</div></div>
+            <div class="imp-stat"><div class="n" id="impSame">0</div><div class="l">Already the same</div></div>
+            <div class="imp-stat"><div class="n" id="impEmp">0</div><div class="l">Employees</div></div>
+          </div>
+          <div class="imp-ok" id="impSummary"></div>
+          <ul class="imp-problems" id="impProblems"></ul>
+        </div>
+        <div class="imp-ok" id="impDone" hidden></div>
+      </div>
+    </div>
+  </div>
+{% endblock %}
+
+{% block scripts %}
+  <script src="{{ static_url('js/attendance-import.js') }}"></script>
+{% endblock %}

@@ -28,6 +28,7 @@ import openpyxl
 import pytest
 
 import blueprints.payroll as payroll
+from utils import payslip as payslip_doc
 from utils.salary_utils import apply_statutory_deductions
 
 PF_CFG = {"pf_employee_pct": 12.0, "pf_employer_pct": 12.0, "professional_tax": 200.0,
@@ -102,9 +103,11 @@ class TestTheCalculation:
         attendance = e["full_earn"] + e["late_earn"] + e["half_earn"]
         assert e["absent"] == 1 and e["late_days"] == 2 and e["half_days"] == 2
         assert e["pf"] == 1560.0          # 12% of min(basic 13,000, cap 15,000)
-        assert e["pt"] == 200.0
+        # PT by slab on the month's gross pay (2026-12-01): this month's pay is
+        # in the Rs.15,001-20,000 slab.
+        assert 15000 < e["earned"] <= 20000 and e["pt"] == 150.0
         assert e["tds"] == 0.0
-        assert e["net"] == round(attendance + 750 - 1560 - 200, 2)
+        assert e["net"] == round(attendance + 750 - 1560 - 150, 2)
 
     def test_deductions_never_exceed_earnings(self):
         e = apply_statutory_deductions({"spd": 1000, "full_earn": 1000, "late_earn": 0, "half_earn": 0,
@@ -130,8 +133,13 @@ class TestEveryViewShowsThatNet:
     def test_payslip_email(self, pay_month):
         emp, year, month = pay_month
         err, slip = payroll._payslip_email(emp, year, month)
+        # (email, subject, message, PDF, file name, payslip): the PDF is the
+        # payslip; the message states the same net pay.
+        email, _subject, message, pdf, name, model = slip
+        assert pdf.startswith(b"%PDF-") and name.endswith(".pdf")
+        assert model["net"] == _entry(emp, year, month)["net"]
+        assert payslip_doc.inr(model["net"]) in message
         assert err is None
-        assert _slip_net(slip[2]) == _entry(emp, year, month)["net"]
 
     def test_excel_export(self, pay_month):
         emp, year, month = pay_month

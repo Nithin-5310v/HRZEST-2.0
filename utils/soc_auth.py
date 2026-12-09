@@ -27,6 +27,9 @@ Controls
 * network allow-list (SOC_ALLOWED_CIDRS): other sources get a 404. Unset, the
   console is closed everywhere except APP_ENV=development
 * roles: viewer < analyst < admin, enforced per route
+* or a passkey instead of the code and password (utils/soc_passkeys.py): added by
+  the person from the console soon after signing in, user verification required,
+  and subject to the same list, active, lockout and network checks
 * every login, failure and action is written to the append-only soc_audit_log
 """
 import functools
@@ -507,6 +510,11 @@ def password_problem(password, email=""):
     email = normalize_email(email)
     if email and password.strip().lower() in (email, email.partition("@")[0]):
         return "Do not use your email address as your password."
+    # Same leaked-password check as every other account (utils/auth.py's
+    # check_new_password): HIBP range API, 5-char hash prefix, fails open.
+    from utils.pwned_passwords import is_pwned_password
+    if is_pwned_password(password):
+        return "This password has appeared in a known data breach. Choose a different one."
     return None
 
 
@@ -553,7 +561,7 @@ def reset_password(uid):
 
 # ── session ──────────────────────────────────────────────────────────
 _SESSION_KEYS = ("soc_uid", "soc_user", "soc_role", "soc_at", "soc_last", "soc_epoch", "soc_pending_email",
-                 "soc_pending_at", "soc_pw_uid", "soc_pw_at")
+                 "soc_pending_at", "soc_pw_uid", "soc_pw_at", "soc_pk_auth")
 
 
 def start_password_step(user):
@@ -591,9 +599,10 @@ def pending_email():
     return email
 
 
-def establish(user, ip):
+def establish(user, ip, how=None):
     """Promote a fully-verified user to a session. Starts a fresh session (and a
-    fresh CSRF token) so nothing from before login survives into it."""
+    fresh CSRF token) so nothing from before login survives into it. `how` goes
+    into the audit entry (e.g. "passkey:7"); the code and password say nothing."""
     session.clear()
     now = time.time()
     session["soc_uid"] = user["id"]
@@ -611,7 +620,7 @@ def establish(user, ip):
     with write_cursor("att_master") as cur:
         cur.execute("UPDATE soc_users SET failed_count=0, locked_until=NULL, last_login_at=NOW(), last_login_ip=%s "
                     "WHERE id=%s", (ip, user["id"]))
-    audit(user["username"], "login", ip=ip)
+    audit(user["username"], "login", detail=how, ip=ip)
     event("soc.login_success", "SOC console login", level="INFO", identifier=user["username"])
 
 
@@ -663,7 +672,8 @@ def _session_user():
         return None
     # Background polling (X-SOC-Poll) must not count as activity, or an unattended
     # open tab would keep the session alive forever and defeat the idle timeout.
-    if request.headers.get("X-SOC-Poll") != "1":
+    # The live feed is background too, and EventSource cannot send that header.
+    if request.headers.get("X-SOC-Poll") != "1" and request.path != "/socperson/api/stream":
         session["soc_last"] = now
     g._soc_user = user
     return user

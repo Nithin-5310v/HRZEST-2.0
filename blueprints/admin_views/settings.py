@@ -2,13 +2,14 @@
 """admin_views: settings page, rule/flag/company saves, Bearer-token settings API"""
 import datetime
 import utils.config as cfg
-from database import get_db_connection
+from database import get_db_connection, transaction
+from extensions import app_log
+from utils import employee_ids
 from flask import flash, g, jsonify, redirect, render_template, request, session
 from utils.attendance_utils import _td_to_time, standard_working_days_per_month
 from utils.auth import api_required, api_role_required, role_required
 from utils.helpers import (
     _upsert_co_feature,
-    _upsert_co_features,
     amount,
     app_gps_checkin_allowed,
     company_today,
@@ -19,6 +20,7 @@ from utils.helpers import (
     parse_finite_float,
     tpath,
 )
+from utils.data_cache import data_cache
 from utils.helpers.rbac import (
     RBAC_MODULES,
     VALID_BASE_TYPES,
@@ -206,6 +208,12 @@ def settings_page():
     # Feature flags -- per-company when active, global otherwise
     _active_cid_settings = session.get("active_company_id")
     fr = get_co_features(_active_cid_settings)
+    # Payroll rules (deduction %, grace, shift times, holiday/leave pay) are
+    # company-wide: payroll, attendance and payslips read them only from
+    # company_settings (utils/config.py salary_rules()/shift_rules()), so the
+    # page shows that row even while one company is selected -- what the
+    # admin sees is what is deducted.
+    pr = get_co_features(None)
     cursor.execute(
         "SELECT COALESCE(working_days,'Mon,Tue,Wed,Thu,Fri'), COALESCE(company_name,''), "
         "COALESCE(timezone,'Asia/Kolkata'), office_lat, office_lon FROM company_settings LIMIT 1")
@@ -231,18 +239,19 @@ def settings_page():
         "standard_working_days": standard_working_days_per_month(),
         "company_name": _gset[1] if _gset else "",
         "timezone": _gset[2] if _gset else "Asia/Kolkata",
-        # salary rules from company features
-        "late_deduction_pct": fr["late_deduction_pct"],
-        "half_day_deduction_pct": fr["half_day_deduction_pct"],
-        "grace_minutes": fr["grace_minutes"],
-        "holiday_pay": fr["holiday_pay"],
-        "leave_pay": fr["leave_pay"],
-        "shift_start": fr["shift_start"],
-        "shift_half": fr["shift_half"],
-        "shift_end": fr["shift_end"],
+        # payroll rules: company-wide (pr, above)
+        "late_deduction_pct": pr["late_deduction_pct"],
+        "half_day_deduction_pct": pr["half_day_deduction_pct"],
+        "grace_minutes": pr["grace_minutes"],
+        "holiday_pay": pr["holiday_pay"],
+        "leave_pay": pr["leave_pay"],
+        "shift_start": pr["shift_start"],
+        "shift_half": pr["shift_half"],
+        "shift_end": pr["shift_end"],
+        "early_logout_hourly": cfg.early_logout_rule().enabled,
     }
 
-    # Resolve salary/shift display values: company-specific overrides global
+    # The default shift shown under Payroll Rules: company-wide, like payroll (pr)
     def _td_str(v):
         if v is None:
             return None
@@ -256,9 +265,9 @@ def settings_page():
         return str(v)[:5]
 
     _default_shift = cfg.shift_rules()
-    _co_shift_start = _td_str(fr.get("shift_start")) or _default_shift.start.strftime("%H:%M")
-    _co_shift_half = _td_str(fr.get("shift_half")) or _default_shift.half.strftime("%H:%M")
-    _co_shift_end = _td_str(fr.get("shift_end")) or _default_shift.end.strftime("%H:%M")
+    _co_shift_start = _td_str(pr.get("shift_start")) or _default_shift.start.strftime("%H:%M")
+    _co_shift_half = _td_str(pr.get("shift_half")) or _default_shift.half.strftime("%H:%M")
+    _co_shift_end = _td_str(pr.get("shift_end")) or _default_shift.end.strftime("%H:%M")
 
     cursor.execute(
         "SELECT r.id, r.year, r.month, r.status, r.total_amount, r.employee_count, "
@@ -354,11 +363,13 @@ def settings_page():
                            now_year=company_today().year,
                            default_onboarding_tpl=default_onboarding_tpl,
                            onboarding_templates=onboarding_templates,
-                           late_deduction_pct=round(fr["late_deduction_pct"], 1),
-                           half_day_deduction_pct=round(fr["half_day_deduction_pct"], 1),
-                           grace_minutes=fr["grace_minutes"],
-                           holiday_pay=fr["holiday_pay"],
-                           leave_pay=fr["leave_pay"],
+                           late_deduction_pct=round(pr["late_deduction_pct"], 1),
+                           half_day_deduction_pct=round(pr["half_day_deduction_pct"], 1),
+                           half_day_min_hours=cfg.half_day_min_minutes() / 60,
+                           early_logout_hourly=cfg.early_logout_rule().enabled,
+                           grace_minutes=pr["grace_minutes"],
+                           holiday_pay=pr["holiday_pay"],
+                           leave_pay=pr["leave_pay"],
                            auth_config={
                                "face_enabled": fr["face_auth_enabled"],
                                "qr_enabled": fr["qr_enabled"],
@@ -387,6 +398,23 @@ def save_default_onboarding_template():
     return redirect(tpath("/onboarding?tab=templates"))
 
 
+def _save_early_logout_switch(cursor, value):
+    """Settings -> Payroll Rules -> Early Logout (utils/config.py's
+    early_logout_rule). Not sent (an app or page from before the switch)
+    leaves it as it is. Switching it on starts it from the 1st of this
+    month, so a month already paid keeps its pay."""
+    if value is None:
+        return
+    on = str(value).strip().lower() in ("1", "true", "on", "yes")
+    if on:
+        cursor.execute(
+            "UPDATE company_settings SET early_logout_from = CASE WHEN COALESCE(early_logout_hourly, 0) = 1 "
+            "THEN early_logout_from ELSE %s END, early_logout_hourly = 1",
+            (company_today().replace(day=1),))
+    else:
+        cursor.execute("UPDATE company_settings SET early_logout_hourly = 0")
+
+
 @admin_views_bp.route("/save_salary_rules", methods=["POST"])
 @role_required("admin")
 def save_salary_rules():
@@ -394,6 +422,8 @@ def save_salary_rules():
         # parse_finite_float: a "nan" here used to be clamped to 100% (QA SEC-13).
         late_pct = max(0.0, min(100.0, parse_finite_float(request.form.get("late_deduction_pct", 10))))
         half_pct = max(0.0, min(100.0, parse_finite_float(request.form.get("half_day_deduction_pct", 50))))
+        half_min_h = max(0.5, min(8.0, parse_finite_float(
+            request.form.get("half_day_min_hours", cfg.DEFAULT_HALF_DAY_MIN_HOURS))))
         grace_min = max(0, min(120, int(request.form.get("grace_minutes", 15))))
     except (ValueError, TypeError):
         flash("Invalid values.", "error")
@@ -409,10 +439,7 @@ def save_salary_rules():
     shift_end_raw = request.form.get("shift_end", "").strip()
     # Working Days lives here (Payroll Rules), not Company Profile, since it's
     # what actually drives payroll/attendance day-counting -- see
-    # utils/attendance_utils.py's company_working_weekdays(). It's a plain
-    # company_settings column, not one of the active_cid multi-company
-    # features _upsert_co_features manages, so it's updated directly in both
-    # branches below.
+    # utils/attendance_utils.py's company_working_weekdays().
     _VALID_DAYS = {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"}
     w_days_raw = request.form.getlist("working_days")
     w_days_set = set(w_days_raw)
@@ -420,38 +447,26 @@ def save_salary_rules():
         flash("Invalid working days selected.", "error")
         return redirect(tpath("/settings?tab=payroll"))
     w_days = ",".join(d for d in w_days_raw if d in _VALID_DAYS) or "Mon,Tue,Wed,Thu,Fri"
-    active_cid = session.get("active_company_id")
-    if active_cid:
-        _fields = {
-            "late_deduction_pct": late_pct, "half_day_deduction_pct": half_pct,
-            "grace_minutes": grace_min, "holiday_pay": holiday_pay, "leave_pay": leave_pay,
-        }
-        if shift_start_raw and shift_half_raw and shift_end_raw:
-            _fields.update({"shift_start": shift_start_raw, "shift_half": shift_half_raw,
-                            "shift_end": shift_end_raw})
-        _upsert_co_features(active_cid, _fields)
-        db = get_db_connection()
-        cursor = db.cursor(buffered=True)
-        cursor.execute("UPDATE company_settings SET working_days=%s", (w_days,))
-        db.commit()
-        cursor.close()
-        db.close()
-    else:
-        db = get_db_connection()
-        cursor = db.cursor(buffered=True)
+    # Always company_settings: payroll, attendance and payslips read the rules
+    # only there (utils/config.py). With a company selected this used to save
+    # to company_feature_settings instead, which nothing but this page read, so
+    # Settings showed one percentage while payroll deducted another.
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    cursor.execute(
+        "UPDATE company_settings SET late_deduction_pct=%s, half_day_deduction_pct=%s, "
+        "grace_minutes=%s, holiday_pay=%s, leave_pay=%s, working_days=%s, half_day_min_hours=%s",
+        (late_pct, half_pct, grace_min, holiday_pay, leave_pay, w_days, half_min_h)
+    )
+    if shift_start_raw and shift_half_raw and shift_end_raw:
         cursor.execute(
-            "UPDATE company_settings SET late_deduction_pct=%s, half_day_deduction_pct=%s, "
-            "grace_minutes=%s, holiday_pay=%s, leave_pay=%s, working_days=%s",
-            (late_pct, half_pct, grace_min, holiday_pay, leave_pay, w_days)
+            "UPDATE company_settings SET shift_start=%s, shift_half=%s, shift_end=%s",
+            (shift_start_raw, shift_half_raw, shift_end_raw)
         )
-        if shift_start_raw and shift_half_raw and shift_end_raw:
-            cursor.execute(
-                "UPDATE company_settings SET shift_start=%s, shift_half=%s, shift_end=%s",
-                (shift_start_raw, shift_half_raw, shift_end_raw)
-            )
-        db.commit()
-        cursor.close()
-        db.close()
+    _save_early_logout_switch(cursor, request.form.get("early_logout_hourly"))
+    db.commit()
+    cursor.close()
+    db.close()
     invalidate_settings_cache()
     flash("Salary rules saved.", "success")
     return redirect(tpath("/settings?tab=payroll"))
@@ -513,17 +528,44 @@ def toggle_fingerprint():
     return redirect(tpath("/settings?tab=attendance"))
 
 
+def _save_with_code(code, sql, params):
+    """Run the company_settings UPDATE that sets company_code and, when the
+    code changes, renumber the employees whose ID is the old code plus a
+    number (utils/employee_ids.py) -- one transaction. -> (renames, message
+    to add for the admin). Raises ValueError (a bad code) or
+    employee_ids.EmployeeIdClash, as "Type: reason"; nothing is saved then."""
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    try:
+        with transaction(db):
+            old = employee_ids.current_code(cursor)
+            if code != old:
+                employee_ids.clean_code(code)
+            renames = employee_ids.plan_code_change(cursor, old, code)
+            cursor.execute(sql, params)
+            employee_ids.rename_employees(cursor, renames)
+        emailed = employee_ids.after_rename(cursor, renames, old, code)
+        return renames, employee_ids.renamed_message(renames, emailed)
+    finally:
+        cursor.close()
+        db.close()
+
+
 @admin_views_bp.route("/save_company_code", methods=["POST"])
 @role_required("admin")
 def save_company_code():
     code = request.form.get("company_code", "").strip().upper()[:10]
-    db = get_db_connection()
-    cursor = db.cursor(buffered=True)
-    cursor.execute("UPDATE company_settings SET company_code=%s", (code,))
-    db.commit()
-    cursor.close()
-    db.close()
-    flash(f"Company code set to '{code}'.", "success")
+    try:
+        _renames, note = _save_with_code(code, "UPDATE company_settings SET company_code=%s", (code,))
+    except (ValueError, employee_ids.EmployeeIdClash) as exc:
+        flash(f"Company code not changed. {exc}", "error")
+        return redirect(tpath("/settings?tab=company"))
+    except Exception:
+        app_log.error("company code save failed", exc_info=True)
+        flash("Company code not changed. Save failed: nothing was changed. Please try again.", "error")
+        return redirect(tpath("/settings?tab=company"))
+    invalidate_settings_cache()
+    flash(f"Company code set to '{code}'.{note}", "success")
     return redirect(tpath("/settings?tab=company"))
 
 
@@ -544,17 +586,19 @@ def save_company_info():
         flash("Invalid working days selected.", "danger")
         return redirect(tpath("/settings?tab=company"))
     w_days = ",".join(d for d in w_days_raw if d in _VALID_DAYS)
-    db = get_db_connection()
-    cursor = db.cursor(buffered=True)
-    cursor.execute(
-        "UPDATE company_settings SET company_name=%s, company_code=%s, timezone=%s, working_days=%s",
-        (name, code, timezone, w_days or "Mon,Tue,Wed,Thu,Fri")
-    )
-    db.commit()
-    cursor.close()
-    db.close()
+    try:
+        _renames, note = _save_with_code(
+            code, "UPDATE company_settings SET company_name=%s, company_code=%s, timezone=%s, working_days=%s",
+            (name, code, timezone, w_days or "Mon,Tue,Wed,Thu,Fri"))
+    except (ValueError, employee_ids.EmployeeIdClash) as exc:
+        flash(f"Company info not saved. {exc}", "error")
+        return redirect(tpath("/settings?tab=company"))
+    except Exception:
+        app_log.error("company code save failed", exc_info=True)
+        flash("Company info not saved. Save failed: nothing was changed. Please try again.", "error")
+        return redirect(tpath("/settings?tab=company"))
     invalidate_settings_cache()
-    flash("Company info saved.", "success")
+    flash("Company info saved." + note, "success")
     return redirect(tpath("/settings?tab=company"))
 
 
@@ -661,6 +705,7 @@ def save_geo_radius():
 
 @admin_views_bp.route("/api/settings", methods=["GET"])
 @api_required
+@data_cache("admin_views")
 def api_settings_get():
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
@@ -697,18 +742,18 @@ def api_settings_save_company():
     if w_days_set and not w_days_set.issubset(_VALID_DAYS):
         return jsonify({"ok": False, "msg": "Invalid working days selected."}), 400
     w_days = ",".join(d for d in w_days_raw if d in _VALID_DAYS)
-
-    db = get_db_connection()
-    cursor = db.cursor(buffered=True)
-    cursor.execute(
-        "UPDATE company_settings SET company_name=%s, company_code=%s, timezone=%s, working_days=%s",
-        (name, code, timezone, w_days or "Mon,Tue,Wed,Thu,Fri")
-    )
-    db.commit()
-    cursor.close()
-    db.close()
+    try:
+        renames, note = _save_with_code(
+            code, "UPDATE company_settings SET company_name=%s, company_code=%s, timezone=%s, working_days=%s",
+            (name, code, timezone, w_days or "Mon,Tue,Wed,Thu,Fri"))
+    except (ValueError, employee_ids.EmployeeIdClash) as exc:
+        return jsonify({"ok": False, "msg": str(exc)}), 400
+    except Exception:
+        app_log.error("api_settings_save_company failed", exc_info=True)
+        return jsonify({"ok": False, "msg": "Save failed: nothing was changed. Please try again."}), 500
     invalidate_settings_cache()
-    return jsonify({"ok": True, "msg": "Company info saved."})
+    return jsonify({"ok": True, "msg": "Company info saved." + note,
+                    "renamed": [{"old": o, "new": n} for o, n in renames]})
 
 
 @admin_views_bp.route("/api/settings/geo_radius", methods=["POST"])
@@ -776,10 +821,12 @@ def api_settings_save_salary_rules():
     data = request.get_json(silent=True) or {}
     try:
         late_pct = max(0.0, min(100.0, float(data.get("late_deduction_pct", 10))))
-        half_pct = max(0.0, min(100.0, float(data.get("half_day_deduction_pct", 50))))
+        half_pct = max(0.0, min(100.0, parse_finite_float(data.get("half_day_deduction_pct", 50))))
+        half_min_h = max(0.5, min(8.0, parse_finite_float(
+            data.get("half_day_min_hours", cfg.DEFAULT_HALF_DAY_MIN_HOURS))))
         grace_min = max(0, min(120, int(data.get("grace_minutes", 15))))
     except (ValueError, TypeError):
-        return jsonify({"ok": False, "msg": "Invalid values."}), 400
+        return jsonify({"ok": False, "msg": "Validation error: the salary rule values are not valid numbers."}), 400
     holiday_pay = data.get("holiday_pay", "paid")
     leave_pay = data.get("leave_pay", "exclude")
     if holiday_pay not in ("paid", "unpaid"):
@@ -791,9 +838,12 @@ def api_settings_save_salary_rules():
     cursor = db.cursor(buffered=True)
     cursor.execute(
         "UPDATE company_settings SET late_deduction_pct=%s, half_day_deduction_pct=%s, "
-        "grace_minutes=%s, holiday_pay=%s, leave_pay=%s",
-        (late_pct, half_pct, grace_min, holiday_pay, leave_pay)
+        "grace_minutes=%s, holiday_pay=%s, leave_pay=%s, half_day_min_hours=%s",
+        (late_pct, half_pct, grace_min, holiday_pay, leave_pay, half_min_h)
     )
+    if "early_logout_hourly" in data:
+        _save_early_logout_switch(cursor, "1" if data.get("early_logout_hourly") in (True, 1, "1", "true", "on")
+                                  else "0")
     db.commit()
     cursor.close()
     db.close()

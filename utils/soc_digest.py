@@ -86,13 +86,12 @@ def build(hours=24):
     ov = soc_queries.overview(hours)
     totals = soc_queries.event_totals(hours)
     rules = {}
-    for e in soc_queries.detections(hours)["events"]:
-        rule = e["event_type"].split(".", 1)[-1]
+    for rule, n in soc_queries.detection_counts(hours).items():
         label = tax.DETECTIONS.get(rule, (rule,))[0]
-        rules[label] = rules.get(label, 0) + 1
+        rules[label] = rules.get(label, 0) + n
     pending = soc_ban_review.list_reviews("pending")
     now = soc_queries.pulse()["now"]
-    oldest = min((r["first_seen"] for r in pending["reviews"] if r.get("first_seen")), default=None)
+    oldest = pending.get("oldest_pending")
     return {
         "hours": hours, "now": now, "threat": ov["threat"], "kpi": ov["kpi"],
         "previous_events": totals["previous"],
@@ -139,7 +138,9 @@ def _para(text, color="#94a3b8"):
 def render(d, url=None):
     """-> (subject, html). Every value is escaped."""
     k, level = d["kpi"], d["threat"]["level"]
-    alerts = (k.get("critical") or 0) + (k.get("error") or 0)
+    # The console's own alert count: ERROR/CRITICAL events and every detection,
+    # including the rules that fire at WARNING (mass export, payroll off hours...).
+    alerts = k.get("alerts") if k.get("alerts") is not None else (k.get("critical") or 0) + (k.get("error") or 0)
     subject = (f"SOC daily summary: threat {level}, {alerts} alert(s), "
                f"{d['pending']} awaiting ban review")
 

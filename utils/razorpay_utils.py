@@ -281,7 +281,7 @@ def update_subscription_quantity(subscription_id: str, quantity: int):
     is replaced. Returns (ok, error)."""
     path = f"/subscriptions/{subscription_id}"
     body = {"quantity": max(1, quantity), "schedule_change_at": "cycle_end"}
-    data, error = _request(path, body, method="PATCH")
+    _data, error = _request(path, body, method="PATCH")
     if error and "payment mode is" not in error.lower():
         # Most likely an earlier scheduled change in the way: drop it and
         # schedule this one instead. ("... when payment mode is UPI /
@@ -289,7 +289,7 @@ def update_subscription_quantity(subscription_id: str, quantity: int):
         # sets Auto-Debit up again instead.)
         _, cancel_error = _request(f"{path}/cancel_scheduled_changes")
         if not cancel_error:
-            data, error = _request(path, body, method="PATCH")
+            _data, error = _request(path, body, method="PATCH")
     if error:
         return False, error
     return True, None
@@ -319,7 +319,7 @@ def list_subscription_invoices(subscription_id: str, count: int = 5):
 
 def cancel_subscription(subscription_id: str, cancel_at_cycle_end: bool = False):
     """POST /v1/subscriptions/{id}/cancel. Returns (ok, error)."""
-    data, error = _request(f"/subscriptions/{subscription_id}/cancel", {
+    _data, error = _request(f"/subscriptions/{subscription_id}/cancel", {
         "cancel_at_cycle_end": 1 if cancel_at_cycle_end else 0,
     })
     if error:

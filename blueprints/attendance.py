@@ -15,28 +15,32 @@ from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from flask import (
     Blueprint, request, session, redirect, jsonify, render_template, flash, g,
 )
+from utils.csv_export import spreadsheet_safe
 from extensions import limiter, app_log, log_security_event
 from database import get_db_connection
 from utils.auth import (
-    admin_required, api_required, api_role_required, resolve_bearer_identity_any, HR_ROLE, require_access,
-    role_required,
+    admin_required, api_required, api_role_required, session_or_bearer_required, HR_ROLE, require_access,
+    api_require_access, role_required,
 )
 from utils.helpers import (
     tpath, get_auth_config, allowed_checkin_combos, get_company_settings, _safe_redirect, _safe_referrer_redirect,
     co_scope_column, hr_scope_column, hr_scope_denied, decrypt_pii, get_pending_action_counts,
-    company_today, company_now, invalidate_settings_cache, int_param,
+    company_today, company_now, invalidate_settings_cache, int_param, audit_read, _audit, own_record_denied,
 )
 from utils.email_utils import get_email_config, send_email_smtp
 from utils.attendance_utils import (
-    classify_by_worked_minutes, classify_login, classify_logout, detect_overtime, get_working_days,
+    classify_login, detect_overtime, get_working_days,
     fetch_holidays_set, get_employee_shift, _td_to_time, infer_type_legacy,
     is_within_range, is_within_office_range, is_company_working_day,
     check_attendance_lockout, record_attendance_failure, clear_attendance_lockout,
-    geofence_check_error, compute_session_worked_minutes, fetch_employee_work_location,
+    geofence_check_error, fetch_employee_work_location,
 )
 from utils.face_utils import face_recognition, _face_recognition_available, _get_known_face_encoding
 from utils.webauthn_utils import _wa_fingerprint_recently_verified
 from utils import punch_integrity as pi
+from utils import workday
+import utils.config as cfg_rules
+from utils.data_cache import data_cache
 
 attendance_bp = Blueprint("attendance", __name__)
 
@@ -86,11 +90,14 @@ def today_absent():
     _co, _co_args = co_scope_column(active_cid, alias="e")
     _hr, _hr_args = hr_scope_column(alias="e")
     _args = (today,) + _co_args + _hr_args
+    # Everyone without a check-in today -- the dashboard's Absent card is
+    # total - present, so a day row with no check-in (approved leave, a
+    # half-day leave) is listed here too, with its day type.
     cursor.execute(f"""
-        SELECT e.employee_id, e.name, e.role
+        SELECT e.employee_id, e.name, e.role, a.attendance_type
         FROM employees e
         LEFT JOIN attendance a ON e.employee_id = a.employee_id AND a.date = %s
-        WHERE a.employee_id IS NULL {_co} {_hr}
+        WHERE a.login_time IS NULL {_co} {_hr}
         ORDER BY e.name
     """, _args)  # nosec B608
     rows = cursor.fetchall()
@@ -133,19 +140,21 @@ def today_late():
 
 @attendance_bp.route("/shifts", methods=["GET"])
 @admin_required
+@require_access("attendance")
 def shifts():
     return redirect(tpath("/settings?tab=shifts"))
 
 
 @attendance_bp.route("/add_shift", methods=["POST"])
 @admin_required
+@require_access("attendance", "edit")
 def add_shift():
     name = (request.form.get("shift_name") or request.form.get("name", "")).strip()
     start = request.form.get("start_time", "").strip()
     half = request.form.get("half_time", "").strip()
     end = request.form.get("end_time", "").strip()
-    dest = request.form.get("redirect") or (
-        "/settings?tab=shifts" if request.form.get("redirect_to") == "settings" else "/settings?tab=shifts")
+    # Relative, same-site paths only (open-redirect guard; security review 2026-11-20).
+    dest = _safe_redirect(request.form.get("redirect") or "", "/settings?tab=shifts")
     cid_raw = request.form.get("company_id", "").strip()
     company_id = int(cid_raw) if cid_raw.isdigit() else None
     if not all([name, start, half, end]):
@@ -176,6 +185,7 @@ def add_shift():
 
 @attendance_bp.route("/delete_shift/<int:sid>", methods=["POST"])
 @admin_required
+@require_access("attendance", "edit")
 def delete_shift(sid):
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
@@ -185,18 +195,19 @@ def delete_shift(sid):
     db.commit()
     cursor.close()
     db.close()
-    dest = request.form.get("redirect") or "/settings?tab=shifts"
+    dest = _safe_redirect(request.form.get("redirect") or "", "/settings?tab=shifts")
     return redirect(dest)
 
 
 @attendance_bp.route("/edit_shift/<int:sid>", methods=["POST"])
 @admin_required
+@require_access("attendance", "edit")
 def edit_shift(sid):
     name = (request.form.get("shift_name") or request.form.get("name", "")).strip()
     start = request.form.get("start_time", "").strip()
     half = request.form.get("half_time", "").strip()
     end = request.form.get("end_time", "").strip()
-    dest = request.form.get("redirect") or "/settings?tab=shifts"
+    dest = _safe_redirect(request.form.get("redirect") or "", "/settings?tab=shifts")
     if not all([name, start, half, end]):
         return redirect(dest)
     db = get_db_connection()
@@ -213,11 +224,12 @@ def edit_shift(sid):
 
 @attendance_bp.route("/bulk_assign_shift", methods=["POST"])
 @admin_required
+@require_access("attendance", "edit")
 def bulk_assign_shift():
     shift_id = request.form.get("shift_id", "").strip()
     emp_ids = request.form.getlist("emp_ids")
     dept_filter = request.form.get("dept_filter", "").strip()
-    dest = request.form.get("redirect") or "/employees?tab=schedule"
+    dest = _safe_redirect(request.form.get("redirect") or "", "/employees?tab=schedule")
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
     if emp_ids:
@@ -240,6 +252,7 @@ def bulk_assign_shift():
 
 @attendance_bp.route("/update_default_shift", methods=["POST"])
 @admin_required
+@require_access("attendance", "edit")
 def update_default_shift():
     start = request.form.get("shift_start", "").strip()
     half = request.form.get("shift_half", "").strip()
@@ -261,6 +274,7 @@ def update_default_shift():
 
 @attendance_bp.route("/assign_shift", methods=["POST"])
 @admin_required
+@require_access("attendance", "edit")
 def assign_shift():
     emp_id = request.form.get("emp_id", "").strip()
     shift_id = request.form.get("shift_id", "").strip()
@@ -278,16 +292,13 @@ def assign_shift():
 
 @attendance_bp.route("/api/breaks")
 @limiter.limit("30 per minute")
+@session_or_bearer_required()
+@data_cache("attendance")
 def api_breaks():
-    # Was checking only that an Authorization header starts with "Bearer "
-    # -- never looked the token up against api_tokens at all, so literally
-    # any string ("Bearer x") passed for an unauthenticated caller. Now
-    # shares the same real token lookup blueprints/ai_hrms.py's helpdesk
-    # route uses (identity for either an employee or admin token, expiry
-    # checked) instead of a session cookie OR a merely-shaped header.
-    if not (session.get("admin_logged_in") or session.get("employee_id")
-            or resolve_bearer_identity_any()):
-        return jsonify({"ok": False, "msg": "Unauthorized"}), 401
+    # Any signed-in admin or employee, on the web (session) or in the app
+    # (Bearer). This used to check auth inline: first any string after
+    # "Bearer " passed, then any open session did, skipping the kill switch
+    # and the account-still-active check (security audit P2, 2026-11-20).
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
     cursor.execute("SELECT id, break_name, break_time, duration_minutes FROM break_config WHERE is_active=1 ORDER BY break_time")
@@ -315,12 +326,14 @@ def api_breaks():
 
 @attendance_bp.route("/break_config")
 @admin_required
+@require_access("attendance")
 def view_break_config():
     return redirect(tpath("/settings?tab=shifts"))
 
 
 @attendance_bp.route("/add_break", methods=["POST"])
 @admin_required
+@require_access("attendance", "edit")
 def add_break():
     name = request.form.get("break_name", "").strip()
     btime = request.form.get("break_time", "").strip()
@@ -353,6 +366,7 @@ def add_break():
 
 @attendance_bp.route("/update_break/<int:bid>", methods=["POST"])
 @admin_required
+@require_access("attendance", "edit")
 def update_break(bid):
     name = request.form.get("break_name", "").strip()
     btime = request.form.get("break_time", "").strip()
@@ -385,8 +399,9 @@ def update_break(bid):
 
 @attendance_bp.route("/delete_break/<int:bid>", methods=["POST"])
 @admin_required
+@require_access("attendance", "edit")
 def delete_break(bid):
-    dest = request.form.get("redirect") or "/employees?tab=schedule"
+    dest = _safe_redirect(request.form.get("redirect") or "", "/employees?tab=schedule")
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
     cursor.execute("DELETE FROM break_config WHERE id=%s", (bid,))
@@ -486,11 +501,13 @@ def monthly_report():
                            months=months, years=years,
                            holiday_count=len(holidays),
                            total_working=len([d for d in working_days if d <= today and d not in holidays]),
+                           half_min_hours="%g" % (cfg_rules.half_day_min_minutes() / 60),
                            )
 
 
 @attendance_bp.route("/employee_attendance_detail/<emp_id>/<int:year>/<int:month>")
 @admin_required
+@require_access("attendance")
 def employee_attendance_detail(emp_id, year, month):
     if hr_scope_denied(emp_id):
         return "Employee not found", 404
@@ -550,7 +567,7 @@ def employee_attendance_detail(emp_id, year, month):
         row = att_map.get(date)
 
         if row:
-            _, login_t, logout_t, status, logout_status, att_type = row
+            _, login_t, logout_t, status, _logout_status, att_type = row
             final = att_type if att_type else infer_type_legacy(status, login_t, logout_t)
             login_str = _td_to_time(login_t).strftime("%I:%M %p") if login_t else "--"
             logout_str = _td_to_time(logout_t).strftime("%I:%M %p") if logout_t else "--"
@@ -604,6 +621,7 @@ def employee_attendance_detail(emp_id, year, month):
 
 @attendance_bp.route("/correct_attendance", methods=["POST"])
 @admin_required
+@require_access("attendance", "edit")
 def correct_attendance():
     emp_id = request.form.get("emp_id", "").strip()
     date_str = request.form.get("date", "").strip()
@@ -616,6 +634,19 @@ def correct_attendance():
 
     if not emp_id or not date_str or not att_type:
         flash("Missing required fields.", "error")
+        back = _safe_referrer_redirect(request.referrer or "", "/monthly_report")  # same-site only
+        return redirect(back)
+    if att_type not in MANUAL_ATTENDANCE_TYPES:
+        flash("Unknown attendance type.", "error")
+        back = _safe_referrer_redirect(request.referrer or "", "/monthly_report")  # same-site only
+        return redirect(back)
+    # Attendance decides pay: nobody below the owner corrects their own
+    # (security review 2026-11-20; hr_scope_denied lets a role-holder reach
+    # their own record by design, which made self-correction possible).
+    if session.get("admin_role") not in ("admin", "superadmin") and emp_id == session.get("admin_username"):
+        log_security_event("access.denied", "Role-holder tried to correct their own attendance",
+                           level="WARNING", identifier=emp_id)
+        flash("You can't correct your own attendance. Ask the Administrator.", "error")
         back = _safe_referrer_redirect(request.referrer or "", "/monthly_report")  # same-site only
         return redirect(back)
 
@@ -662,13 +693,102 @@ def correct_attendance():
     # utils/attendance_utils.py's failed-check-in lockout -- no separate
     # unlock UI needed.
     clear_attendance_lockout(emp_id, date_obj, session.get("admin_username"))
+    # A check-out time typed in by hand counts for overtime too.
+    if logout_time:
+        detect_overtime(emp_id, date_obj, logout_time)
 
     flash(f"Attendance updated for {date_obj.strftime('%d %b %Y')}.", "success")
     return redirect(tpath(f"/employee_attendance_detail/{emp_id}/{year}/{month}"))
 
 
+CORRECT_MANY_MAX_DAYS = 62
+
+
+@attendance_bp.route("/correct_attendance_bulk", methods=["POST"])
+@admin_required
+@require_access("attendance", "edit")
+def correct_attendance_bulk():
+    """Correct several of one employee's days at once (owner's request,
+    2026-12-02): the days ticked on their month page all get the same
+    attendance type, and the check-in / check-out times when given. A day
+    with no working hours (absent, leave, holiday, week off) has its times
+    cleared; a working day keeps the times on file unless new ones are
+    given. Same rules as correcting one day (correct_attendance)."""
+    emp_id = request.form.get("emp_id", "").strip()
+    att_type = request.form.get("attendance_type", "").strip()
+    year = int_param(request.form.get("year") or company_today().year)
+    month = int_param(request.form.get("month") or company_today().month)
+    back = redirect(tpath(f"/employee_attendance_detail/{emp_id}/{year}/{month}")) if emp_id else \
+        redirect(tpath("/monthly_report"))
+    if att_type not in MANUAL_ATTENDANCE_TYPES:
+        flash("Attendance not changed. Choose the type: pick what the selected days should be.", "error")
+        return back
+    if session.get("admin_role") not in ("admin", "superadmin") and emp_id == session.get("admin_username"):
+        log_security_event("access.denied", "Role-holder tried to correct their own attendance",
+                           level="WARNING", identifier=emp_id)
+        flash("Attendance not changed. Not allowed: you can't correct your own attendance. Ask the Administrator.",
+              "error")
+        return back
+    if not emp_id or hr_scope_denied(emp_id):
+        flash("Attendance not changed. Employee not found.", "error")
+        return back
+    today = company_today()
+    days = []
+    for raw in request.form.getlist("dates"):
+        try:
+            day = datetime.date.fromisoformat(raw.strip())
+        except ValueError:
+            continue
+        if day <= today and day not in days:
+            days.append(day)
+    if not days:
+        flash("Attendance not changed. No days selected: tick the days to change (today or earlier).", "error")
+        return back
+    if len(days) > CORRECT_MANY_MAX_DAYS:
+        flash(f"Attendance not changed. Too many days: change up to {CORRECT_MANY_MAX_DAYS} days at a time.", "error")
+        return back
+    login_t = _clean_hhmm(request.form.get("login_time"))
+    logout_t = _clean_hhmm(request.form.get("logout_time"))
+    if att_type in _NO_TIME_TYPES:
+        login_t = logout_t = None
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    try:
+        cursor.execute("SELECT 1 FROM employees WHERE employee_id=%s", (emp_id,))
+        if not cursor.fetchone():
+            flash("Attendance not changed. Employee not found.", "error")
+            return back
+        no_time = att_type in _NO_TIME_TYPES
+        for day in days:
+            cursor.execute(
+                "INSERT INTO attendance (employee_id, date, login_time, logout_time, attendance_type, status, "
+                "logout_status) VALUES (%s,%s,%s,%s,%s,'Manual','Manual') "
+                "ON CONFLICT (employee_id, date) DO UPDATE SET attendance_type=EXCLUDED.attendance_type, "
+                "status='Manual', logout_status='Manual', "
+                "login_time=CASE WHEN %s THEN NULL ELSE COALESCE(EXCLUDED.login_time, attendance.login_time) END, "
+                "logout_time=CASE WHEN %s THEN NULL ELSE COALESCE(EXCLUDED.logout_time, attendance.logout_time) END",
+                (emp_id, day, login_t, logout_t, att_type, no_time, no_time))
+        db.commit()
+    finally:
+        cursor.close()
+        db.close()
+    admin = session.get("admin_username")
+    for day in days:
+        clear_attendance_lockout(emp_id, day, admin)
+        if logout_t:
+            detect_overtime(emp_id, day, logout_t)   # a typed check-out time counts for overtime
+    _audit("correct_attendance_bulk", "attendance", emp_id,
+           f"{len(days)} day(s) set to {att_type}"
+           + (f" {login_t or '--'}-{logout_t or '--'}" if (login_t or logout_t) else "")
+           + ": " + ", ".join(d.isoformat() for d in sorted(days)))
+    flash(f"Attendance updated: {len(days)} day(s) set to {att_type}"
+          + (f", {login_t or '--'} to {logout_t or '--'}" if (login_t or logout_t) else "") + ".", "success")
+    return back
+
+
 @attendance_bp.route("/bulk_mark_attendance", methods=["GET", "POST"])
 @admin_required
+@require_access("attendance", "edit")
 def bulk_mark_attendance():
     today = company_today()
 
@@ -679,26 +799,33 @@ def bulk_mark_attendance():
         except ValueError:
             flash("Invalid date.", "error")
             return redirect(tpath("/bulk_mark_attendance"))
+        dates, skipped, range_error = _bulk_mark_dates(date_obj, request.form.get("date_to", ""))
+        if range_error:
+            flash(range_error, "error")
+            return redirect(tpath(f"/bulk_mark_attendance?date={date_obj.isoformat()}"))
 
         db = get_db_connection()
         cursor = db.cursor(buffered=True)
         _hr, _hr_args = hr_scope_column()
         cursor.execute(f"SELECT employee_id FROM employees WHERE is_active=1 {_hr}", _hr_args)  # nosec B608
-        emp_ids = [r[0] for r in cursor.fetchall()]
+        # Attendance decides pay: nobody below the owner marks their own,
+        # the same rule as correct_attendance() above.
+        emp_ids = [r[0] for r in cursor.fetchall() if not own_record_denied(r[0])]
 
         rows = []
         for eid in emp_ids:
             att_type = request.form.get(f"att_{eid}", "").strip()
-            if not att_type:
+            if not att_type or att_type not in MANUAL_ATTENDANCE_TYPES:
                 continue
             login_t = request.form.get(f"login_{eid}", "").strip() or None
             logout_t = request.form.get(f"logout_{eid}", "").strip() or None
-            rows.append((eid, date_obj, login_t, logout_t, att_type))
+            for day in dates:
+                rows.append((eid, day, login_t, logout_t, att_type))
 
         # Single multi-row upsert instead of one INSERT round trip per
         # employee -- placeholders are a fixed repeated pattern sized off
         # len(rows), never user input, so this stays parameterized (%s).
-        saved = len(rows)
+        saved = len({r[0] for r in rows})
         if rows:
             placeholders = ",".join(["(%s,%s,%s,%s,%s,'Manual','Manual')"] * len(rows))
             params = [v for row in rows for v in row]
@@ -716,10 +843,17 @@ def bulk_mark_attendance():
 
         # Same unlock-on-manual-mark rule as correct_attendance() above.
         admin_username = session.get("admin_username")
-        for eid, _date, _login, _logout, _att_type in rows:
-            clear_attendance_lockout(eid, date_obj, admin_username)
+        for eid, day, _login, logout_t, _att_type in rows:
+            clear_attendance_lockout(eid, day, admin_username)
+            if logout_t:
+                detect_overtime(eid, day, logout_t)   # a typed check-out time counts for overtime
 
-        flash(f"Attendance saved for {saved} employee(s) on {date_obj.strftime('%d %b %Y')}.", "success")
+        if len(dates) == 1:
+            flash(f"Attendance saved for {saved} employee(s) on {date_obj.strftime('%d %b %Y')}.", "success")
+        else:
+            note = f" {skipped} non-working day(s) and holiday(s) skipped." if skipped else ""
+            flash(f"Attendance saved for {saved} employee(s) on {len(dates)} days, "
+                  f"{dates[0].strftime('%d %b')} to {dates[-1].strftime('%d %b %Y')}.{note}", "success")
         return redirect(tpath(f"/bulk_mark_attendance?date={date_obj.isoformat()}"))
 
     date_str = request.args.get("date", today.isoformat())
@@ -809,6 +943,41 @@ def bulk_mark_attendance():
                            )
 
 
+# One set of marks over several days at once (owner's request, 2026-12-01).
+BULK_MARK_MAX_DAYS = 31
+
+
+def _bulk_mark_dates(first, date_to):
+    """The days one Mark Attendance save covers: the chosen day, plus --
+    when "up to" is set -- every later working day (Settings -> Working
+    Days) that isn't a holiday, up to that date. -> (days, skipped, error)."""
+    date_to = (date_to or "").strip()
+    if not date_to:
+        return [first], 0, None
+    try:
+        last = datetime.date.fromisoformat(date_to)
+    except ValueError:
+        return None, 0, "Invalid date: the \"up to\" date isn't a date."
+    if last < first:
+        return None, 0, "Invalid date range: the \"up to\" date is before the chosen day."
+    if last > company_today():
+        return None, 0, "Invalid date range: the \"up to\" date is in the future."
+    if (last - first).days >= BULK_MARK_MAX_DAYS:
+        return None, 0, f"Date range too long: mark up to {BULK_MARK_MAX_DAYS} days at a time."
+    holidays = set()
+    for year, month in {(first.year, first.month), (last.year, last.month)}:
+        holidays |= set(fetch_holidays_set(year, month))
+    days, skipped = [first], 0
+    day = first + datetime.timedelta(days=1)
+    while day <= last:
+        if is_company_working_day(day) and day not in holidays:
+            days.append(day)
+        else:
+            skipped += 1
+        day += datetime.timedelta(days=1)
+    return days, skipped, None
+
+
 def _api_hr_username():
     """Bearer-token counterpart of hr_scope_column()'s session check: the
     caller's username if its admin_users.role is HR, else None. The session-
@@ -825,6 +994,13 @@ def _api_hr_username():
 
 # Attendance types with no working hours: stored without check-in/out times.
 _NO_TIME_TYPES = ("Absent", "Leave", "Holiday", "Week Off")
+# Every attendance type a person may set by hand (web forms and the app).
+# Anything else is refused: the value is shown on pages and reports, and a
+# free-text one was a stored-XSS path (security review 2026-11-20).
+MANUAL_ATTENDANCE_TYPES = frozenset({
+    "Full Day", "Late - Full Day", "Half Day", "Absent", "Leave", "Approved Leave",
+    "Holiday", "Week Off", "Work From Home", "Present", "Late",
+})
 
 
 def _clean_hhmm(value):
@@ -858,6 +1034,7 @@ def _audit_manual_marks(cursor, date_obj, rows, existing):
 
 @attendance_bp.route("/api/bulk_mark_attendance", methods=["GET", "POST"])
 @api_required
+@api_require_access("attendance", "edit")
 def api_bulk_mark_attendance():
     today = company_today()
     if request.method == "POST":
@@ -880,12 +1057,13 @@ def api_bulk_mark_attendance():
             cursor.execute("SELECT employee_id FROM employees WHERE is_active=1 AND assigned_hr_username=%s", (_hr_user,))
         else:
             cursor.execute("SELECT employee_id FROM employees WHERE is_active=1")
-        allowed_ids = {row[0] for row in cursor.fetchall()}
+        # ... and never the caller's own record (own_record_denied).
+        allowed_ids = {row[0] for row in cursor.fetchall() if not own_record_denied(row[0])}
         rows = []
         for r in records:
             eid = r.get("emp_id") or r.get("employee_id")
             att_type = (r.get("attendance_type") or "").strip()
-            if not eid or not att_type or eid not in allowed_ids:
+            if not eid or att_type not in MANUAL_ATTENDANCE_TYPES or eid not in allowed_ids:
                 continue
             login_t = _clean_hhmm(r.get("login_time"))
             logout_t = _clean_hhmm(r.get("logout_time"))
@@ -1079,7 +1257,7 @@ def monthly_report_export():
         values = [r["emp_id"], r["name"], r["full_days"], r["late_days"],
                   r["half_days"], r["absent"], r["billable"], r["pct"]]
         for col, val in enumerate(values, 1):
-            cell = ws.cell(row=i, column=col, value=val)
+            cell = ws.cell(row=i, column=col, value=spreadsheet_safe(val))
             cell.fill = row_fill
             cell.alignment = center if col != 2 else Alignment(horizontal="left", vertical="center")
             cell.border = border
@@ -1102,6 +1280,7 @@ def monthly_report_export():
     buf.seek(0)
 
     filename = f"attendance_{year}_{month:02d}.xlsx"
+    audit_read("export_attendance_report", "attendance", f"{year}-{month:02d}", format="xlsx")
     return send_file(buf, as_attachment=True, download_name=filename,
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
@@ -1189,6 +1368,10 @@ def attendance():
     data = request.get_json() or {}
     emp_id = data.get("employee_id", "").strip()
     face_b64 = data.get("face_image", "")
+    # A base64 face photo is ~100-500 KB; anything over 3 MB is refused before
+    # decoding (this endpoint has no login; security review 2026-11-20).
+    if isinstance(face_b64, str) and len(face_b64) > 3 * 1024 * 1024:
+        return jsonify({"ok": False, "msg": "Face image is too large."}), 413
     user_lat = data.get("lat")
     user_lon = data.get("lon")
     auth_combo = data.get("auth_combo", "qr_face")
@@ -1388,7 +1571,7 @@ def attendance():
     current_time = now.time()
 
     cursor.execute(
-        "SELECT login_time, logout_time, status, worked_minutes, last_relogin "
+        "SELECT login_time, logout_time, status, worked_minutes, last_relogin, attendance_type, logout_status "
         "FROM attendance WHERE employee_id=%s AND date=%s",
         (emp_id, today)
     )
@@ -1398,6 +1581,8 @@ def attendance():
     login_status_stored = record[2] if record else None
     worked_mins_stored = (record[3] or 0) if record else 0
     last_relogin_stored = record[4] if record else None
+    type_stored = record[5] if record else None
+    out_stored = record[6] if record else None
 
     # Use employee's assigned shift, or global defaults
     s_start, s_half, s_end, shift_name = get_employee_shift(emp_id, cursor)
@@ -1417,41 +1602,38 @@ def attendance():
                         "work_mode": emp_work_mode})
 
     elif not logout_time:
-        # Determine session start (re-login time if present, else first login)
-        session_start = last_relogin_stored if last_relogin_stored else login_time
-        if not isinstance(session_start, datetime.time):
-            session_start = _td_to_time(session_start)
-        cur_dt = datetime.datetime.combine(today, current_time)
-        start_dt = datetime.datetime.combine(today, session_start)
-        session_m = max(0, int((cur_dt - start_dt).total_seconds() / 60))
-        total_m = worked_mins_stored + session_m
-
-        logout_status = classify_logout(current_time, s_half, s_end)
-        # Overtime: minutes beyond shift end
-        now_mins = current_time.hour * 60 + current_time.minute
-        end_mins = s_end.hour * 60 + s_end.minute
-        overtime_m = max(0, now_mins - end_mins)
-        att_type = classify_by_worked_minutes(login_status_stored, total_m, s_start, s_end)
-        cursor.execute(
-            "UPDATE attendance SET logout_time=%s, logout_status=%s, attendance_type=%s, worked_minutes=%s "
-            "WHERE employee_id=%s AND date=%s",
-            (current_time, logout_status, att_type, total_m, emp_id, today)
-        )
+        # utils/workday.py: 15 min past the day's (or approved overtime's)
+        # end, the end is saved instead of this punch.
+        result = workday.close_session(
+            cursor, emp_id, today, now,
+            (login_time, login_status_stored, worked_mins_stored, last_relogin_stored, type_stored, out_stored),
+            (s_start, s_half, s_end))
         db.commit()
         cursor.close()
         db.close()
-        detect_overtime(emp_id, today, current_time)
-        time_str = current_time.strftime("%H:%M:%S")
+        logout_t = result["logout_time"]
+        detect_overtime(emp_id, today, logout_t)
         resp = {"ok": True, "type": "logout", "name": employee_name,
-                "status": logout_status, "att_type": att_type,
-                "time": time_str, "shift": shift_name, "work_mode": emp_work_mode}
+                "status": result["out_status"], "att_type": result["att_type"],
+                "time": logout_t.strftime("%H:%M:%S"), "shift": shift_name, "work_mode": emp_work_mode}
+        if result["capped"]:
+            resp["msg"] = workday.capped_note(result)
+        # Minutes past the shift end (shown only; overtime is paid once approved)
+        overtime_m = max(0, (logout_t.hour * 60 + logout_t.minute) - (s_end.hour * 60 + s_end.minute))
         if overtime_m > 0:
             resp["overtime"] = f"{overtime_m // 60}h {overtime_m % 60}m" if overtime_m >= 60 else f"{overtime_m}m"
         return jsonify(resp)
 
     else:
-        # Re-login after a break -- re-open the session
+        # Re-login after a break -- re-open the session (after the day's
+        # end only inside approved overtime: utils/workday.py).
         # worked_minutes was already saved on the previous logout, so just set last_relogin
+        refusal = workday.relogin_refusal(cursor, emp_id, today, now, login_time, login_status_stored,
+                                          s_start, s_end)
+        if refusal:
+            cursor.close()
+            db.close()
+            return jsonify({"ok": False, "msg": refusal, "code": "ot_not_approved"}), 403
         cursor.execute(
             "UPDATE attendance SET logout_time=NULL, last_relogin=%s "
             "WHERE employee_id=%s AND date=%s",
@@ -1502,6 +1684,8 @@ def api_attendance_challenge():
 
 @attendance_bp.route("/api/admin/attendance/flagged", methods=["GET"])
 @admin_required
+@require_access("attendance")
+@data_cache("attendance")
 def api_admin_flagged_punches():
     """Punch attempts that tripped an integrity rule (flags set) or were
     rejected by one, newest first -- the HR review queue for spoofing."""
@@ -1585,7 +1769,7 @@ def process_punch(cursor, db, emp_id, employee_name, punch_dt=None):
     today = now.date()
     current_time = now.time()
     cursor.execute(
-        "SELECT login_time, logout_time, status, worked_minutes, last_relogin "
+        "SELECT login_time, logout_time, status, worked_minutes, last_relogin, attendance_type, logout_status "
         "FROM attendance WHERE employee_id=%s AND date=%s",
         (emp_id, today)
     )
@@ -1595,6 +1779,8 @@ def process_punch(cursor, db, emp_id, employee_name, punch_dt=None):
     login_status_stored = record[2] if record else None
     worked_mins_stored = (record[3] or 0) if record else 0
     last_relogin_stored = record[4] if record else None
+    type_stored = record[5] if record else None
+    out_stored = record[6] if record else None
     s_start, s_half, s_end, _shift_name = get_employee_shift(emp_id, cursor)
     if not login_time:
         login_status = classify_login(current_time, s_start, s_half)
@@ -1606,20 +1792,23 @@ def process_punch(cursor, db, emp_id, employee_name, punch_dt=None):
         return {"ok": True, "type": "login", "name": employee_name,
                 "status": login_status, "time": current_time.strftime("%H:%M:%S")}
     elif not logout_time:
-        total_m = compute_session_worked_minutes(current_time, today, login_time, last_relogin_stored, worked_mins_stored)
-        logout_status = classify_logout(current_time, s_half, s_end)
-        att_type = classify_by_worked_minutes(login_status_stored, total_m, s_start, s_end)
-        cursor.execute(
-            "UPDATE attendance SET logout_time=%s, logout_status=%s, attendance_type=%s, worked_minutes=%s "
-            "WHERE employee_id=%s AND date=%s",
-            (current_time, logout_status, att_type, total_m, emp_id, today)
-        )
+        result = workday.close_session(
+            cursor, emp_id, today, now,
+            (login_time, login_status_stored, worked_mins_stored, last_relogin_stored, type_stored, out_stored),
+            (s_start, s_half, s_end))
         db.commit()
-        detect_overtime(emp_id, today, current_time)
-        return {"ok": True, "type": "logout", "name": employee_name,
-                "status": logout_status, "att_type": att_type,
-                "time": current_time.strftime("%H:%M:%S")}
+        detect_overtime(emp_id, today, result["logout_time"])
+        resp = {"ok": True, "type": "logout", "name": employee_name,
+                "status": result["out_status"], "att_type": result["att_type"],
+                "time": result["logout_time"].strftime("%H:%M:%S")}
+        if result["capped"]:
+            resp["msg"] = workday.capped_note(result)
+        return resp
     else:
+        refusal = workday.relogin_refusal(cursor, emp_id, today, now, login_time, login_status_stored,
+                                          s_start, s_end)
+        if refusal:
+            return {"ok": False, "msg": refusal, "code": "ot_not_approved", "http_status": 403}
         cursor.execute(
             "UPDATE attendance SET logout_time=NULL, last_relogin=%s "
             "WHERE employee_id=%s AND date=%s",
@@ -1692,11 +1881,14 @@ def api_checkin():
     result = process_punch(cursor, db, emp_id, employee_name)
     cursor.close()
     db.close()
-    return jsonify(result)
+    status = result.pop("http_status", 200)
+    return jsonify(result), status
 
 
 @attendance_bp.route("/api/shifts", methods=["GET"])
 @api_required
+@api_require_access("attendance")
+@data_cache("attendance")
 def api_shifts_get():
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
@@ -1724,6 +1916,7 @@ def api_shifts_get():
 
 @attendance_bp.route("/api/shifts", methods=["POST"])
 @api_required
+@api_require_access("attendance", "edit")
 def api_shifts_create():
     data = request.get_json(silent=True) or {}
     name = data.get("name", "").strip()
@@ -1753,6 +1946,7 @@ def api_shifts_create():
 
 @attendance_bp.route("/api/shifts/<int:sid>", methods=["DELETE"])
 @api_required
+@api_require_access("attendance", "edit")
 def api_shifts_delete(sid):
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
@@ -1766,6 +1960,7 @@ def api_shifts_delete(sid):
 
 @attendance_bp.route("/api/shifts/assign", methods=["POST"])
 @api_required
+@api_require_access("attendance", "edit")
 def api_shifts_assign():
     data = request.get_json(silent=True) or {}
     emp_id = data.get("emp_id", "").strip()
@@ -1782,3 +1977,8 @@ def api_shifts_assign():
     cursor.close()
     db.close()
     return jsonify({"ok": True})
+
+
+# The month's Excel import adds its routes to this blueprint (a module of its
+# own so this one doesn't grow further).
+from blueprints import attendance_import  # noqa: E402,F401

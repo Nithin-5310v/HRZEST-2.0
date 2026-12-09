@@ -2,8 +2,9 @@
 """org: company verification, registration checklist, company details"""
 from extensions import log_security_event
 from flask import flash, g, jsonify, redirect, render_template, request
-from utils.auth import admin_required, api_required, api_role_required
+from utils.auth import api_required, api_role_required, role_required
 from utils.helpers import _safe_app_url, tpath
+from utils.data_cache import data_cache
 from . import org_bp
 from .applications import _APPLICATION_DOC_KINDS, _GENERIC_DUPLICATE_MSG, _save_application_documents
 from .duplicates import _record_duplicate_alert, check_duplicate_gst
@@ -53,7 +54,7 @@ def _load_own_tenant_application():
 
 
 @org_bp.route("/settings/company_verification", methods=["GET"])
-@admin_required
+@role_required("admin")
 def company_verification_page():
     application = _load_own_tenant_application()
     if not application:
@@ -65,7 +66,7 @@ def company_verification_page():
 
 
 @org_bp.route("/settings/company_verification", methods=["POST"])
-@admin_required
+@role_required("admin")
 def company_verification_upload():
     application = _load_own_tenant_application()
     if not application:
@@ -76,7 +77,7 @@ def company_verification_upload():
     if not ok:
         flash(error, "error")
     else:
-        flash("Documents submitted -- your account is fully active again.", "success")
+        flash("Documents submitted -- we'll review them shortly.", "success")
     return redirect(tpath("/settings/company_verification"))
 
 
@@ -201,6 +202,7 @@ def save_company_details(tenant, fields, logo_file):
 @org_bp.route("/api/admin/registration", methods=["GET"])
 @api_required
 @api_role_required("admin")
+@data_cache("org")
 def api_admin_registration():
     """The app's registration checklist (registration_checklist()), for the
     company its /<company_slug>/ prefix resolved to. steps is empty once
@@ -248,7 +250,7 @@ def api_admin_registration_documents():
 
 
 @org_bp.route("/settings/company_details", methods=["GET"])
-@admin_required
+@role_required("admin")
 def company_details_page():
     tenant = _own_tenant()
     if not tenant:
@@ -259,7 +261,7 @@ def company_details_page():
 
 
 @org_bp.route("/settings/company_details", methods=["POST"])
-@admin_required
+@role_required("admin")
 def company_details_save():
     tenant = _own_tenant()
     if not tenant:

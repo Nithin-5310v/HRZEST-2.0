@@ -147,7 +147,7 @@
   .org-hero-mark { width: 68px; height: 68px; flex-shrink: 0; border-radius: 14px; background: #eef4ff; color: #2563eb; display: flex; align-items: center; justify-content: center; font-size: 28px; font-weight: 700; overflow: hidden; }
   .org-hero-mark img { width: 100%; height: 100%; object-fit: contain; background: #fff; padding: 6px; border: 1px solid #e5e7eb; border-radius: 14px; }
   .org-hero-text { flex: 1; min-width: 220px; }
-  .org-hero-text h2 { margin: 0; font-size: 24px; font-weight: 700; color: #101828; letter-spacing: -0.3px; overflow-wrap: anywhere; }
+  .org-hero-text h1, .org-hero-text h2 { margin: 0; font-size: 24px; font-weight: 700; color: #101828; letter-spacing: -0.3px; overflow-wrap: anywhere; }
   .org-hero-meta { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 6px; font-size: 15px; color: #475467; }
   .org-hero-meta i { margin-right: 5px; color: #98a2b3; }
   .org-tabs { display: flex; gap: 24px; padding: 0 24px; border-top: 1px solid #f0f1f3; overflow-x: auto; }
@@ -287,9 +287,11 @@
     <div class="org-hero">
       <span class="org-hero-mark">{% if co.logo_url %}<img src="{{ co.logo_url }}" alt="" />{% else %}{{ co.company_name[:1] | upper }}{% endif %}</span>
       <div class="org-hero-text">
-        <h2>{{ co.company_name }}</h2>
+        {# The company tab has no page heading of its own: the name is its H1. #}
+        {% set _hero_h = 'h1' if active_tab == 'company' else 'h2' %}
+        <{{ _hero_h }}>{{ co.company_name }}</{{ _hero_h }}>
         <div class="org-hero-meta">
-          {% if co.company_code %}<span><i class="ti ti-id-badge-2"></i>{{ co.company_code }}</span>{% endif %}
+          {% if company_code %}<span><i class="ti ti-id-badge-2"></i>{{ company_code }}</span>{% endif %}
           {% if co.industry %}<span><i class="ti ti-briefcase"></i>{{ co.industry }}</span>{% endif %}
           {% if co.company_size %}<span><i class="ti ti-users"></i>{{ co.company_size }} employees</span>{% endif %}
           {% if co.city or co.address %}<span><i class="ti ti-map-pin"></i>{{ co.city or co.address }}</span>{% endif %}
@@ -341,6 +343,15 @@
     <form class="zf{{ ' is-editing' if _setup }}" method="POST" action="{{ tpath('/profile/details') }}" enctype="multipart/form-data">
       <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}" />
       {% if not admin_display_name and not _setup %}<div class="banner warn"><i class="ti ti-alert-triangle"></i> Please add your name to complete your profile.</div>{% endif %}
+      {% if pending_ids and is_owner_admin and not _setup %}
+      {# Employees still on an earlier code (utils/employee_ids.pending_ids). #}
+      <div class="banner info ids-pending" id="ids-pending">
+        <i class="ti ti-id-badge-2"></i>
+        <span>{{ pending_ids|length }} employee ID(s) don't use your code {{ code_prefix }} yet:
+          {% for old, new in pending_ids[:3] %}{{ old }} &rarr; {{ new }}{{ ', ' if not loop.last }}{% endfor %}{{ ' and %d more' % (pending_ids|length - 3) if pending_ids|length > 3 }}.</span>
+        <button class="org-btn primary" type="submit" form="ids-convert-form"><i class="ti ti-arrows-exchange"></i> Move them to {{ code_prefix }}</button>
+      </div>
+      {% endif %}
 
       {% if _setup %}
       <section class="org-panel zf-hero">
@@ -364,7 +375,7 @@
           <div><dt>Tagline</dt><dd>{{ co.company_tagline or na }}</dd></div>
           <div><dt>Industry</dt><dd>{{ co.industry or na }}</dd></div>
           <div><dt>Company size</dt><dd>{{ co.company_size ~ ' employees' if co.company_size else na }}</dd></div>
-          <div><dt>Organization code</dt><dd>{{ co.company_code or na }}</dd></div>
+          <div><dt>Organization code</dt><dd>{{ company_code or na }}</dd></div>
           <div><dt>Website</dt><dd>{{ co.website or na }}</dd></div>
           <div><dt>Subdomain</dt><dd>{{ application.subdomain if application and application.subdomain else na }}</dd></div>
           <div><dt>Email domain</dt><dd>{{ co.email_domain or na }}</dd></div>
@@ -395,8 +406,9 @@
           </div>
           <div class="zf-f">
             <label class="zf-label" for="p-code-input">Organization code</label>
-            <input class="p-input zf-input zf-code" type="text" id="p-code-input" name="company_code" value="{{ '' if _setup else co.company_code or '' }}" placeholder="e.g. ACME" minlength="2" maxlength="10" pattern="[A-Za-z0-9]{2,10}" title="2 to 10 letters or numbers" autocomplete="off">
-            <span class="zf-hint">Optional prefix for new employee IDs.</span>
+            <input class="p-input zf-input zf-code" type="text" id="p-code-input" name="company_code" value="{{ '' if _setup else company_code }}" placeholder="e.g. ACME" minlength="2" maxlength="10" pattern="[A-Za-z0-9]{2,10}" title="2 to 10 letters or numbers" autocomplete="off"
+                   data-original="{{ company_code }}" data-prefix="{{ code_prefix }}" data-id-count="{{ code_id_count }}">
+            <span class="zf-hint">Prefix for employee IDs ({{ code_prefix }}001, {{ code_prefix }}002 ...).{% if code_id_count %} Changing it moves all {{ code_id_count }} employee ID(s) onto the new code: each keeps its number, and new employees continue the series.{% endif %}</span>
           </div>
           <div class="zf-f">
             <label class="zf-label" for="p-website">Website</label>
@@ -452,10 +464,11 @@
             <span class="zf-upload-badge"><i class="ti ti-camera"></i></span>
           </label>
           <div class="zf-upload-text">
-            <input class="zf-file" type="file" id="p-photo-input" name="photo" accept=".jpg,.jpeg,.png,.webp" data-zf-name="p-photo-name">
+            <input class="zf-file" type="file" id="p-photo-input" name="photo" accept=".jpg,.jpeg,.png,.webp,.bmp"
+                   data-photo-check data-photo-check-hint="p-photo-name" data-photo-check-note="Save changes to apply.">
             <label class="zf-link" for="p-photo-input">{{ 'Change photo' if admin_avatar_url else 'Upload photo' }}</label>
             {% if admin_avatar_url %}<button class="zf-link zf-link-danger" type="submit" form="zf-photo-remove">Remove</button>{% endif %}
-            <span class="zf-hint" id="p-photo-name">Optional. JPG, PNG or WEBP, shown on your profile button.</span>
+            <span class="zf-hint" id="p-photo-name">Optional, shown on your profile button. {{ photo_rules_hint }}.</span>
           </div>
         </div>
         <div class="zf-grid">
@@ -470,7 +483,12 @@
           <div class="zf-f">
             <label class="zf-label" for="p-email">Work email <span class="zf-req">*</span></label>
             <input class="p-input zf-input" type="email" id="p-email" name="email" value="{{ admin_email }}" maxlength="150" autocomplete="email" required>
-            <span class="zf-hint">Used for account emails. Your login stays the same.</span>
+            <span class="zf-hint">Used for account emails, sign-in codes and password resets. Your login stays the same.</span>
+          </div>
+          <div class="zf-f">
+            <label class="zf-label" for="p-email-password">Current password or authenticator code</label>
+            <input class="p-input zf-input" type="password" id="p-email-password" name="current_password" maxlength="128" autocomplete="current-password">
+            <span class="zf-hint">Needed only if you change your work email (signed in with Google? use your authenticator code). The old address is told.</span>
           </div>
           <div class="zf-f">
             <label class="zf-label" for="p-mobile">Mobile number <span class="zf-req">*</span></label>
@@ -485,6 +503,8 @@
       </div>
     </form>
     <form id="zf-logo-remove" method="POST" action="{{ tpath('/profile/logo/remove') }}"><input type="hidden" name="_csrf_token" value="{{ csrf_token() }}" /></form>
+    {% if pending_ids %}<form id="ids-convert-form" method="POST" action="{{ tpath('/profile/convert_employee_ids') }}"
+          data-on-submit="return hzConfirmSubmit(event, 'Move {{ pending_ids|length }} employee ID(s) to {{ code_prefix }}, keeping each number? Employees are emailed their new ID, sign in to the mobile app again, and need their new QR badge.')"><input type="hidden" name="_csrf_token" value="{{ csrf_token() }}" /></form>{% endif %}
     <form id="zf-photo-remove" method="POST" action="{{ tpath('/profile/photo/remove') }}"><input type="hidden" name="_csrf_token" value="{{ csrf_token() }}" /></form>
 
     {# The owner admin's own employee profile (utils/own_profile.py): HR and
@@ -535,8 +555,9 @@
           </div>
           <div class="zf-f own-emp-photo">
             <label class="zf-label" for="own-face">Face photo</label>
-            <input class="p-input zf-input" type="file" id="own-face" name="face" accept=".jpg,.jpeg,.png,.webp,.bmp">
-            <span class="zf-hint">Optional, needed for face check-in. JPG, PNG, WEBP or BMP &middot; up to 5 MB &middot; at least 200 &times; 200 px.</span>
+            <input class="p-input zf-input" type="file" id="own-face" name="face" accept=".jpg,.jpeg,.png,.webp,.bmp"
+                   data-photo-check data-photo-check-hint="own-face-hint">
+            <span class="zf-hint" id="own-face-hint">Optional, needed for face check-in. {{ photo_rules_hint }}.</span>
           </div>
         </div>
         <div class="own-emp-foot">
@@ -544,6 +565,18 @@
         </div>
       </form>
       {% endif %}
+    </section>
+    {% endif %}
+
+    {# Delete my admin account, after choosing the new Administrator
+       (blueprints/admin_handover.py). #}
+    {% if is_owner_admin and not _setup %}
+    <section class="org-panel zf-card" id="delete-admin-account">
+      <div class="zf-card-head"><span class="zf-card-icon"><i class="ti ti-user-x"></i></span><div><h2>Delete my admin account</h2><p>Hand the company over to a new Administrator, then delete your login.</p></div></div>
+      <div class="own-emp-foot">
+        <span class="zf-hint">You choose who takes over first. The company's data and subscription stay as they are.</span>
+        <a class="org-btn" href="{{ tpath('/profile/delete_account') }}"><i class="ti ti-arrow-right"></i> Hand over and delete</a>
+      </div>
     </section>
     {% endif %}
 
@@ -878,6 +911,8 @@
 {% endblock %}
 
 {% block scripts %}
+{# Checks a chosen profile or face photo (size, pixels) before it uploads. #}
+<script src="{{ static_url('js/photo-check.js') }}"></script>
 <script>
 (function () {
   // The header's Change logo button saves as soon as a file is chosen.
@@ -915,6 +950,22 @@
     var card = e.target.closest('.zf-card');
     if (card) open(card);
   }, true);
+
+  // A new organization code renumbers the employees whose ID uses the
+  // current one (utils/employee_ids.py): say so before saving.
+  var code = document.getElementById('p-code-input');
+  form.addEventListener('submit', function (e) {
+    if (!code) return;
+    var count = Number(code.dataset.idCount) || 0;
+    var next = (code.value || '').trim().toUpperCase() || 'EMP';
+    var prefix = code.dataset.prefix || 'EMP';
+    if (!count || next === prefix) return;
+    var ok = window.confirm('Change the organization code from ' + prefix + ' to ' + next + '?\n\n' +
+      'This moves all ' + count + ' employee ID(s) onto the new code, keeping each number: ' + prefix + '001 ' +
+      'becomes ' + next + '001, and new employees continue the series. Attendance, leave and payroll move with ' +
+      'them. Employees are emailed their new ID, sign in to the mobile app again, and need their new QR badge.');
+    if (!ok) e.preventDefault();
+  });
 
   // Organization Profile form: show the chosen file's name next to its picker.
   document.querySelectorAll('.zf-file').forEach(function (input) {

@@ -3,14 +3,18 @@
 import os
 from database import get_db_connection, transaction
 from extensions import app_log, limiter
-from flask import jsonify, request
+from flask import g, jsonify, request
 from qr_generator import generate_qr
-from utils.auth import api_required, api_role_required, generate_password_hash
+from utils import employee_delete
+from utils.auth import (
+    api_required, api_require_access, api_role_required, generate_password_hash, validate_new_password,
+)
 from utils.billing_notices import notify_employee_added
 from utils.face_utils import _face_recognition_available, face_recognition, detection_array
 from utils.helpers import (
     _audit,
     _validate_image_file,
+    audit_changes,
     add_employee_seat_cap_check,
     amount,
     decrypt_pii,
@@ -20,7 +24,9 @@ from utils.helpers import (
     validate_employee_email_domain,
 )
 from utils.storage import decrypted_stream, save_upload
+from utils.tokens import waf_safe_token
 from utils.tenant_files import face_photo_path
+from utils.data_cache import data_cache
 from . import employees_bp
 from .registration import _send_welcome_credentials_email
 
@@ -29,6 +35,7 @@ from .registration import _send_welcome_credentials_email
 @api_required
 @api_role_required("admin")
 @limiter.limit("10 per minute")
+@data_cache("employees")
 def api_employees():
     page = max(1, int_param(request.args.get("page", 1)))
     # Up to 500 a page: the app loads the whole staff list (it used to get
@@ -66,6 +73,7 @@ def api_employees():
 
 @employees_bp.route("/api/employees", methods=["POST"])
 @api_required
+@api_require_access("employees", "edit")
 def api_register_employee():
     name = request.form.get("name", "").strip()
     emp_id = request.form.get("emp_id", "").strip()
@@ -78,6 +86,18 @@ def api_register_employee():
     _domain_error = validate_employee_email_domain(email)
     if _domain_error:
         return jsonify({"ok": False, "msg": _domain_error}), 400
+    # The starting password: the admin's choice must meet the same rule as
+    # any password (security audit P4.2). With none given it is random, as on
+    # the web form -- it used to default to the employee ID itself, which
+    # anyone who knew the ID could use to sign in first and take the account.
+    # force_pin_change=1 below makes the employee replace it either way.
+    init_pass = request.form.get("password", "").strip()
+    if init_pass:
+        _pw_ok, _pw_err = validate_new_password(init_pass)
+        if not _pw_ok:
+            return jsonify({"ok": False, "msg": _pw_err}), 400
+    else:
+        init_pass = waf_safe_token(12)
     _seat_error = add_employee_seat_cap_check()
     if _seat_error:
         return jsonify({"ok": False, "msg": _seat_error}), 403
@@ -96,7 +116,7 @@ def api_register_employee():
     if _dup_exists:
         return jsonify({"ok": False, "msg": "Failed to create employee. Check for duplicate ID."}), 400
     # Validate extension, MIME type, magic bytes and size before writing to disk.
-    ok, err = _validate_image_file(file)
+    ok, err = _validate_image_file(file, person_photo=True)
     if not ok:
         return jsonify({"ok": False, "msg": err}), 400
     filepath = face_photo_path(emp_id)
@@ -107,7 +127,6 @@ def api_register_employee():
             os.remove(filepath)
             return jsonify({"ok": False, "msg": "No face detected in uploaded photo."}), 400
     qr_path = generate_qr(emp_id)
-    init_pass = request.form.get("password", "").strip() or emp_id
     hashed_pwd = generate_password_hash(init_pass)
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
@@ -159,7 +178,12 @@ def api_register_employee():
 @api_required
 @api_role_required("admin", "hr")
 @limiter.limit("30 per minute")
+@data_cache("employees")
 def api_employee_detail(emp_id):
+    # Team scope: this returns salary_per_day (security review 2026-11-20).
+    from utils.helpers import hr_scope_denied
+    if hr_scope_denied(emp_id):
+        return jsonify({"ok": False, "msg": "Employee not found"}), 404
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
     cursor.execute("""
@@ -194,9 +218,10 @@ def api_edit_employee(emp_id):
         return jsonify({"ok": False, "msg": "name required"}), 400
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
-    cursor.execute("SELECT role FROM employees WHERE employee_id=%s", (emp_id,))
+    cursor.execute("SELECT name, email, role, date_of_joining FROM employees WHERE employee_id=%s", (emp_id,))
     _prev_row = cursor.fetchone()
-    _prev_role = _prev_row[0] if _prev_row else None
+    _before = dict(zip(("name", "email", "role", "date_of_joining"), _prev_row)) if _prev_row else {}
+    _before["email"] = decrypt_pii(_before.get("email"))
     _enc_email, _email_bidx = encrypt_contact("email", email)
     cursor.execute(
         "UPDATE employees SET name=%s, email=%s, email_bidx=%s, role=%s, date_of_joining=%s WHERE employee_id=%s",
@@ -205,8 +230,10 @@ def api_edit_employee(emp_id):
     db.commit()
     cursor.close()
     db.close()
-    if role != _prev_role:
-        _audit("update_employee_role", "employees", emp_id, f"role changed from {_prev_role!r} to {role!r} (via API)")
+    if _prev_row:
+        audit_changes("update_employee", "employees", emp_id, _before,
+                      {"name": name, "email": email, "date_of_joining": date_of_joining}, hidden=("email",))
+        audit_changes("update_employee_role", "employees", emp_id, _before, {"role": role})
     return jsonify({"ok": True, "msg": "Employee updated."})
 
 
@@ -224,7 +251,7 @@ def api_update_employee_photo(emp_id):
     file = request.files.get("photo") or request.files.get("face")
     if not file or not file.filename:
         return jsonify({"ok": False, "msg": "No photo provided."}), 400
-    ok, err = _validate_image_file(file)
+    ok, err = _validate_image_file(file, person_photo=True)
     if not ok:
         return jsonify({"ok": False, "msg": err}), 400
     db = get_db_connection()
@@ -261,39 +288,30 @@ def api_delete_employee(emp_id):
     of a silent, unaudited, non-atomic one."""
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
-    cursor.execute("SELECT face_image, qr_code FROM employees WHERE employee_id=%s", (emp_id,))
-    row = cursor.fetchone()
-    if not row:
-        cursor.close()
-        db.close()
-        return jsonify({"ok": False, "msg": "Employee not found"}), 404
     try:
         with transaction(db):
-            cursor.execute("DELETE FROM attendance WHERE employee_id=%s", (emp_id,))
-            cursor.execute("DELETE FROM salary_config WHERE employee_id=%s", (emp_id,))
-            cursor.execute("DELETE FROM leave_requests WHERE employee_id=%s", (emp_id,))
-            cursor.execute("DELETE FROM resignation_requests WHERE employee_id=%s", (emp_id,))
-            cursor.execute("DELETE FROM tickets WHERE employee_id=%s", (emp_id,))
-            cursor.execute("DELETE FROM employees WHERE employee_id=%s", (emp_id,))
+            result = employee_delete.delete_employee(cursor, emp_id, actor=getattr(g, "api_user", "") or "")
+    except employee_delete.HasAdministratorLogin:
+        return jsonify({"ok": False, "msg": f"'{emp_id}' has an Administrator login. Remove their "
+                                            "Administrator access first, then delete the employee."}), 409
     except Exception:
+        app_log.warning("api_delete_employee failed mid-transaction for %s, rolled back", emp_id, exc_info=True)
+        return jsonify({"ok": False, "msg": f"Failed to delete employee '{emp_id}'; no changes were made."}), 500
+    finally:
         cursor.close()
         db.close()
-        app_log.warning("api_delete_employee failed mid-transaction for %s, rolled back", emp_id)
-        return jsonify({"ok": False, "msg": f"Failed to delete employee '{emp_id}'; no changes were made."}), 500
-    for path in row:
-        if path and os.path.exists(path):
-            try:
-                os.remove(path)
-            except Exception as _e:
-                app_log.warning("Could not delete file %s: %s", path, _e)
-    cursor.close()
-    db.close()
-    _audit("delete_employee", "employees", emp_id, f"Employee {emp_id} permanently deleted (via API)")
+    if result is None:
+        return jsonify({"ok": False, "msg": "Employee not found"}), 404
+    files = employee_delete.remove_files(result["files"])
+    _audit("delete_employee", "employees", emp_id,
+           f"Employee {emp_id} permanently deleted via API ({result['rows']} rows, {files} files)")
     return jsonify({"ok": True, "msg": f"Employee '{emp_id}' deleted."})
 
 
 @employees_bp.route("/api/org_chart", methods=["GET"])
 @api_required
+@api_require_access("employees")
+@data_cache("employees")
 def api_org_chart():
     """Bearer-token twin of blueprints/admin_views.py's api_org_chart_data()
     -- same manager_id-based tree, same shape -- so mobile's Organization

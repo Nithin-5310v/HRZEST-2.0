@@ -28,6 +28,7 @@ import {
   NO_TIME_TYPES, buildRecord, initialEntry, isChanged, isMarked, savedSummary,
 } from "../../utils/attendanceEdit";
 
+import { errorMessage } from "../../api/errors";
 // ── Constants ──────────────────────────────────────────────────────
 
 const ATT_STATUS_OPTIONS = [
@@ -48,16 +49,6 @@ const QUICK_MARK_OPTIONS = [
   { label: "All Holiday", value: "Holiday" },
   { label: "All On Leave", value: "Leave" },
 ];
-
-const STATUS_COLORS = {
-  "Full Day": { bg: "#DCFCE7", text: "#15803D", border: "#86EFAC" },
-  "Late - Full Day": { bg: "#FEF9C3", text: "#92400E", border: "#FDE047" },
-  "Half Day": { bg: "#FEE2E2", text: "#DC2626", border: "#FCA5A5" },
-  "Absent": { bg: "#FEE2E2", text: "#B91C1C", border: "#FCA5A5" },
-  "Leave": { bg: "#F5F3FF", text: "#6D28D9", border: "#C4B5FD" },
-  "Holiday": { bg: "#EEF1F5", text: "#475467", border: "#D0D5DD" },
-  "Week Off": { bg: "#EEF1F5", text: "#475467", border: "#D0D5DD" },
-};
 
 const WORK_MODE_COLORS = {
   office: { bg: "#DBEAFE", text: "#1D4ED8" },
@@ -254,7 +245,7 @@ export default function MarkAttendanceScreen({ navigation, route }) {
         Alert.alert("Save Failed", res.data?.msg || "Could not save attendance. Please try again.");
       }
     } catch (e) {
-      const msg = e.response?.data?.msg || e.message || "Could not save attendance. Please check your connection and try again.";
+      const msg = errorMessage(e, "Could not save attendance. Please check your connection and try again.");
       Alert.alert("Save Failed", msg);
     }
     if (rowId) setSavingRow(null); else setSaving(false);
@@ -287,7 +278,6 @@ export default function MarkAttendanceScreen({ navigation, route }) {
     const typeOptions = att.type && !ATT_STATUS_OPTIONS.some((o) => o.value === att.type)
       ? [...ATT_STATUS_OPTIONS, { label: att.type, value: att.type }]
       : ATT_STATUS_OPTIONS;
-    const statusColor = att.type ? STATUS_COLORS[att.type] : null;
     const workMode = (item.work_mode || "office").toLowerCase();
     const workModeColor = WORK_MODE_COLORS[workMode] || WORK_MODE_COLORS.office;
     const ms = item.month_summary || { present: 0, half: 0, absent: 0, leave: 0 };

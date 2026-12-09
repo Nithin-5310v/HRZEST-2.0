@@ -14,7 +14,6 @@ import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 
 import AdminHeader from "../../components/admin/AdminHeader";
-import THEME from "../../constants/theme";
 import { useTheme } from "../../store/ThemeContext";
 import { fetchDashboard, fetchEmployees } from "../../api/client";
 import { shareTextFile } from "../../utils/fileShare";
@@ -131,7 +130,7 @@ export default function AnalyticsScreen({ navigation }) {
       ];
       const filename = `Analytics_Report_${selectedPeriod}_${Date.now()}.csv`;
       await shareTextFile(filename, lines.join("\n"));
-    } catch (e) {
+    } catch {
       Alert.alert("Export Failed", "Could not generate the analytics report.");
     } finally {
       setExporting(false);

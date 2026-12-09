@@ -105,6 +105,24 @@ it('asks for the emailed code when the admin account needs one', async () => {
   expect(mockSignIn.mock.calls[0][1]).toMatchObject({ role: 'admin', adminRole: 'hr' });
 });
 
+it('signs an employee in as an employee after the emailed code', async () => {
+  api.signInAccount.mockResolvedValue({ data: { ok: true, account: 'employee', mfa_required: true, challenge_id: 'ch2' } });
+  api.verifyAdminLogin.mockResolvedValue({
+    data: { ok: true, account: 'employee', token: 'tok', employee_id: 'EMP1', name: 'Asha', email: 'asha@acme.test' },
+  });
+  const screen = await render(<LoginScreen navigation={{ navigate: jest.fn() }} />);
+  await signInWith(screen, { ident: 'emp1' });
+
+  await waitFor(() => expect(screen.getByText('VERIFICATION CODE')).toBeTruthy());
+  await fireEvent.changeText(screen.getByPlaceholderText('000000'), '123456');
+  await fireEvent.press(screen.getByText('Verify and continue'));
+  await waitFor(() => expect(mockSignIn).toHaveBeenCalled());
+  expect(api.verifyAdminLogin).toHaveBeenCalledWith('ch2', '123456');
+  expect(mockSignIn.mock.calls[0][1]).toMatchObject({
+    role: 'employee', employeeId: 'EMP1', name: 'Asha', email: 'asha@acme.test',
+  });
+});
+
 it('still signs in against a server without /api/signin (admin, then employee)', async () => {
   api.signInAccount.mockRejectedValue({ response: { status: 404, data: { ok: false, msg: 'Page Not Found' } } });
   api.adminLogin.mockRejectedValue({ response: { status: 401, data: { ok: false, msg: 'Invalid credentials' } } });

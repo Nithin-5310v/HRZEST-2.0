@@ -46,7 +46,7 @@ class TestSignupPage:
         for name in ("GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET",
                      "MICROSOFT_OAUTH_CLIENT_ID", "MICROSOFT_OAUTH_CLIENT_SECRET"):
             monkeypatch.setenv(name, "test-value")
-        resp = client.get("/create_org")
+        resp = client.get("/signup")
         assert resp.status_code == 200
         assert b"Start Your Organisation" in resp.data
         assert b"/create_org/google" in resp.data
@@ -82,7 +82,7 @@ class TestLandingPageLinks:
     def test_links_to_create_org_and_login(self, client):
         resp = client.get("/")
         assert resp.status_code == 200
-        assert b"/create_org" in resp.data
+        assert b"/signup" in resp.data
         assert b"/login" in resp.data
 
 
@@ -205,10 +205,10 @@ class TestSignupValidation:
     def test_bad_field_rejected(self, client, monkeypatch, field, value):
         codes = capture_codes(monkeypatch)
         data = {"company_name": "Valid Account Co", "admin_email": "valid@account.test", "admin_mobile": MOBILE,
-                "admin_password": "password123"}
+                "admin_password": "password-1234"}
         data[field] = value
         resp = client.post("/create_org", data=data, follow_redirects=False)
-        assert resp.headers["Location"] == "/create_org"
+        assert resp.headers["Location"] == "/signup"
         assert codes == []
 
     def test_valid_signup_starts_an_application_with_the_email_as_username(self, client, db_engine, monkeypatch):
@@ -231,7 +231,7 @@ class TestOneStepSignupPage:
     separate wizard steps any more."""
 
     def test_signup_form_asks_only_for_the_company_name_and_account(self, client):
-        page = client.get("/create_org").get_data(as_text=True)
+        page = client.get("/signup").get_data(as_text=True)
         for field in ("company_name", "admin_email", "admin_mobile", "admin_password"):
             assert f'name="{field}"' in page, field
         for field in ("gst_number", "subdomain", "logo", "otp_code"):
@@ -242,7 +242,7 @@ class TestOneStepSignupPage:
         """The "Your team's portal: .../your-company/login" hint under
         Company Name was removed from the sign-up page on request; it must
         not come back, and no hard-coded www.hrzest.com address either."""
-        page = client.get("/create_org").get_data(as_text=True)
+        page = client.get("/signup").get_data(as_text=True)
         assert "Your team's portal" not in page
         assert "/your-company/login</strong>" not in page
         assert "www.hrzest.com/your-company" not in page
@@ -263,7 +263,7 @@ class TestOneStepSignupPage:
         with client.session_transaction() as sess:
             sess.pop("org_access_token", None)
         resp = client.get(f"/create_org/verify_otp?application_id={application_id}")
-        assert resp.headers["Location"] == "/create_org"
+        assert resp.headers["Location"] == "/signup"
 
 
 class TestLegacyProfileStep:
@@ -285,9 +285,9 @@ class TestLegacyProfileStep:
         capture_codes(monkeypatch)
         application_id = application_id_from(start_signup(client, "early@profile.test"))
         page = client.get(f"/create_org/profile?application_id={application_id}")
-        assert page.headers["Location"] == "/create_org"
+        assert page.headers["Location"] == "/signup"
         resp = submit_profile(client, application_id, "Too Early Co", "too-early-co")
-        assert resp.headers["Location"] == "/create_org"
+        assert resp.headers["Location"] == "/signup"
 
     def test_profile_still_creates_an_old_applications_company(self, client, db_engine, monkeypatch):
         from app import init_master_db
@@ -420,14 +420,15 @@ class TestSignupFlow:
             app_row = cur.fetchone()
             assert app_row[0] == "provisioned"
             assert app_row[1] is not None
-            # Documents were uploaded (inside signup_company) and
-            # auto-approved in that same call.
-            assert app_row[2] == "approved"
+            # Documents were uploaded (inside signup_company) and wait for
+            # review -- never approved in the same call, or the automated
+            # check and the platform-admin queue would both skip them --
+            # while the company is already live.
+            assert app_row[2] == "pending_review"
             assert app_row[3] == gst
 
-            # A platform-admin "approve" click against an application
-            # that's already auto-approved is a harmless no-op -- it must
-            # NOT attempt to re-provision or change tenants.status.
+            # The platform admin's "approve" on a live company records the
+            # review -- it must NOT re-provision or change tenants.status.
             self._login_platform_admin(client)
             resp = client.post(f"/super_admin/applications/{application_id}/approve", follow_redirects=False)
             assert resp.status_code in (301, 302)
@@ -451,7 +452,7 @@ class TestSignupFlow:
         schema_name = "att_" + slug.replace("-", "_")
         _drop_schema(db_engine, schema_name)
         try:
-            _application_id, landed = signup_verified(client, monkeypatch, "straightin@test.local", company_name)
+            application_id, landed = signup_verified(client, monkeypatch, "straightin@test.local", company_name)
             assert landed == slug
             with client.session_transaction() as sess:
                 assert sess.get("admin_logged_in") is True
@@ -470,15 +471,26 @@ class TestSignupFlow:
             assert save_company_details(client, slug).headers["Location"] == f"/{slug}/profile"
             assert "1 of 3 done" in client.get(f"/{slug}/profile").get_data(as_text=True)
 
-            upload_documents(client, slug)   # auto-approved in tests
-            assert "2 of 3 done" in client.get(f"/{slug}/profile").get_data(as_text=True)
+            # Submitted documents count as the company's part done, shown
+            # "Under review" until the review approves them.
+            upload_documents(client, slug)
+            page = client.get(f"/{slug}/profile").get_data(as_text=True)
+            assert "2 of 3 done" in page and "Under review" in page
 
-            # Payment: an active auto-debit mandate finishes the checklist.
+            # Payment: an active auto-debit mandate is the last step...
             cur = db_engine.cursor()
             cur.execute("INSERT INTO att_master.auto_debit_mandates (tenant_schema, company_name, status) "
                         "VALUES (%s, %s, 'active')", (schema_name, company_name))
             cur.close()
             db_engine.commit()
+            page = client.get(f"/{slug}/profile").get_data(as_text=True)
+            assert "3 of 3 done" in page and "Under review" in page
+
+            # ...and the checklist goes once the documents are approved.
+            from blueprints.org.applications import _approve_application_reviewed, _fetch_application_row
+            from extensions import app as flask_app
+            with flask_app.test_request_context():
+                assert _approve_application_reviewed(_fetch_application_row(application_id), "test-reviewer")[0]
             assert "Complete your registration" not in client.get(f"/{slug}/profile").get_data(as_text=True)
         finally:
             cur = db_engine.cursor()
@@ -548,7 +560,7 @@ class TestSignupFlow:
             with client.session_transaction() as sess:
                 sess.clear()
             resp = client.post(f"/{subdomain}/login", data={
-                "identifier": "Owner@EmailLogin.test", "password": "password123",
+                "identifier": "Owner@EmailLogin.test", "password": "password-1234",
             }, follow_redirects=False)
             assert resp.status_code == 302 and resp.headers["Location"] == f"/{subdomain}/admin"
             with client.session_transaction() as sess:
@@ -619,9 +631,9 @@ class TestSignupFlow:
             # generic message that never reveals the real owner's details.
             codes = capture_codes(monkeypatch)
             resp = start_signup(client, "impersonator@test.local", "  acme duplicate test  ")
-            assert resp.headers["Location"] == "/create_org"
+            assert resp.headers["Location"] == "/signup"
             assert codes == []
-            page = client.get("/create_org")
+            page = client.get("/signup")
             assert b"already" in page.data
             assert b"dupname@test.local" not in page.data
 
@@ -767,9 +779,9 @@ class TestSignupFlow:
             # still be caught.
             codes = capture_codes(monkeypatch)
             resp = start_signup(client, f"  {shared_email.upper()}  ", "Wholly Unrelated Venture")
-            assert resp.headers["Location"] == "/create_org"
+            assert resp.headers["Location"] == "/signup"
             assert codes == []
-            assert b"already" in client.get("/create_org").data
+            assert b"already" in client.get("/signup").data
 
             cur.execute(
                 "SELECT match_type FROM att_master.tenant_duplicate_alerts "

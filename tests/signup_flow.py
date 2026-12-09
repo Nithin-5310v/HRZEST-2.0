@@ -14,7 +14,7 @@ from tests.conftest import patch_package  # noqa: E402
 FAKE_PDF = b"%PDF-1.4\n" + b"x" * 20
 FAKE_PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 20
 MOBILE = "+91 98765 43210"
-PASSWORD = "password123"
+PASSWORD = "password-1234"
 
 
 def random_gst():
@@ -111,16 +111,6 @@ def upload_documents(client, slug, **extra):
     data = _document_files()
     data.update(extra)
     return client.post(f"/{slug}/settings/company_verification", data=data, content_type="multipart/form-data",
-                       follow_redirects=False)
-
-
-def upload_application_documents(client, application_id, **extra):
-    """Documents through the pre-login page (/create_org/upload_documents),
-    still reached from a rejection email's re-upload link."""
-    data = {"application_id": str(application_id)}
-    data.update(_document_files())
-    data.update(extra)
-    return client.post("/create_org/upload_documents", data=data, content_type="multipart/form-data",
                        follow_redirects=False)
 
 

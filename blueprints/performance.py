@@ -16,8 +16,10 @@ from utils.auth import (
 from utils.helpers import (
     tpath, co_scope_column, hr_scope_column, hr_scope_denied, _db, get_pending_counts, get_company_settings,
     get_employee_sidebar_info, company_today, int_param, emp_id_param,
-    self_service_emp_id, self_service_return_path,
+    self_service_emp_id, self_service_return_path, audit_read, admin_actor, own_record_denied,
 )
+from utils.csv_export import spreadsheet_safe
+from utils.data_cache import data_cache
 from extensions import limiter, log_security_event
 
 performance_bp = Blueprint("performance", __name__)
@@ -113,14 +115,18 @@ def _acting_hr_username():
 
 
 def _hr_write_denied(emp_id):
-    """True if the acting principal is HR and may not write performance data
-    for emp_id: not one of its assigned employees, or itself. Unlike
-    hr_scope_denied() -- which deliberately allows self-access so an HR
-    session can still see its own record -- a write path must never let HR
-    rate its own review/KPIs. Always False for non-HR roles."""
+    """True if the acting principal may not write performance data for
+    emp_id. Nobody below the owner rates their own review or KPIs
+    (own_record_denied) -- ratings feed the performance bonus. HR may write
+    only for its assigned employees; any other team-scoped role only for its
+    team (hr_scope_denied). Unlike hr_scope_denied() alone -- which lets a
+    role-holder see its own record -- a write path never lets them rate
+    themselves. Always False for the owner and superadmin."""
+    if own_record_denied(emp_id):
+        return True
     hr_user = _acting_hr_username()
     if not hr_user:
-        return False
+        return hr_scope_denied(emp_id)
     if emp_id == hr_user:
         return True
     with _db() as (cursor, _conn):
@@ -131,6 +137,7 @@ def _hr_write_denied(emp_id):
 
 @performance_bp.route("/api/performance", methods=["GET"])
 @_admin_session_or_api_role_required(*_PERFORMANCE_ROLES)
+@data_cache("performance")
 def api_performance():
     """JSON API endpoint for employee performance reviews from database.
 
@@ -141,7 +148,7 @@ def api_performance():
     """
     hr_user = _acting_hr_username()
     hr_filter = "AND e.assigned_hr_username = %s" if hr_user else ""
-    with _db() as (cursor, conn):
+    with _db() as (cursor, _conn):
         cursor.execute(f"""
             SELECT e.employee_id, e.name, COALESCE(e.role,'Employee'), COALESCE(e.department,'General'),
                    pr.id, COALESCE(pr.overall_rating, 0.0), COALESCE(pr.status, 'Pending Review'),
@@ -324,6 +331,7 @@ def performance():
 
 @performance_bp.route("/performance_review/<emp_id>", methods=["GET"])
 @admin_required
+@require_access("performance")
 def performance_review(emp_id):
     if hr_scope_denied(emp_id):
         flash("Employee not found.", "error")
@@ -386,6 +394,7 @@ def performance_review(emp_id):
 
 @performance_bp.route("/performance_save_review", methods=["POST"])
 @admin_required
+@require_access("performance", "edit")
 def performance_save_review():
     emp_id = emp_id_param(request.form["employee_id"])
     q = int_param(request.form["quarter"])
@@ -429,6 +438,7 @@ def performance_save_review():
 
 @performance_bp.route("/performance_add_kpi", methods=["POST"])
 @admin_required
+@require_access("performance", "edit")
 def performance_add_kpi():
     emp_id = emp_id_param(request.form["employee_id"])
     q = int_param(request.form["quarter"])
@@ -473,6 +483,7 @@ def performance_add_kpi():
 
 @performance_bp.route("/performance_rate_kpi", methods=["POST"])
 @admin_required
+@require_access("performance", "edit")
 def performance_rate_kpi():
     kpi_id = int_param(request.form["kpi_id"])
     emp_id = emp_id_param(request.form["employee_id"])
@@ -520,6 +531,7 @@ def performance_rate_kpi():
 
 @performance_bp.route("/performance_delete_kpi", methods=["POST"])
 @admin_required
+@require_access("performance", "edit")
 def performance_delete_kpi():
     kpi_id = int_param(request.form["kpi_id"])
     emp_id = emp_id_param(request.form["employee_id"])
@@ -614,6 +626,7 @@ def performance_employee_comment():
 
 @performance_bp.route("/api/employee/performance", methods=["GET"])
 @employee_api_required
+@data_cache("performance")
 def api_my_performance():
     """Bearer-token twin of my_performance() -- same query shape, JSON
     instead of a rendered template."""
@@ -688,6 +701,7 @@ def api_my_performance_comment():
 
 @performance_bp.route("/performance_export")
 @admin_required
+@require_access("performance")
 @limiter.limit("10 per minute")
 def performance_export():
     import io
@@ -779,7 +793,7 @@ def performance_export():
         row_data = [emp_id, name, role, dept, kpi_counts.get(emp_id, 0),
                     rating if rating else "--", status, feedback]
         for c_idx, val in enumerate(row_data, 1):
-            cell = ws1.cell(row=r_idx, column=c_idx, value=val)
+            cell = ws1.cell(row=r_idx, column=c_idx, value=spreadsheet_safe(val))
             style_data_cell(cell, r_idx)
             if c_idx == 6 and isinstance(val, (int, float)) and val > 0:
                 if val >= 4:
@@ -809,7 +823,7 @@ def performance_export():
 
     for r_idx, (emp_id, name, title, desc, target, achievement, weight, rating, comments) in enumerate(kpis, 2):
         for c_idx, val in enumerate([emp_id, name, title, desc, target, achievement, weight, rating or "--", comments], 1):
-            cell = ws2.cell(row=r_idx, column=c_idx, value=val)
+            cell = ws2.cell(row=r_idx, column=c_idx, value=spreadsheet_safe(val))
             style_data_cell(cell, r_idx)
         ws2.row_dimensions[r_idx].height = 20
     ws2.freeze_panes = "A2"
@@ -854,7 +868,7 @@ def performance_export():
     ]
     for r_idx, row in enumerate(sample_rows, 3):
         for c_idx, val in enumerate(row, 1):
-            cell = ws3.cell(row=r_idx, column=c_idx, value=val)
+            cell = ws3.cell(row=r_idx, column=c_idx, value=spreadsheet_safe(val))
             cell.border = border
             cell.alignment = Alignment(vertical="center")
             if r_idx % 2 == 0:
@@ -865,6 +879,7 @@ def performance_export():
     wb.save(buf)
     buf.seek(0)
     filename = f"performance_Q{q}_{yr}.xlsx"
+    audit_read("export_performance_reviews", "performance_reviews", f"Q{q} {yr}", format="xlsx")
     from flask import send_file
     return send_file(buf, as_attachment=True, download_name=filename,
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
@@ -872,6 +887,7 @@ def performance_export():
 
 @performance_bp.route("/performance_import", methods=["POST"])
 @admin_required
+@require_access("performance", "edit")
 def performance_import():
     import io
     import openpyxl
@@ -1007,9 +1023,13 @@ def performance_import():
     if _hr_user:
         cursor.execute("SELECT employee_id FROM employees WHERE is_active=1 AND assigned_hr_username=%s", (_hr_user,))
     else:
-        cursor.execute("SELECT employee_id FROM employees WHERE is_active=1")
+        _scope, _scope_args = hr_scope_column()
+        cursor.execute(f"SELECT employee_id FROM employees WHERE is_active=1 {_scope}", _scope_args)  # nosec B608
     valid_ids = {r[0] for r in cursor.fetchall()}
-    valid_ids.discard(_hr_user)
+    # Nobody below the owner imports ratings for themselves.
+    _me, _my_role = admin_actor()
+    if _my_role not in ("admin", "superadmin"):
+        valid_ids.discard(_me)
 
     imported = 0
     unknown = []

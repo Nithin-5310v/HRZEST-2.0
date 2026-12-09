@@ -97,7 +97,7 @@
                    autocomplete="off"
                    data-on-input="applyFilters()" />
           </div>
-          <span class="emp-count" id="empCount">{{ employees | length }} employee{{ 's' if employees | length != 1 }}</span>
+          <span class="emp-count lc-vt-target" id="empCount"><span data-live-count="total">{{ employees | length }}</span> employee{{ 's' if employees | length != 1 }}</span>
           <button class="btn-add" data-on-click="openModal('importModal')" title="Register many employees from an Excel sheet">
             <i class="ti ti-file-spreadsheet"></i> Import from Excel
           </button>
@@ -193,7 +193,7 @@
                 <td class="col-mobile-hide">
                   {% if face_image %}
                     <button class="avatar-btn" data-on-click="openLightbox(this.dataset.empId,this.dataset.empName,true)" data-emp-id="{{ emp_id|e }}" data-emp-name="{{ name|e }}" title="View photo">
-                      <img class="avatar" src="/dataset/{{ emp_id }}.jpg" alt="{{ name }}"
+                      <img class="avatar" src="/dataset/{{ emp_id }}.jpg" alt="{{ name }}" loading="lazy"
                            data-on-error="HZ.showNextOnError(this)" />
                       <div class="avatar-ph avatar-ini c{{ name|avatar_color }} u-d-none">{{ name|avatar_initials }}</div>
                       <div class="avatar-eye"><i class="ti ti-eye"></i></div>

@@ -74,6 +74,7 @@
   {# Search row below the blue banner -- same as the admin dashboard
        (static/portal-search.js; HR sessions see HR-allowed entries only). #}
   <link rel="stylesheet" href="{{ static_url('portal-search.css') }}" />
+  <h1 class="u-sr-only">HR Dashboard</h1>
   <div class="page-header page-header--toolbar">
     <div class="admin-search-wrap dash-search" id="adminSearchWrap" role="search">
       <i class="ti ti-search admin-search-icon" aria-hidden="true"></i>
@@ -90,14 +91,18 @@
 
   <div class="hr-tabs">
     <button type="button" class="hr-tab active" id="hrtab-overview" data-on-click="showHrView('overview')">Overview</button>
-    <button type="button" class="hr-tab" id="hrtab-employees" data-on-click="showHrView('employees')">Employees</button>
-    <button type="button" class="hr-tab" id="hrtab-attendance" data-on-click="showHrView('attendance')">Attendance</button>
-    <button type="button" class="hr-tab" id="hrtab-leave" data-on-click="showHrView('leave')">Leave</button>
+    {# Only the modules this role has in Settings -> Roles & Access; the data
+       routes behind each tab check the same (blueprints/hr_dashboard.py).
+       Payroll and Reports stay: HR sees its assigned team's pay and reports
+       here by design (tests/test_hr_dashboard.py's TestHrDashboardPayroll). #}
+    {% if can_access('employees') %}<button type="button" class="hr-tab" id="hrtab-employees" data-on-click="showHrView('employees')">Employees</button>{% endif %}
+    {% if can_access('attendance') %}<button type="button" class="hr-tab" id="hrtab-attendance" data-on-click="showHrView('attendance')">Attendance</button>{% endif %}
+    {% if can_access('leaves') %}<button type="button" class="hr-tab" id="hrtab-leave" data-on-click="showHrView('leave')">Leave</button>{% endif %}
     <button type="button" class="hr-tab" id="hrtab-payroll" data-on-click="showHrView('payroll')">Payroll</button>
     <button type="button" class="hr-tab" id="hrtab-reports" data-on-click="showHrView('reports')">Reports</button>
-    <button type="button" class="hr-tab" id="hrtab-onboarding" data-on-click="showHrView('onboarding')">Onboarding</button>
-    <button type="button" class="hr-tab" id="hrtab-performance" data-on-click="showHrView('performance')">Performance</button>
-    <button type="button" class="hr-tab" id="hrtab-tickets" data-on-click="showHrView('tickets')">Tickets</button>
+    {% if can_access('onboarding') %}<button type="button" class="hr-tab" id="hrtab-onboarding" data-on-click="showHrView('onboarding')">Onboarding</button>{% endif %}
+    {% if can_access('performance') %}<button type="button" class="hr-tab" id="hrtab-performance" data-on-click="showHrView('performance')">Performance</button>{% endif %}
+    {% if can_access('tickets') %}<button type="button" class="hr-tab" id="hrtab-tickets" data-on-click="showHrView('tickets')">Tickets</button>{% endif %}
     <button type="button" class="hr-tab" id="hrtab-policies" data-on-click="showHrView('policies')">Policies &amp; Holidays</button>
   </div>
 
@@ -716,7 +721,8 @@
   if (!initial) {
     try { initial = localStorage.getItem('hrDashboardView') || ''; } catch (e) {}
   }
-  if (initial && document.getElementById('hrview-' + initial)) {
+  // Only a tab this role still has (a module removed since is not reopened).
+  if (initial && document.getElementById('hrview-' + initial) && document.getElementById('hrtab-' + initial)) {
     showHrView(initial);
   }
 })();

@@ -56,12 +56,4 @@ describe('crashReporting', () => {
       expect.objectContaining({ enabled: false })
     );
   });
-
-  it('re-exports the Sentry module for callers that need it directly', () => {
-    jest.resetModules();
-    const Sentry = require('@sentry/react-native');
-    const { Sentry: ReExportedSentry } = require('../crashReporting');
-
-    expect(ReExportedSentry).toBe(Sentry);
-  });
 });

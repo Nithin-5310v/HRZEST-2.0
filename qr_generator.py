@@ -59,7 +59,10 @@ def _legacy_qr_accepted(today=None) -> bool:
     except ValueError:
         _log.error("QR_LEGACY_ACCEPT_UNTIL=%r is not YYYY-MM-DD -- legacy QR codes refused", raw)
         return False
-    return (today or datetime.date.today()) <= until
+    if today is None:
+        from utils.helpers import platform_today
+        today = platform_today()
+    return today <= until
 
 
 def generate_qr(emp_id, tenant=None):
@@ -99,6 +102,86 @@ def generate_qr(emp_id, tenant=None):
     if err:
         raise RuntimeError(f"Failed to save QR code for {emp_id}: {err}")
     return stored_ref
+
+
+def badge_details(emp_id):
+    """The details printed on an employee's QR badge: company, name,
+    employee ID, role, email and mobile (decrypted), or None when the
+    employee isn't in this company."""
+    from database import get_db_connection
+    from utils.helpers import decrypt_pii, get_company_settings
+    db = get_db_connection()
+    cursor = db.cursor()
+    try:
+        cursor.execute("SELECT employee_id, name, COALESCE(role,''), email, phone FROM employees "
+                       "WHERE employee_id=%s", (emp_id,))
+        row = cursor.fetchone()
+    finally:
+        cursor.close()
+        db.close()
+    if not row:
+        return None
+    return {"company": (get_company_settings() or {}).get("company_name", ""), "employee_id": row[0],
+            "name": row[1] or "", "role": row[2] or "", "email": (decrypt_pii(row[3]) or "").strip(),
+            "mobile": (decrypt_pii(row[4]) or "").strip()}
+
+
+def qr_badge_png(emp_id, details=None, tenant=None):
+    """PNG bytes: the employee's attendance QR with their details printed
+    under it -- company, name, employee ID, role, email and mobile (owner's
+    request, 2026-12-02) -- for downloading and printing.
+
+    The code is exactly generate_qr()'s check-in code ("<employee_id>.
+    <signature>"); the details are printed, not encoded, because every
+    scanner -- the kiosk, the portal and the mobile app's -- reads only that
+    exact text, and a QR holding more would stop check-in on the apps
+    already installed. Built fresh on every download, so a renamed employee
+    (utils/employee_ids.py) or a changed email shows at once."""
+    from PIL import Image, ImageDraw
+    from blueprints.employees.id_cards import _idc_font
+
+    details = details or badge_details(emp_id) or {"employee_id": emp_id}
+    tenant = tenant or _default_tenant_key()
+    qr = qrcode.QRCode(box_size=10, border=3)
+    qr.add_data(f"{emp_id}.{_qr_signature(emp_id, tenant)}")
+    qr.make(fit=True)
+    code = qr.make_image(fill_color="black", back_color="white").get_image().convert("RGB")
+
+    width = max(code.width, 620)
+    pad = 28
+    lines = []
+    if details.get("company"):
+        lines.append((details["company"], _idc_font(22, bold=True), (30, 58, 138)))
+    lines.append((details.get("name") or "", _idc_font(30, bold=True), (15, 23, 42)))
+    for label, key in (("Employee ID", "employee_id"), ("Role", "role"), ("Email", "email"), ("Mobile", "mobile")):
+        if details.get(key):
+            lines.append((f"{label}: {details[key]}", _idc_font(22), (51, 65, 85)))
+
+    def fit(text, font):
+        """Shortened with an ellipsis to fit the badge's width."""
+        limit = width - 2 * pad
+        if font.getlength(text) <= limit:
+            return text
+        while text and font.getlength(text + "…") > limit:
+            text = text[:-1]
+        return text + "…"
+
+    line_gap = 12
+    heights = [font.getbbox("Ag")[3] for _t, font, _c in lines if _t]
+    text_height = sum(heights) + line_gap * max(0, len(heights) - 1)
+    badge = Image.new("RGB", (width, code.height + text_height + 2 * pad), "white")
+    badge.paste(code, ((width - code.width) // 2, 0))
+    draw = ImageDraw.Draw(badge)
+    y = code.height + pad // 2
+    for text, font, color in lines:
+        if not text:
+            continue
+        text = fit(text, font)
+        draw.text(((width - font.getlength(text)) / 2, y), text, font=font, fill=color)
+        y += font.getbbox("Ag")[3] + line_gap
+    buf = BytesIO()
+    badge.save(buf, format="PNG")
+    return buf.getvalue()
 
 
 def verify_qr_value(qr_value: str):

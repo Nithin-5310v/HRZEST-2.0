@@ -1,0 +1,124 @@
+{#- The glass login-code card: static/glass-otp.css + static/glass-otp.js.
+    Include it inside .auth-split, after _auth_promo.html. Set first:
+      gotp_action   where the code is posted (field otp_code)
+      gotp_resend   where "Resend code" posts
+      gotp_restart  the "Start over" link
+      gotp_user     who is signing in (display only); empty -> the code step
+                    is over (expired / used up): no form, just "Sign in again"
+      gotp_wait     seconds until a new code may be asked for
+      gotp_go       the button's label
+    optional (the SOC console's code step uses them):
+      gotp_field / gotp_maxlen / gotp_pattern   the code input (otp_code, 6, [0-9]{6})
+      gotp_hidden / gotp_resend_hidden          extra hidden fields, {name: value}
+      gotp_sub      the line under the title
+      gotp_restart_form  {name: value} -> "Start over" posts these to gotp_action
+      gotp_restart_label, gotp_brand (a line above the icon), gotp_auto (dark
+      glass unless the device is in light mode), gotp_solo (no promo column)
+    plus `error` / `notice` / flashed ("error" | "notice") messages. Without
+    JS (always on the SOC page) the code box is six CSS slots. -#}
+{%- set _field = gotp_field | default("otp_code") %}
+<div class="gotp-col{% if gotp_auto %} gotp-auto{% endif %}{% if gotp_solo %} gotp-solo{% endif %}">
+  <svg class="gotp-ribbons" viewBox="0 0 720 860" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+    <defs>
+      <linearGradient id="gotp-rb1" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#2563eb" stop-opacity="0"/><stop offset=".45" stop-color="#3b82f6" stop-opacity=".55"/><stop offset="1" stop-color="#93c5fd" stop-opacity="0"/></linearGradient>
+      <linearGradient id="gotp-rb2" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#6366f1" stop-opacity="0"/><stop offset=".55" stop-color="#6366f1" stop-opacity=".35"/><stop offset="1" stop-color="#2563eb" stop-opacity="0"/></linearGradient>
+      <linearGradient id="gotp-rb3" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#60a5fa" stop-opacity="0"/><stop offset=".5" stop-color="#60a5fa" stop-opacity=".5"/><stop offset="1" stop-color="#1d4ed8" stop-opacity="0"/></linearGradient>
+    </defs>
+    <path d="M-60 210 C 170 90, 360 330, 780 170" stroke="url(#gotp-rb1)" stroke-width="54"/>
+    <path d="M-80 520 C 190 380, 420 700, 800 470" stroke="url(#gotp-rb2)" stroke-width="86"/>
+    <path d="M-40 720 C 240 610, 420 800, 760 650" stroke="url(#gotp-rb3)" stroke-width="34"/>
+  </svg>
+
+  <div class="gotp-wrap">
+    <div class="gotp-shadow"></div>
+    <svg class="gotp-corner tl" viewBox="0 0 48 48" aria-hidden="true" focusable="false"><path d="M0,14 Q0,0 14,0 L46,0 L0,46 Z"/></svg>
+    <svg class="gotp-corner br" viewBox="0 0 48 48" aria-hidden="true" focusable="false"><path d="M48,34 Q48,48 34,48 L2,48 L48,2 Z"/></svg>
+
+    <section class="gotp{% if not gotp_user %} locked{% endif %}" aria-labelledby="gotp-h" data-wait="{{ gotp_wait | default(0) | int }}">
+      <svg class="gotp-outline" aria-hidden="true" focusable="false">
+        <defs>
+          <linearGradient id="gotp-ob" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".5" stop-color="#bfdbfe"/><stop offset="1" stop-color="#2563eb" stop-opacity=".55"/></linearGradient>
+          <linearGradient id="gotp-og" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".5" stop-color="#86efac"/><stop offset="1" stop-color="#16a34a" stop-opacity=".7"/></linearGradient>
+        </defs>
+        <path class="o-base" stroke="url(#gotp-ob)"/><path class="o-ok" stroke="url(#gotp-og)"/>
+      </svg>
+      <div class="gotp-tint"></div>
+
+      {% if gotp_brand %}
+      <div class="gotp-brand" aria-hidden="true"><span class="gotp-mark"><img src="/static/brand/hrzest-mark.svg" alt=""></span><span>{{ gotp_brand }}</span></div>
+      {% endif %}
+      <div class="gotp-ico" aria-hidden="true">
+        <svg class="key" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16.555 3.843l3.602 3.602a2.877 2.877 0 0 1 0 4.069l-2.643 2.643a2.877 2.877 0 0 1-4.069 0l-.301-.301-6.558 6.558a2 2 0 0 1-1.239.578L5.172 21H4a1 1 0 0 1-.993-.883L3 20v-1.172a2 2 0 0 1 .467-1.284l.119-.13L4 17h2v-2h2v-2l2.144-2.144-.301-.301a2.877 2.877 0 0 1 0-4.069l2.643-2.643a2.877 2.877 0 0 1 4.069 0z"/><path d="M15 9h.01"/></svg>
+        <svg class="shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/><path d="M9 12l2 2 4-4"/></svg>
+      </div>
+      <h1 class="gotp-swap" id="gotp-h"><span class="s-go">Verify <em>OTP</em></span><span class="s-ok" aria-hidden="true">Verified <em>Successfully</em></span></h1>
+      <p class="gotp-swap"><span class="s-go">{% if not gotp_user %}This sign-in code can no longer be used.{% elif gotp_sub %}{{ gotp_sub }}{% else %}Enter the 6-digit security code sent to your email. It expires in 5 minutes.{% endif %}</span><span class="s-ok" aria-hidden="true">Your security verification code has been confirmed.</span></p>
+
+      {%- set _flashes = get_flashed_messages(with_categories=true) %}
+      {%- set _err = error or (_flashes | selectattr(0, "equalto", "error") | map(attribute=1) | first) %}
+      {%- set _note = notice or (_flashes | selectattr(0, "equalto", "notice") | map(attribute=1) | first) %}
+      <div class="gotp-alert{% if _err %} show{% endif %}" role="alert">{{ _err or "" }}</div>
+      <div class="gotp-note{% if _note %} show{% endif %}" role="status">{{ _note or "" }}</div>
+      <p class="gotp-sr" aria-live="polite" data-gotp-live></p>
+
+      {% if gotp_user %}
+      <form class="gotp-form" id="gotp-form" method="post" action="{{ gotp_action }}" autocomplete="off">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        {%- for name, value in (gotp_hidden or {}).items() %}
+        <input type="hidden" name="{{ name }}" value="{{ value }}">
+        {%- endfor %}
+        <div class="gotp-stage">
+          <div class="gotp-slots">
+            <i></i><i></i><i></i><i></i><i></i><i></i>
+            <input class="gotp-input" id="gotp-code" name="{{ _field }}" type="text" inputmode="numeric"
+                   autocomplete="one-time-code" maxlength="{{ gotp_maxlen | default(6) }}"
+                   pattern="{{ gotp_pattern | default('[0-9]{6}') }}" required autofocus
+                   placeholder="000000" aria-label="6-digit security code" aria-describedby="gotp-h">
+          </div>
+          <div class="gotp-pulse"></div><div class="gotp-pulse p2"></div>
+          <div class="gotp-ring" aria-hidden="true"></div>
+        </div>
+      </form>
+      <form class="gotp-resend" method="post" action="{{ gotp_resend }}">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        {%- for name, value in (gotp_resend_hidden or {}).items() %}
+        <input type="hidden" name="{{ name }}" value="{{ value }}">
+        {%- endfor %}
+        Didn't receive the code?
+        {%- set _w = gotp_wait | default(0) | int %}
+        <span class="rs">Resend in <b data-gotp-timer>{{ "%02d:%02d" | format(_w // 60, _w % 60) }}</b></span>
+        <button type="submit" class="rs-btn">Resend code</button>
+      </form>
+      <button class="gotp-go" type="submit" form="gotp-form">
+        <span class="g1">{{ gotp_go | default("Verify & Proceed") }} <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+        <span class="g2" aria-hidden="true"><i class="gotp-spin"></i> Verifying Code…</span>
+        <span class="g3" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/><path d="M9 12l2 2 4-4"/></svg> Verified &amp; Secured</span>
+      </button>
+      {% elif gotp_restart_form %}
+      <form method="post" action="{{ gotp_action }}">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        {%- for name, value in gotp_restart_form.items() %}
+        <input type="hidden" name="{{ name }}" value="{{ value }}">
+        {%- endfor %}
+        <button class="gotp-go" type="submit"><span class="g1">Sign in again</span></button>
+      </form>
+      {% else %}
+      <a class="gotp-go" href="{{ gotp_restart }}"><span class="g1">Sign in again <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></a>
+      {% endif %}
+    </section>
+  </div>
+  {% if gotp_user %}
+  <div class="gotp-below">Signing in as <b>{{ gotp_user }}</b> · {% if gotp_restart_form %}
+    <form class="gotp-inline" method="post" action="{{ gotp_action }}">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      {%- for name, value in gotp_restart_form.items() %}
+      <input type="hidden" name="{{ name }}" value="{{ value }}">
+      {%- endfor %}
+      <button class="gotp-linkbtn" type="submit">{{ gotp_restart_label | default("Start over") }}</button>
+    </form>
+    {%- else %}
+    <a href="{{ gotp_restart }}">{{ gotp_restart_label | default("Start over") }}</a>
+    {%- endif %}
+  </div>
+  {% endif %}
+</div>

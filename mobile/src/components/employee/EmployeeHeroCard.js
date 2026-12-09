@@ -14,16 +14,10 @@ export default function EmployeeHeroCard({
   employeeName,
   designation,
   employeeId,
-  date,
   attendance,
   onCheckIn,
   checking,
-  onMenu,
-  onLogout,
   photoUrl,
-  onScanQR,
-  onOpenIdCard,
-  onOpenAiHelpdesk,
 }) {
   const { user } = useAuth();
 
@@ -112,8 +106,8 @@ export default function EmployeeHeroCard({
               : completed
               ? "Shift Completed"
               : checkedIn
-              ? "Currently Checked In"
-              : "Tap to Check In"}
+              ? "Check Out"
+              : "Check In"}
           </Text>
         </TouchableOpacity>
         <Text style={styles.dateText}>{todayStr}</Text>

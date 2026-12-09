@@ -34,7 +34,7 @@ QR_FOLDER = os.path.join(flask_app.root_path, "private_uploads", "qrcodes")
 
 def _fake_jpeg_bytes():
     buf = io.BytesIO()
-    Image.new("RGB", (10, 10), color=(80, 90, 100)).save(buf, format="JPEG")
+    Image.new("RGB", (240, 240), color=(80, 90, 100)).save(buf, format="JPEG")
     buf.seek(0)
     return buf.read()
 
@@ -61,23 +61,6 @@ def _cleanup_employee(db_engine, emp_id):
                  os.path.join(QR_FOLDER, emp_id + ".png")):
         if os.path.exists(path):
             os.remove(path)
-
-
-class TestEmployeeLoginUrlHelper:
-    def test_no_session_falls_back_to_bare_login(self, client):
-        with flask_app.test_request_context("/"):
-            from utils.helpers import employee_login_url
-            url = employee_login_url()
-            assert url.endswith("/login")
-            assert url.startswith("http")
-
-    def test_tenant_slug_in_session_is_included(self, client):
-        with flask_app.test_request_context("/"):
-            from flask import session
-            session["tenant_slug"] = "acme"
-            from utils.helpers import employee_login_url
-            url = employee_login_url()
-            assert url.endswith("/acme/login")
 
 
 class TestAddEmployeePageWelcomeEmail:
@@ -139,8 +122,11 @@ class TestApiRegisterEmployeeWelcomeEmail:
             to, subject, html = sent[0]
             assert to == "welmail003@test.local"
             assert "/employee_reset_password/" in html and "/login" in html
-            # No password given: the account's temporary password is the Employee ID.
-            assert html.count(emp_id) >= 2 and "Temporary password" in html
+            # No password given: the temporary password is random (it used to be
+            # the Employee ID, which anyone knowing the ID could use first --
+            # security review 2026-11-20).
+            assert emp_id in html and "Temporary password" in html
+            assert "Temporary password" in html
         finally:
             _cleanup_employee(db_engine, emp_id)
 

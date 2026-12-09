@@ -16,7 +16,7 @@ from email import encoders
 from email.utils import formatdate, make_msgid
 from database import get_db_connection, get_master_db
 from extensions import app, app_log
-from utils.helpers import decrypt_pii
+from utils.helpers import decrypt_pii, platform_today
 from utils import graph_mail
 
 
@@ -29,6 +29,43 @@ def _mask_email(email):
         return "***"
     local, _, domain = email.partition("@")
     return f"{local[:1]}***@{domain}"
+
+
+_SMTP_PORTS = frozenset({25, 465, 587, 2525})
+
+
+def smtp_host_problem(host, port):
+    """Why a tenant-set SMTP host/port may not be used, or None.
+
+    Security review 2026-11-20: the host is company-entered, so without this
+    the "send test email" button could make the server connect to internal
+    addresses (cloud metadata 169.254.169.254, 10.x, localhost services) and
+    probe them. Only the usual mail ports, and only hosts that resolve to
+    public addresses. A name that doesn't resolve is left to fail normally.
+    Off in development (APP_ENV=development), where a local relay is normal.
+    """
+    import ipaddress
+    import socket
+    if os.environ.get("APP_ENV", "production") == "development":
+        return None
+    try:
+        port = int(port)
+    except (TypeError, ValueError):
+        return "SMTP port must be a number."
+    if port not in _SMTP_PORTS:
+        return "SMTP port must be one of 25, 465, 587 or 2525."
+    host = (host or "").strip()
+    if not host:
+        return "SMTP host is required."
+    try:
+        infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
+    except (socket.gaierror, UnicodeError):
+        return None
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        if not ip.is_global or ip.is_multicast:
+            return "SMTP host must be a public mail server."
+    return None
 
 
 def get_email_config():
@@ -111,11 +148,22 @@ def public_contact_email():
     return os.environ.get("CONTACT_EMAIL", "").strip() or "contact@hrzest.com"
 
 
+def public_contact_mailto():
+    """Where the website's email links send mail: CONTACT_MAILTO, else
+    noreply@hrzest.com (the team's Microsoft 365 mailbox; owner's choice,
+    30 Nov 2026). The pages keep SHOWING public_contact_email()
+    (contact@hrzest.com); only the link target, the mailto: address, is
+    this one. Never SUPPORT_EMAIL: a link's target is visible in the page
+    source and in the visitor's mail app, and SUPPORT_EMAIL may be a team
+    member's own mailbox."""
+    return os.environ.get("CONTACT_MAILTO", "").strip() or "noreply@hrzest.com"
+
+
 def render_email(template, **context):
     """HTML of templates/emails/<template> (layout: emails/base.html).
     Rendered on the app's Jinja environment directly, so it works outside a
     request too (the queue worker, schedulers); .html templates autoescape."""
-    context.setdefault("year", _dt.date.today().year)
+    context.setdefault("year", platform_today().year)
     return app.jinja_env.get_template(f"emails/{template}").render(**context)
 
 
@@ -225,13 +273,20 @@ def send_email_smtp(to_email, subject, html_body, config,
     alt.attach(MIMEText(html_body, "html", "utf-8"))
     msg.attach(alt)
     if attachment_bytes and attachment_filename:
-        part = MIMEBase("application", "octet-stream")
+        # The attachment's real type (a payslip is application/pdf), so mail
+        # apps open it as a document rather than an unknown file.
+        import mimetypes
+        maintype, subtype = (mimetypes.guess_type(attachment_filename)[0] or "application/octet-stream").split("/", 1)
+        part = MIMEBase(maintype, subtype, name=attachment_filename)
         part.set_payload(attachment_bytes)
         encoders.encode_base64(part)
         part.add_header("Content-Disposition", f'attachment; filename="{attachment_filename}"')
         msg.attach(part)
     context = ssl.create_default_context()
     port = int(config.get("port", 587))
+    _host_err = smtp_host_problem(config.get("host"), port)
+    if _host_err:
+        raise ValueError(_host_err)
     if port == 465:
         with smtplib.SMTP_SSL(config["host"], port, context=context, timeout=20) as server:
             server.login(config["user"], config["password"])
@@ -420,6 +475,82 @@ def build_new_ip_login_email(display_name, identifier, ip_address, login_time_st
 </div>"""
 
 
+def build_email_changed_email(username, new_email_masked, ip_address, when_str):
+    """To the address that was just replaced: where the account's sign-in codes
+    and password resets go has changed. Every value is escaped; the new address
+    is shown masked."""
+    _id = _html.escape(str(username))
+    _new = _html.escape(str(new_email_masked))
+    _ip = _html.escape(str(ip_address or "unknown"))
+    _when = _html.escape(str(when_str))
+    return f"""
+<div style="font-family:Segoe UI,sans-serif;max-width:540px;margin:auto;background:#f8fafc;border-radius:16px;overflow:hidden;border:1px solid #fecaca;">
+  <div style="background:#991b1b;padding:24px 28px;color:white;">
+    <div style="font-size:20px;font-weight:700;">Your account email was changed</div>
+    <div style="font-size:13px;opacity:0.8;margin-top:4px;">HRzest.com</div>
+  </div>
+  <div style="padding:28px;">
+    <p style="color:#475569;font-size:14px;">The email address of the admin account <strong>{_id}</strong> was changed
+      from this address to <strong>{_new}</strong>. Sign-in codes and password-reset links now go there.</p>
+    <table style="width:100%;border-collapse:collapse;font-size:14px;margin:16px 0;">
+      <tr style="background:#f1f5f9;"><td style="padding:10px 14px;color:#555;font-weight:600;width:120px;">Changed from</td>
+          <td style="padding:10px 14px;">{_ip}</td></tr>
+      <tr><td style="padding:10px 14px;color:#555;font-weight:600;">Time</td><td style="padding:10px 14px;">{_when}</td></tr>
+    </table>
+    <div style="background:#fee2e2;border-left:4px solid #dc2626;border-radius:8px;padding:16px 18px;margin:20px 0;">
+      <p style="margin:0;font-size:13px;color:#991b1b;font-weight:700;">Did you make this change?</p>
+      <p style="margin:8px 0 0;font-size:13px;color:#7f1d1d;">If yes, nothing else is needed.</p>
+      <p style="margin:10px 0 0;font-size:13px;color:#7f1d1d;font-weight:700;">If not, someone may have your password:</p>
+      <ol style="margin:6px 0 0;padding-left:18px;font-size:13px;color:#7f1d1d;">
+        <li>Sign in and change your password, then set your email back (Settings, Admin Recovery Email).</li>
+        <li>If you can no longer sign in, contact HRZEST support from this address straight away.</li>
+      </ol>
+    </div>
+    <p style="font-size:12px;color:#94a3b8;margin-top:20px;">This is an automated security notification -- replies aren't monitored.</p>
+  </div>
+</div>"""
+
+
+def notify_email_changed(old_email, username, new_email, ip_address):
+    """Tell the address that was replaced (utils/account_email.py). Best-effort:
+    a mail failure is logged, never raised, and never undoes the change."""
+    if not old_email or (old_email or "").strip().lower() == (new_email or "").strip().lower():
+        return
+    try:
+        cfg = get_email_config()
+        if not cfg:
+            app_log.warning("email-changed notice for %s not sent: email is not configured", username)
+            return
+        when = _dt.datetime.now().strftime("%d %b %Y, %I:%M %p")
+        send_email_async(old_email, "Your HRZEST account email was changed",
+                         build_email_changed_email(username, _mask_email(new_email), ip_address, when), cfg)
+    except Exception as e:
+        app_log.error("email-changed notice for %s failed: %s", username, e)
+
+
+def _log_new_login_ip(identifier, attempt_type, ip_address, known_ips):
+    """Tell the SOC an account signed in from an address it has never used (it has
+    a history: the first sign-in has nothing to compare with). With the GeoIP
+    files installed it also says whether the country is new -- what the
+    admin_new_country and account_takeover_pattern rules read
+    (utils/detections.py). Never raises."""
+    try:
+        from extensions import log_security_event
+        from utils import ip_geo
+        from utils.auth import _account_key
+
+        def country(ip):
+            return (ip_geo.lookup(ip) or {}).get("country_code")
+        here = country(ip_address)
+        before = {c for c in (country(ip) for ip in known_ips) if c}
+        log_security_event("auth.new_login_ip", "Sign-in from an address this account has not used before",
+                           level="INFO", identifier=identifier, attempt_type=attempt_type, country=here,
+                           new_country=bool(here and before and here not in before),
+                           account_key=_account_key(identifier))
+    except Exception as exc:
+        app_log.warning("new sign-in address event not recorded: %s", exc)
+
+
 def notify_if_new_login_ip(identifier, attempt_type, ip_address, display_name, to_email):
     """Record ip_address for this account; queue a 'new sign-in' security
     email to the account owner only if it's genuinely new against an
@@ -439,10 +570,11 @@ def notify_if_new_login_ip(identifier, attempt_type, ip_address, display_name, t
         db = get_db_connection()
         cur = db.cursor()
         cur.execute(
-            "SELECT COUNT(*) FROM known_login_ips WHERE identifier=%s AND attempt_type=%s",
+            "SELECT ip_address FROM known_login_ips WHERE identifier=%s AND attempt_type=%s LIMIT 500",
             (identifier, attempt_type)
         )
-        existing_count = cur.fetchone()[0]
+        known_ips = [r[0] for r in cur.fetchall()]
+        existing_count = len(known_ips)
         cur.execute(
             "SELECT 1 FROM known_login_ips WHERE identifier=%s AND attempt_type=%s AND ip_address=%s",
             (identifier, attempt_type, ip_address)
@@ -464,6 +596,7 @@ def notify_if_new_login_ip(identifier, attempt_type, ip_address, display_name, t
     is_first_ever_login = (existing_count == 0)
     if already_known or is_first_ever_login:
         return
+    _log_new_login_ip(identifier, attempt_type, ip_address, known_ips)
 
     try:
         cfg = get_email_config()

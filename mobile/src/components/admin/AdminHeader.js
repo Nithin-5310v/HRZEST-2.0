@@ -28,7 +28,7 @@ export default function AdminHeader({
   const go = (route, params) => {
     try {
       navigation.navigate(route, params);
-    } catch (e) {
+    } catch {
       // The route isn't registered on this navigator
     }
   };

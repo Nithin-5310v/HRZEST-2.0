@@ -15,32 +15,41 @@ import calendar
 import io as _io
 import openpyxl
 from markupsafe import escape
+from utils.csp import trusted_html
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from flask import (
     Blueprint, request, session, redirect, jsonify, render_template,
-    flash, current_app,
+    flash, current_app, g,
 )
 
 from database import get_db_connection
+from utils.csv_export import spreadsheet_safe
 from extensions import app_log, limiter, log_security_event
 from utils.auth import (
     admin_required, employee_required, api_required, enforce_ownership, role_required, api_role_required, require_access,
-    email_settings_step_up_valid, any_user_required,
+    email_settings_step_up_valid, any_user_required, api_require_access, employee_api_required,
 )
 from utils.helpers import (
     tpath, _audit, decrypt_pii, encrypt_pii, get_pending_counts, get_company_settings, company_today, coerce_datetime,
-    hr_scope_column, int_param, parse_finite_float, encrypt_amount, amount, self_service_emp_id,
+    hr_scope_column, int_param, parse_finite_float, encrypt_amount, amount, self_service_emp_id, csp_nonce, csp_nonce_attr,
+    audit_changes, audit_read, hr_scope_denied,
 )
-from utils.email_utils import get_email_config, send_email_async, send_email_smtp, _mask_email
+from utils.email_utils import get_email_config, send_email_smtp, _mask_email
 from utils.attendance_utils import (
     get_working_days, fetch_holidays_set, get_billable_past_days, infer_type_legacy,
     standard_working_days_per_month,
 )
-from utils.salary_utils import (
-    build_salary_slip_html, compute_salary_entry, PAYROLL_CONFIG_SQL, payroll_config_from_row,
-    apply_statutory_deductions,
+# build_salary_slip_html stays importable from here for existing callers.
+from utils.salary_utils import (  # noqa: F401
+    build_salary_slip_html,
+    compute_salary_entry, PAYROLL_CONFIG_SQL, payroll_config_from_row,
+    apply_statutory_deductions, pct_label,
 )
 import utils.config as cfg
+import utils.professional_tax as professional_tax
+from utils import overtime as ot
+from utils import payslip as payslip_doc
+from utils.data_cache import data_cache
 
 payroll_bp = Blueprint("payroll", __name__)
 
@@ -73,6 +82,7 @@ def view_salary():
     data = [(r[0], r[1], amount(r[2])) + tuple(r[3:]) for r in cursor.fetchall()]
     cursor.close()
     db.close()
+    audit_read("view_salary_list", "salary_config", None, employees=len(data))
     return render_template("salary.html", salaries=data, active_nav="salary")
 
 
@@ -84,10 +94,18 @@ def update_salary():
     emp_id = request.form["emp_id"]
     salary = request.form["salary"]
     hike_date = request.form.get("hike_date") or None
+    # Team scope, and no self-raise for anyone below the owner (security
+    # review 2026-11-20).
+    if session.get("admin_role") not in ("admin", "superadmin") and (
+            hr_scope_denied(emp_id) or emp_id == session.get("admin_username")):
+        flash("You can't change this salary.", "error")
+        return redirect(tpath("/settings?tab=salary"))
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
-    cursor.execute("SELECT 1 FROM salary_config WHERE employee_id=%s", (emp_id,))
-    if cursor.fetchone():
+    cursor.execute("SELECT salary_per_day, last_revised FROM salary_config WHERE employee_id=%s", (emp_id,))
+    prev = cursor.fetchone()
+    before = {"salary_per_day": amount(prev[0]), "last_revised": prev[1]} if prev else {}
+    if prev:
         cursor.execute(
             "UPDATE salary_config SET salary_per_day=%s, last_revised=%s WHERE employee_id=%s",
             (encrypt_amount(salary), hike_date or company_today(), emp_id)
@@ -100,7 +118,10 @@ def update_salary():
     db.commit()
     cursor.close()
     db.close()
-    _audit("update_salary", "salary_config", emp_id, "salary_per_day updated")  # amount omitted: pay is encrypted
+    # Pay is encrypted at rest: the log says it changed, never the amount.
+    audit_changes("update_salary", "salary_config", emp_id, before,
+                  {"salary_per_day": amount(salary), "last_revised": hike_date or company_today()},
+                  hidden=("salary_per_day",))
     return redirect(tpath("/settings?tab=salary"))
 
 # ---------------- MONTHLY ATTENDANCE REPORT ----------------
@@ -136,9 +157,11 @@ def compute_salary_data_for_month(year, month, active_cid=None, employee_ids=Non
     cursor.execute(f"""
         SELECT e.employee_id, e.name, e.email, s.salary_per_day,
                COALESCE(e.role,''), COALESCE(e.phone,''),
-               s.monthly_ctc, s.basic_pct, COALESCE(e.department,'')
+               s.monthly_ctc, s.basic_pct, COALESCE(e.department,''), e.gender,
+               sh.start_time, sh.end_time
         FROM employees e
         LEFT JOIN salary_config s ON e.employee_id = s.employee_id
+        LEFT JOIN shifts sh ON sh.id = e.shift_id
         {_where}
         ORDER BY e.name
     """, _params)  # nosec B608 -- _where is built from fixed literals gated by active_cid/employee_ids booleans, never user input
@@ -194,15 +217,47 @@ def compute_salary_data_for_month(year, month, active_cid=None, employee_ids=Non
     except Exception:
         incentive_map = {}
 
+    # Approved overtime pay for the month (utils/overtime.py), unless the
+    # company keeps overtime out of salary.
+    overtime_map = {}
+    try:
+        db3 = get_db_connection()
+        cursor3 = db3.cursor(buffered=True)
+        if ot.settings(cursor3)["pay_in_salary"]:
+            cursor3.execute(
+                "SELECT employee_id, ot_minutes, ot_pay FROM overtime_records "
+                f"WHERE status='Approved' AND date BETWEEN %s AND %s{_only}",  # nosec B608 -- fixed literal
+                (datetime.date(year, month, 1), datetime.date(year, month, last_day)) + _only_args)
+            for _eid, _mins, _pay in cursor3.fetchall():
+                total_m, total_pay = overtime_map.get(_eid, (0, 0.0))
+                overtime_map[_eid] = (total_m + int(_mins or 0), total_pay + float(amount(_pay)))
+        cursor3.close()
+        db3.close()
+    except Exception:
+        app_log.warning("Overtime pay couldn't be read for %s-%02d", year, month, exc_info=True)
+        overtime_map = {}
+
+    # Early logout pay (utils/config.py): read once; each employee's own
+    # shift (none assigned = the company's default) sets the hourly rate.
+    early_rule = cfg.early_logout_rule()
     salary_data = []
-    for emp_id, name, email, spd, role, phone, monthly_ctc, basic_pct, dept in employees:
+    for (emp_id, name, email, spd, role, phone, monthly_ctc, basic_pct, dept, gender,
+         sh_start, sh_end) in employees:
         spd, monthly_ctc, basic_pct = amount(spd), amount(monthly_ctc), amount(basic_pct, 50)
         entry = compute_salary_entry(emp_id, name, spd, att_map, billable_past,
                                      holidays_set=holidays_set,
-                                     leave_dates=leave_map.get(emp_id, set()))
+                                     leave_dates=leave_map.get(emp_id, set()),
+                                     shift=(sh_start, sh_end), early_rule=early_rule)
         entry["incentive"] = incentive_map.get(emp_id, 0.0)
+        entry["ot_minutes"], entry["overtime"] = overtime_map.get(emp_id, (0, 0.0))
+        entry["overtime"] = round(entry["overtime"], 2)
         entry["monthly_ctc"] = float(monthly_ctc)
         entry["basic_pct"] = float(basic_pct)
+        # Professional Tax: February's rate, and the women's slabs in a
+        # state that has them (Maharashtra). Gender is decrypted only then.
+        entry["pay_month"] = month
+        if payroll_cfg.get("pt_slabs_women"):
+            entry["pt_women_slab"] = professional_tax.is_woman(decrypt_pii(gender))
         apply_statutory_deductions(entry, payroll_cfg, _standard_days)
         entry["email"] = email
         entry["role"] = role
@@ -240,14 +295,23 @@ def salary_report():
 
     email_cfg = get_email_config()
     rules = cfg.salary_rules()
+    early = cfg.early_logout_rule()
+    # The early-logout rule only counts from the day it was switched on.
+    early_since = (early.since.strftime("%d %b %Y")
+                   if early.since and early.since > datetime.date(year, month, 1) else "")
 
+    audit_read("view_salary_report", "payroll", f"{year}-{month:02d}", employees=len(salary_data))
     return render_template("salary_report.html",
                            salary_data=salary_data,
                            month_name=datetime.date(year, month, 1).strftime("%B %Y"),
                            year=year, month=month,
                            months=months, years=years,
-                           late_rate=int(rules.late_deduction_rate * 100),
-                           half_rate=int(rules.half_day_rate * 100),
+                           late_rate=pct_label(rules.late_deduction_rate),
+                           half_rate=pct_label(rules.half_day_rate),
+                           half_min_hours="%g" % (cfg.half_day_min_minutes() / 60),
+                           early_on=early.enabled,
+                           early_since=early_since,
+                           grace_minutes=early.grace_minutes,
                            email_configured=email_cfg is not None,
                            is_locked=is_locked,
                            lock_info=lock_info,
@@ -278,7 +342,7 @@ def _build_salary_report_workbook(year, month, active_cid=None):
 
     headers = ["#", "Employee ID", "Name", "Role", "Department",
                "Salary/Day", "Billable Days", "Present", "Absent",
-               "Deduction", "Incentive", "PF/PT/TDS", "Net Salary"]
+               "Deduction", "Early Logout", "Incentive", "OT Pay", "PF/PT/TDS", "Net Salary"]
     for col, h in enumerate(headers, 1):
         cell = ws.cell(row=1, column=col, value=h)
         cell.fill = hdr_fill
@@ -286,7 +350,7 @@ def _build_salary_report_workbook(year, month, active_cid=None):
         cell.alignment = center
         cell.border = thin_border
 
-    col_widths = [5, 16, 22, 16, 16, 12, 14, 10, 10, 12, 12, 12, 14]
+    col_widths = [5, 16, 22, 16, 16, 12, 14, 10, 10, 12, 13, 12, 12, 12, 14]
     for i, w in enumerate(col_widths, 1):
         ws.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
 
@@ -295,11 +359,15 @@ def _build_salary_report_workbook(year, month, active_cid=None):
         row_data = [
             idx, entry["emp_id"], entry["name"], entry["role"], entry["department"],
             entry["spd"], entry["billable"], present_days,
-            entry["absent"], entry["attendance_ded"], entry["incentive"], entry["statutory"], entry["net"]
+            # Deduction already includes the early-logout pay; its own
+            # column shows how much of it that was.
+            entry["absent"], entry["attendance_ded"], entry.get("early_ded", 0.0),
+            entry["incentive"], entry.get("overtime", 0.0),
+            entry["statutory"], entry["net"]
         ]
         fill = alt_fill if idx % 2 == 0 else None
         for col, val in enumerate(row_data, 1):
-            cell = ws.cell(row=idx + 1, column=col, value=val)
+            cell = ws.cell(row=idx + 1, column=col, value=spreadsheet_safe(val))
             cell.border = thin_border
             cell.alignment = center
             if fill:
@@ -324,6 +392,7 @@ def salary_report_export():
     year = int_param(request.args.get("year", company_today().year))
     month = int_param(request.args.get("month", company_today().month))
     buf, filename = _build_salary_report_workbook(year, month, session.get("active_company_id"))
+    audit_read("export_salary_report", "payroll", f"{year}-{month:02d}", format="xlsx")
     return send_file(buf, as_attachment=True, download_name=filename, mimetype=_SALARY_XLSX_MIME)
 
 
@@ -337,6 +406,7 @@ def api_salary_report_export():
     month = int_param(request.args.get("month", company_today().month))
     buf, filename = _build_salary_report_workbook(year, month)
     content_b64 = _base64.b64encode(buf.read()).decode("ascii")
+    audit_read("export_salary_report", "payroll", f"{year}-{month:02d}", format="xlsx", via="api")
     return jsonify({"ok": True, "filename": filename, "mime_type": _SALARY_XLSX_MIME,
                     "content_base64": content_b64})
 
@@ -407,44 +477,160 @@ def email_config():
 # ---------------- SEND SALARY EMAIL (single) ----------------
 
 
-def _payslip_email(emp_id, year, month):
-    """(error, None) or (None, (email, month_name, html)) for one employee's
-    payslip email -- shared by the web and mobile-API send routes so the
-    emailed payslip is the same document either way (QA BUG-34): the
-    month's holidays, approved leave, CTC and the company's PF/PT/TDS
-    settings, exactly like view_payslip()."""
+PAYSLIP_RESEND_MINUTES = 10
+_EMP_DETAIL_SQL = """
+    SELECT e.employee_id, e.name, e.email, COALESCE(e.role,''), COALESCE(e.department,''), e.date_of_joining,
+           COALESCE(e.pan_number,''), COALESCE(e.uan_number,''), COALESCE(e.bank_account,''),
+           COALESCE(e.bank_name,'')
+    FROM employees e WHERE e.employee_id = ANY(%s)
+"""
+
+
+def _employee_details(cursor, emp_ids):
+    """{employee_id: details for the payslip}, PII decrypted."""
+    cursor.execute(_EMP_DETAIL_SQL, (list(emp_ids),))
+    out = {}
+    for eid, name, email, role, dept, joined, pan, uan, acct, bank in cursor.fetchall():
+        out[eid] = {"employee_id": eid, "name": name, "email": (decrypt_pii(email) or "").strip(),
+                    "designation": role, "department": dept, "joined": joined, "pan": decrypt_pii(pan),
+                    "uan": decrypt_pii(uan), "bank_account": decrypt_pii(acct), "bank_name": decrypt_pii(bank)}
+    return out
+
+
+def _payments(cursor, year, month):
+    """{employee_id: payment details} from the month's salary disbursement:
+    Paid (with date, mode and reference) once the transfer went out,
+    Processing while the run is approved, else nothing (not paid yet)."""
+    try:
+        cursor.execute("""
+            SELECT i.employee_id, r.status, COALESCE(r.approved_at, r.prepared_at), i.status, i.payout_reference,
+                   i.bank_last4
+            FROM salary_disbursement_runs r JOIN salary_disbursement_items i ON i.run_id = r.id
+            WHERE r.year=%s AND r.month=%s
+        """, (year, month))
+        rows = cursor.fetchall()
+    except Exception:
+        app_log.warning("payslip: disbursement status unavailable", exc_info=True)
+        return {}
+    out = {}
+    for eid, run_status, when, item_status, reference, last4 in rows:
+        if item_status == "sent":
+            out[eid] = {"status": "Paid", "date": when.strftime("%d %b %Y") if when else "",
+                        "mode": "Bank transfer" + (f" (A/c ending {last4})" if last4 else ""),
+                        "reference": reference or ""}
+        elif run_status in ("approved", "processing", "completed"):
+            out[eid] = {"status": "Processing", "date": "", "mode": "Bank transfer", "reference": ""}
+    return out
+
+
+def _payslip_models(year, month, employee_ids=None):
+    """{employee_id: payslip model} -- the month's entries from the one
+    net-pay calculation (QA BUG-05), with the company's branding, each
+    employee's details and the payment status."""
+    entries = {e["emp_id"]: e for e in compute_salary_data_for_month(year, month, employee_ids=employee_ids)}
+    if not entries:
+        return {}
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
-
-    cursor.execute("""
-        SELECT e.name, e.email, s.salary_per_day,
-               s.monthly_ctc, s.basic_pct,
-               COALESCE(e.role,''), COALESCE(e.department,'')
-        FROM employees e LEFT JOIN salary_config s ON e.employee_id=s.employee_id
-        WHERE e.employee_id=%s
-    """, (emp_id,))
-    emp = cursor.fetchone()
-    if not emp:
+    try:
+        details = _employee_details(cursor, entries)
+        cursor.execute(PAYROLL_CONFIG_SQL)
+        payroll_cfg = payroll_config_from_row(cursor.fetchone())
+        payments = _payments(cursor, year, month)
+    finally:
         cursor.close()
         db.close()
-        return "Employee not found.", None
+    company = get_company_settings()
+    today = company_today()
+    from flask import has_app_context
+    app_root = current_app.root_path if has_app_context() else None   # no logo outside a request
+    return {eid: payslip_doc.build_model(entry, details.get(eid, {"employee_id": eid, "name": entry.get("name")}),
+                                         company, year, month, payroll_cfg=payroll_cfg, payment=payments.get(eid),
+                                         app_root=app_root, generated_on=today)
+            for eid, entry in entries.items()}
 
-    name, email, _spd, _ctc, _bpct, designation, dept = emp
-    cursor.execute(PAYROLL_CONFIG_SQL)
-    payroll_cfg = payroll_config_from_row(cursor.fetchone())
+
+def _payslip_model(emp_id, year, month):
+    """(error, model) for one employee's payslip."""
+    if not emp_id or not 1 <= int(month) <= 12 or not 2000 <= int(year) <= 2100:
+        return "Invalid payslip: choose an employee and a month.", None
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    cursor.execute("SELECT 1 FROM employees WHERE employee_id=%s", (emp_id,))
+    found = cursor.fetchone()
     cursor.close()
     db.close()
+    if not found:
+        return "Employee not found.", None
+    model = _payslip_models(year, month, employee_ids=[emp_id]).get(emp_id)
+    return (None, model) if model else ("Employee not found.", None)
+
+
+def _payslip_email(emp_id, year, month):
+    """(error, None) or (None, (email, subject, html body, PDF bytes, file
+    name, model)) for one employee's payslip email: the payment message,
+    with the payslip attached as a PDF. Shared by the web and mobile-API
+    send routes (QA BUG-34)."""
+    error, model = _payslip_model(emp_id, year, month)
+    if error:
+        return error, None
+    email = model["employee"]["email"]
     if not email:
-        return f"No email address set for {name}.", None
+        return f"No email address: {model['employee']['name']} has no email on file.", None
+    subject, html_body = payslip_doc.payment_email(model)
+    return None, (email, subject, html_body, payslip_doc.render_pdf(model), payslip_doc.filename(model), model)
 
-    # The one net-pay calculation, as paid (QA BUG-05).
-    entry = compute_salary_data_for_month(year, month, employee_ids=[emp_id])[0]
-    month_name = datetime.date(year, month, 1).strftime("%B %Y")
-    html_body = build_salary_slip_html(name, emp_id, email, month_name, year, month, entry,
-                                       emp_designation=designation, emp_dept=dept,
-                                       payroll_cfg=payroll_cfg)
 
-    return None, (email, month_name, html_body)
+def _log_payslip_email(cursor, emp_id, year, month, status, email="", error=None):
+    try:
+        cursor.execute("INSERT INTO payslip_emails (employee_id, year, month, status, sent_to, error, sent_by) "
+                       "VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                       (emp_id, year, month, status, _mask_email(email) if email else None, (error or "")[:300] or None,
+                        session.get("admin_username") or getattr(g, "api_user", None)))
+    except Exception:
+        app_log.warning("payslip: couldn't record the email status", exc_info=True)
+
+
+def _recently_sent(cursor, emp_id, year, month):
+    """When this payslip was emailed in the last few minutes, else None."""
+    cursor.execute("SELECT MAX(created_at) FROM payslip_emails WHERE employee_id=%s AND year=%s AND month=%s "
+                   "AND status='sent' AND created_at > NOW() - make_interval(mins => %s)",
+                   (emp_id, year, month, PAYSLIP_RESEND_MINUTES))
+    row = cursor.fetchone()
+    return row[0] if row else None
+
+
+def _send_payslip(emp_id, year, month, config, force=False):
+    """Email one payslip -- the payment message with the PDF attached -- and
+    record the outcome. Sent only when the mail server accepted it.
+    -> (ok, message as "Type: reason" on failure)."""
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    try:
+        if not force:
+            when = _recently_sent(cursor, emp_id, year, month)
+            if when:
+                return False, (f"Already sent: this payslip was emailed at {when.strftime('%H:%M')}. "
+                               f"Wait {PAYSLIP_RESEND_MINUTES} minutes to send it again.")
+        error, slip = _payslip_email(emp_id, year, month)
+        if error:
+            _log_payslip_email(cursor, emp_id, year, month, "failed", error=error)
+            db.commit()
+            return False, error
+        email, subject, html_body, pdf, name, _model = slip
+        try:
+            send_email_smtp(email, subject, html_body, config, attachment_bytes=pdf, attachment_filename=name)
+        except Exception:
+            app_log.error("Payslip email failed for %s (%s)", emp_id, _mask_email(email), exc_info=True)
+            _log_payslip_email(cursor, emp_id, year, month, "failed", email, "The mail server didn't accept it.")
+            db.commit()
+            return False, "Email not sent: the mail server didn't accept it. Check Settings -> Email and try again."
+        _log_payslip_email(cursor, emp_id, year, month, "sent", email)
+        db.commit()
+        return True, f"Payslip sent to {_mask_email(email)} as a PDF."
+    finally:
+        cursor.close()
+        db.close()
 
 
 @payroll_bp.route("/send_salary_email", methods=["POST"])
@@ -457,23 +643,16 @@ def send_salary_email():
 
     config = get_email_config()
     if not config:
-        return jsonify({"ok": False, "msg": "Email not configured. Go to Email Settings first."})
+        return jsonify({"ok": False, "msg": "Email isn't set up: go to Settings -> Email first."})
+    if hr_scope_denied(emp_id):
+        return jsonify({"ok": False, "msg": "Employee not found."}), 404
+    ok, msg = _send_payslip(emp_id, year, month, config, force=request.form.get("force") == "1")
+    if ok:
+        _audit("send_payslip", "payroll", emp_id, f"{year}-{month:02d} payslip emailed (PDF)")
+    return jsonify({"ok": ok, "msg": msg})
 
-    error, slip = _payslip_email(emp_id, year, month)
-    if error:
-        return jsonify({"ok": False, "msg": error})
-    email, month_name, html_body = slip
-
-    try:
-        send_email_smtp(email, f"Salary Slip - {month_name}", html_body, config)
-        return jsonify({"ok": True, "msg": f"Salary slip sent to {email}"})
-    except Exception:
-        app_log.error("Failed to send salary slip email for %s (%s)", emp_id, _mask_email(email), exc_info=True)
-        return jsonify({"ok": False, "msg": "Failed to send email. Check email settings."})
 
 # ---------------- SEND ALL SALARY EMAILS ----------------
-
-
 @payroll_bp.route("/send_all_salary_emails", methods=["POST"])
 @admin_required
 @require_access("payroll", "edit")
@@ -486,64 +665,38 @@ def send_all_salary_emails():
     if not config:
         return jsonify({"ok": False, "msg": "Email not configured. Go to Email Settings first."})
 
+    # Each employee's own payslip, from the one net-pay calculation (the
+    # same figures as the payslip page -- this used to work out its own,
+    # without incentives or overtime), attached as a PDF.
+    models = _payslip_models(year, month)
+    sent = skipped = failed = already = 0
+    errors = []
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
-
-    cursor.execute("""
-        SELECT e.employee_id, e.name, e.email, s.salary_per_day
-        FROM employees e
-        LEFT JOIN salary_config s ON e.employee_id = s.employee_id
-        ORDER BY e.name
-    """)
-    employees = [(r[0], r[1], r[2], amount(r[3])) for r in cursor.fetchall()]
-
-    _, last_day = calendar.monthrange(year, month)
-    cursor.execute("""
-        SELECT employee_id, date, login_time, logout_time, status, logout_status, attendance_type
-        FROM attendance WHERE date BETWEEN %s AND %s
-    """, (datetime.date(year, month, 1), datetime.date(year, month, last_day)))
-
-    att_map = {}
-    for row in cursor.fetchall():
-        att_map.setdefault(row[0], {})[row[1]] = row
-
-    _, last_day_all = calendar.monthrange(year, month)
-    cursor.execute(
-        "SELECT employee_id, leave_date FROM leave_requests "
-        "WHERE status='Approved' AND leave_date BETWEEN %s AND %s",
-        (datetime.date(year, month, 1), datetime.date(year, month, last_day_all))
-    )
-    leave_map_all = {}
-    for eid, ld in cursor.fetchall():
-        leave_map_all.setdefault(eid, set()).add(ld)
-
-    cursor.close()
-    db.close()
-
-    holidays_set = fetch_holidays_set(year, month)
-    billable_past = get_billable_past_days(year, month)
-    _standard_days = standard_working_days_per_month()
-    month_name = datetime.date(year, month, 1).strftime("%B %Y")
-
-    sent = skipped = failed = 0
-    errors = []
-
-    for emp_id, name, email, spd in employees:
-        if not email:
-            skipped += 1
-            continue
-        entry = compute_salary_entry(emp_id, name, spd, att_map, billable_past,
-                                     holidays_set=holidays_set,
-                                     leave_dates=leave_map_all.get(emp_id, set()))
-        html_body = build_salary_slip_html(name, emp_id, email, month_name, year, month, entry,
-                                           standard_days=_standard_days)
-        try:
-            send_email_smtp(email, f"Salary Slip - {month_name}", html_body, config)
-            sent += 1
-        except Exception:
-            app_log.error("Failed to send salary slip to %s", name, exc_info=True)
-            failed += 1
-            errors.append(f"{name}: email delivery failed")
+    try:
+        for emp_id, model in sorted(models.items(), key=lambda kv: kv[1]["employee"]["name"].lower()):
+            name, email = model["employee"]["name"], model["employee"]["email"]
+            if not email:
+                skipped += 1
+                continue
+            if _recently_sent(cursor, emp_id, year, month):
+                already += 1
+                continue
+            subject, html_body = payslip_doc.payment_email(model)
+            try:
+                send_email_smtp(email, subject, html_body, config, attachment_bytes=payslip_doc.render_pdf(model),
+                                attachment_filename=payslip_doc.filename(model))
+                _log_payslip_email(cursor, emp_id, year, month, "sent", email)
+                sent += 1
+            except Exception:
+                app_log.error("Payslip email failed for %s", emp_id, exc_info=True)
+                _log_payslip_email(cursor, emp_id, year, month, "failed", email, "The mail server didn't accept it.")
+                failed += 1
+                errors.append(f"{name}: the mail server didn't accept it")
+            db.commit()
+    finally:
+        cursor.close()
+        db.close()
 
     if sent > 0:
         try:
@@ -563,7 +716,8 @@ def send_all_salary_emails():
         except Exception as _le:
             app_log.warning("Could not record payroll lock for %d-%02d: %s", year, month, _le)
 
-    msg = f"Sent: {sent}, Skipped (no email): {skipped}, Failed: {failed}"
+    msg = f"Sent: {sent}, Skipped (no email): {skipped}, Failed: {failed}" + (
+        f", Already sent in the last {PAYSLIP_RESEND_MINUTES} minutes: {already}" if already else "")
     if errors:
         msg += " | " + "; ".join(errors[:3])
     return jsonify({"ok": failed == 0, "msg": msg, "locked": sent > 0})
@@ -573,6 +727,7 @@ def send_all_salary_emails():
 
 @payroll_bp.route("/lock_payroll", methods=["POST"])
 @admin_required
+@require_access("payroll", "edit")
 def lock_payroll():
     year = int_param(request.form["year"])
     month = int_param(request.form["month"])
@@ -593,6 +748,7 @@ def lock_payroll():
 
 @payroll_bp.route("/unlock_payroll", methods=["POST"])
 @admin_required
+@require_access("payroll", "edit")
 def unlock_payroll():
     year = int_param(request.form["year"])
     month = int_param(request.form["month"])
@@ -660,6 +816,7 @@ def api_unlock_payroll():
 @payroll_bp.route("/api/payroll/status", methods=["GET"])
 @api_required
 @api_role_required("admin", "hr")
+@data_cache("payroll")
 def api_payroll_status():
     """Whether a given year/month's payroll run is locked -- lets mobile
     show the same locked/unlocked state the web page's own query drives."""
@@ -729,7 +886,10 @@ def my_payslip_summary(year, month):
         "salary_per_day": e.get("spd", 0.0),
         "full_days": e.get("full_days", 0), "late_days": e.get("late_days", 0), "half_days": e.get("half_days", 0),
         "full_earn": e.get("full_earn", 0.0), "late_earn": e.get("late_earn", 0.0),
+        "late_ded": e.get("late_ded", 0.0), "late_pct": e.get("late_pct", ""),
         "half_earn": e.get("half_earn", 0.0),
+        "early_days": e.get("early_days", 0), "early_hours": e.get("early_hours", 0),
+        "early_ded": e.get("early_ded", 0.0), "hourly_rate": e.get("hourly_rate", 0.0),
         "gross": e["attendance_earned"], "pf": e["pf"], "pt": e["pt"], "tds": e["tds"],
         "statutory": e["statutory"], "incentive": e.get("incentive", 0.0),
         "incentive_details": incentive_details, "ot_pay": ot_pay, "net": e["net"]
@@ -800,7 +960,7 @@ def my_attendance_pdf():
                  "Half Day": "#dc2626", "Present": "#d97706"}.get(final, "#6b7280")
         rows_html += (
             f"<tr><td>{d.strftime('%d %b %Y')}</td><td>{d.strftime('%A')}</td><td>{fmt(lt)}</td>"
-            f"<td>{fmt(lot)}</td><td style='color:{color};font-weight:600;'>{final or 'Absent'}</td></tr>"
+            f"<td>{fmt(lot)}</td><td style='color:{color};font-weight:600;'>{escape(final or 'Absent')}</td></tr>"
         )
 
     billable = len(billable_past)
@@ -810,7 +970,7 @@ def my_attendance_pdf():
 
     html = f"""<!doctype html><html><head><meta charset="UTF-8">
 <title>Attendance Report -- {escape(emp[1])} -- {month_name}</title>
-<style>
+<style{csp_nonce_attr()}>
   body {{ font-family: "Segoe UI", sans-serif; margin: 0; padding: 32px; color: #1e293b; background: white; }}
   .header {{ display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 28px;
              border-bottom: 2px solid #1e3a8a; padding-bottom: 18px; }}
@@ -834,7 +994,7 @@ def my_attendance_pdf():
     <div class="sub">{escape(emp[1])} &nbsp;·&nbsp; {escape(emp[0])} &nbsp;·&nbsp; {escape(emp[2] or 'Employee')}</div>
     <div class="sub">{month_name}</div></div>
   <div class="meta">Generated: {company_today().strftime('%d %b %Y')}<br>
-    <button onclick="window.print()" style="margin-top:8px;padding:8px 16px;background:#1e3a8a;color:white;
+    <button type="button" data-on-click="print()" style="margin-top:8px;padding:8px 16px;background:#1e3a8a;color:white;
       border:none;border-radius:8px;cursor:pointer;font-size:13px;">🖨️ Print / Save PDF</button>
   </div>
 </div>
@@ -850,7 +1010,9 @@ def my_attendance_pdf():
 <tbody>{rows_html}</tbody></table>
 <div class="footer">HRzest.com &nbsp;·&nbsp; {escape(emp[1])} &nbsp;·&nbsp; {month_name}</div>
 </body></html>"""
-    return html
+    # Built here with every DB value escaped, so its own <style> and style=""
+    # attributes are allowed explicitly (security audit P1).
+    return trusted_html(html)
 
 
 @payroll_bp.route("/apply_hike", methods=["POST"])
@@ -889,6 +1051,7 @@ def apply_hike():
 
     today = company_today()
     updated = 0
+    hiked = []
     for emp_id in emp_ids:
         rating = ratings.get(emp_id, 0.0)
         if rating == 0:
@@ -922,10 +1085,14 @@ def apply_hike():
         )
         if cursor.rowcount:
             updated += 1
+            hiked.append((emp_id, current_ctc, new_ctc, hike_pct))
 
     db.commit()
     cursor.close()
     db.close()
+    for emp_id, old_ctc, new_ctc, hike_pct in hiked:
+        audit_changes("apply_hike", "salary_config", emp_id, {"monthly_ctc": old_ctc}, {"monthly_ctc": new_ctc},
+                      hidden=("monthly_ctc",), hike_pct=hike_pct, quarter=f"Q{q} {yr}")
     flash(f"Hike applied to {updated} employee(s) successfully.", "success")
     return redirect(tpath(f"/performance?tab=hike&quarter={q}&year={yr}"))
 
@@ -1029,6 +1196,7 @@ def award_performance_bonus():
 
 @payroll_bp.route("/save_hike_config", methods=["POST"])
 @admin_required
+@require_access("payroll", "edit")
 def save_hike_config():
     q = int_param(request.form.get("quarter", 1))
     yr = int_param(request.form.get("year", company_today().year))
@@ -1066,6 +1234,7 @@ def save_hike_config():
 @api_required
 @api_role_required("admin")
 @limiter.limit("10 per minute")
+@data_cache("payroll")
 def api_salary_config_get():
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
@@ -1100,8 +1269,9 @@ def api_salary_config_post():
         return jsonify({"ok": False, "msg": "salary_per_day must be a number"}), 400
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
-    cursor.execute("SELECT 1 FROM salary_config WHERE employee_id=%s", (emp_id,))
-    if cursor.fetchone():
+    cursor.execute("SELECT salary_per_day FROM salary_config WHERE employee_id=%s", (emp_id,))
+    prev = cursor.fetchone()
+    if prev:
         cursor.execute("UPDATE salary_config SET salary_per_day=%s WHERE employee_id=%s", (enc_salary, emp_id))
     else:
         cursor.execute("INSERT INTO salary_config (employee_id, salary_per_day) VALUES (%s,%s)",
@@ -1109,18 +1279,23 @@ def api_salary_config_post():
     db.commit()
     cursor.close()
     db.close()
-    _audit("update_salary", "salary_config", emp_id, "salary_per_day updated (via API)")  # amount omitted
+    audit_changes("update_salary", "salary_config", emp_id, {"salary_per_day": amount(prev[0])} if prev else {},
+                  {"salary_per_day": amount(salary)}, hidden=("salary_per_day",), via="api")
     return jsonify({"ok": True})
 
 
 @payroll_bp.route("/api/monthly_report", methods=["GET"])
 @api_required
+@api_require_access("attendance", "view")
+@data_cache("payroll")
 def api_monthly_report():
     year = int_param(request.args.get("year", company_today().year))
     month = int_param(request.args.get("month", company_today().month))
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
-    cursor.execute("SELECT employee_id, name FROM employees ORDER BY name")
+    _scope_sql, _scope_args = hr_scope_column()   # a team-scoped token sees only its team
+    cursor.execute(f"SELECT employee_id, name FROM employees WHERE 1=1 {_scope_sql} ORDER BY name",  # nosec B608
+                   _scope_args)
     employees = cursor.fetchall()
     _, last_day = calendar.monthrange(year, month)
     cursor.execute("""
@@ -1178,6 +1353,7 @@ def api_salary_report():
     month = int_param(request.args.get("month", company_today().month))
     # Same computation as the web salary report and disbursement (QA BUG-34).
     salary_data = compute_salary_data_for_month(year, month)
+    audit_read("view_salary_report", "payroll", f"{year}-{month:02d}", employees=len(salary_data), via="api")
     return jsonify({"ok": True, "salary_data": salary_data,
                     "month_name": datetime.date(year, month, 1).strftime("%B %Y"),
                     "year": year, "month": month})
@@ -1193,13 +1369,11 @@ def api_send_salary_email():
     month = int_param(data.get("month", company_today().month))
     config = get_email_config()
     if not config:
-        return jsonify({"ok": False, "msg": "Email not configured."})
-    error, slip = _payslip_email(emp_id, year, month)
-    if error:
-        return jsonify({"ok": False, "msg": error})
-    email, month_name, html_body = slip
-    send_email_async(email, f"Salary Slip - {month_name}", html_body, config)
-    return jsonify({"ok": True, "msg": f"Queued for {email}"})
+        return jsonify({"ok": False, "msg": "Email isn't set up: go to Settings -> Email first."})
+    ok, msg = _send_payslip(emp_id, year, month, config, force=bool(data.get("force")))
+    if ok:
+        _audit("send_payslip", "payroll", emp_id, f"{year}-{month:02d} payslip emailed (PDF, app)")
+    return jsonify({"ok": ok, "msg": msg})
 
 
 @payroll_bp.route("/view_payslip/<emp_id>/<int:year>/<int:month>")
@@ -1224,73 +1398,44 @@ def view_payslip(emp_id, year, month):
             resource_type="payslip", resource_id=f"{emp_id}:{year}-{month:02d}",
         )
         return redirect(tpath("/login"))
-    return _render_payslip_html(emp_id, year, month)
+    html = _render_payslip_html(emp_id, year, month)
+    if session.get("admin_logged_in") and isinstance(html, str):
+        audit_read("view_payslip", "payroll", f"{emp_id}:{year}-{month:02d}")
+    # build_salary_slip_html() escapes every employee value; its style=""
+    # attributes are allowed explicitly (security review 2026-11-20).
+    return trusted_html(html) if isinstance(html, str) else html
 
 
-def _render_payslip_html(emp_id, year, month):
-    """The actual payslip-building logic behind view_payslip() above --
-    split out so blueprints/hr_dashboard.py's own HR-only payslip route
-    (guarded by hr_scope_denied() instead of the admin-only check above,
-    per this session's payroll-access decision: HR gets full unmasked
-    access for employees assigned to them) can reuse it without duplicating
-    this query/formatting glue. Callers are responsible for their own
-    ownership/role guard before calling this -- it does none itself."""
-    db = get_db_connection()
-    cursor = db.cursor(buffered=True)
-    cursor.execute("""
-        SELECT e.name, e.email, s.salary_per_day,
-               s.monthly_ctc, s.basic_pct,
-               COALESCE(e.role,''), COALESCE(e.department,''),
-               COALESCE(e.pan_number,''), COALESCE(e.uan_number,''),
-               COALESCE(e.bank_account,''), COALESCE(e.bank_name,'')
-        FROM employees e
-        LEFT JOIN salary_config s ON e.employee_id = s.employee_id
-        WHERE e.employee_id = %s
-    """, (emp_id,))
-    row = cursor.fetchone()
-    if not row:
-        cursor.close()
-        db.close()
-        return "Employee not found", 404
-    name, email, _spd, _ctc, _bpct, designation, dept, pan, uan, bank_acct, bank_nm = row
-    pan = decrypt_pii(pan)
-    uan = decrypt_pii(uan)
-    bank_acct = decrypt_pii(bank_acct)
-    bank_nm = decrypt_pii(bank_nm)
+def _render_payslip_html(emp_id, year, month, download_url=None):
+    """The payslip page (utils/payslip.py's layout) -- shared with
+    blueprints/hr_dashboard.py's HR-only payslip route. Callers are
+    responsible for their own ownership/role guard before calling this --
+    it does none itself."""
+    error, model = _payslip_model(emp_id, year, month)
+    if error:
+        return error, 404
+    if download_url is None:
+        download_url = tpath(f"/download_payslip/{emp_id}/{year}/{month}")
+    return payslip_doc.render_html(model, style_nonce=csp_nonce(), download_url=download_url)
 
-    # Payroll config
-    cursor.execute(PAYROLL_CONFIG_SQL)
-    payroll_cfg = payroll_config_from_row(cursor.fetchone())
 
-    cursor.execute("SELECT COALESCE(company_name,'') FROM company_settings LIMIT 1")
-    co_row = cursor.fetchone()
-    company_name = co_row[0] if co_row else ""
-    cursor.close()
-    db.close()
-
-    # The one net-pay calculation, as paid (QA BUG-05).
-    entry = compute_salary_data_for_month(year, month, employee_ids=[emp_id])[0]
-
-    month_name = calendar.month_name[month] + f" {year}"
-    return build_salary_slip_html(
-        name, emp_id, email, month_name, year, month, entry,
-        company_name=company_name,
-        emp_designation=designation, emp_dept=dept,
-        pan=pan, uan=uan, bank_account=bank_acct, bank_name=bank_nm,
-        payroll_cfg=payroll_cfg
-    )
+def payslip_pdf_response(emp_id, year, month):
+    """The payslip as a PDF download (application/pdf, never cached)."""
+    from flask import Response
+    error, model = _payslip_model(emp_id, year, month)
+    if error:
+        return error, 404
+    return Response(payslip_doc.render_pdf(model), mimetype="application/pdf", headers={
+        "Content-Disposition": f'attachment; filename="{payslip_doc.filename(model)}"',
+        "Cache-Control": "no-store, private",
+    })
 
 
 @payroll_bp.route("/download_payslip/<emp_id>/<int:year>/<int:month>")
 @any_user_required
 def download_payslip(emp_id, year, month):
-    # Same IDOR/role guard as view_payslip() below -- this route is safe
-    # today only because it happens to call view_payslip() as a plain
-    # Python function (which runs its own inline ownership check first),
-    # not because it has a guard of its own. A future refactor that reuses
-    # the payslip-rendering logic through a different path (a shared
-    # helper, a bulk-export route) could silently lose that guard, so it's
-    # checked explicitly here too rather than relying on it being inherited.
+    # Same IDOR/role guard as view_payslip() above, checked here in full:
+    # this route renders through _render_payslip_html(), which has none.
     if not enforce_ownership(emp_id, "payslip", f"{year}-{month:02d}"):
         return redirect(tpath("/login"))
     if session.get("admin_logged_in") and session.get("admin_role", "admin") != "admin":
@@ -1300,20 +1445,65 @@ def download_payslip(emp_id, year, month):
             resource_type="payslip", resource_id=f"{emp_id}:{year}-{month:02d}",
         )
         return redirect(tpath("/login"))
-    html = view_payslip(emp_id, year, month)
-    if not isinstance(html, str):
-        return html  # redirect or error response
-    from flask import Response
-    filename = f"payslip_{emp_id}_{year}_{month:02d}.html"
-    return Response(
-        html,
-        mimetype="text/html",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'}
-    )
+    resp = payslip_pdf_response(emp_id, year, month)
+    if session.get("admin_logged_in") and not isinstance(resp, tuple):
+        audit_read("download_payslip", "payroll", f"{emp_id}:{year}-{month:02d}")
+    return resp
+
+
+@payroll_bp.route("/api/employee/payslip_pdf")
+@employee_api_required
+@limiter.limit("20 per minute")
+def api_employee_payslip_pdf():
+    """The signed-in employee's own payslip PDF, for the mobile app's
+    Download PDF button. Always the token's own employee -- there's no
+    employee parameter to change. Base64 JSON, like the app's other
+    downloads: axios in React Native has no reliable binary download."""
+    import base64
+    emp_id = g.api_emp_id
+    today = company_today()
+    year = int_param(request.args.get("year") or today.year)
+    month = int_param(request.args.get("month") or today.month)
+    if not (1 <= month <= 12 and 2000 <= year <= 2100) or (year, month) > (today.year, today.month):
+        return jsonify({"ok": False, "msg": "Invalid month: choose this month or an earlier one."}), 400
+    error, model = _payslip_model(emp_id, year, month)
+    if error:
+        return jsonify({"ok": False, "msg": "Payslip not found: there's no payslip for that month."}), 404
+    pdf = payslip_doc.render_pdf(model)
+    audit_read("download_payslip", "payroll", f"{emp_id}:{year}-{month:02d}", via="app")
+    return jsonify({"ok": True, "filename": payslip_doc.filename(model),
+                    "pdf_base64": base64.b64encode(pdf).decode("ascii")})
+
+
+@payroll_bp.route("/api/payslip_emails")
+@admin_required
+@require_access("payroll")
+def api_payslip_emails():
+    """Each employee's last payslip email for a month: sent or failed, and
+    when -- for the Payslips page's Email column."""
+    year, month = int_param(request.args.get("year") or 0), int_param(request.args.get("month") or 0)
+    if not (1 <= month <= 12 and 2000 <= year <= 2100):
+        return jsonify({"ok": False, "msg": "Invalid month: choose a month and year."}), 400
+    _hr, _hr_args = hr_scope_column(alias="e")
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    cursor.execute(f"""
+        SELECT DISTINCT ON (p.employee_id) p.employee_id, p.status, p.created_at, p.error
+        FROM payslip_emails p JOIN employees e ON e.employee_id = p.employee_id
+        WHERE p.year=%s AND p.month=%s {_hr}
+        ORDER BY p.employee_id, p.id DESC
+    """, (year, month) + _hr_args)  # nosec B608 -- fixed SQL fragments from hr_scope_column
+    rows = cursor.fetchall()
+    cursor.close()
+    db.close()
+    return jsonify({"ok": True, "emails": {
+        eid: {"status": status, "at": when.strftime("%d %b, %H:%M") if when else "", "error": error or ""}
+        for eid, status, when, error in rows}})
 
 
 @payroll_bp.route("/admin_payslips")
 @admin_required
+@require_access("payroll")
 @limiter.limit("10 per minute")
 def admin_payslips():
     db = get_db_connection()
@@ -1349,6 +1539,25 @@ def admin_payslips():
                            )
 
 
+def _pt_number(value):
+    """A slab figure for an input box: 15000, 208.33, or "" when unset."""
+    if value is None:
+        return ""
+    return str(int(value)) if float(value).is_integer() else f"{float(value):.2f}"
+
+
+def _pt_rows(slabs):
+    """A slab table as the settings page's rows: (up to, amount, the last
+    row's "Above Rs.X" label)."""
+    rows = []
+    for i, (upto, amt) in enumerate(slabs):
+        above = ""
+        if upto is None:
+            above = f"Above Rs. {slabs[i - 1][0]:,.0f}" if i else "Any pay"
+        rows.append((_pt_number(upto), _pt_number(amt), above))
+    return rows
+
+
 @payroll_bp.route("/payroll_settings", methods=["GET", "POST"])
 @role_required("admin")
 @limiter.limit("20 per minute")
@@ -1368,20 +1577,51 @@ def payroll_settings():
             # parse_finite_float() refuses "nan" and "inf" too: float()
             # accepts both, and either corrupts every payroll calculation
             # that uses the rate (QA SEC-13).
-            pf_emp = parse_finite_float(request.form.get("pf_employee_pct", 12))
-            pf_er = parse_finite_float(request.form.get("pf_employer_pct", 12))
-            pt = parse_finite_float(request.form.get("professional_tax", 200))
+            cursor.execute(PAYROLL_CONFIG_SQL)
+            saved = payroll_config_from_row(cursor.fetchone())
+            # PF switched off: its rate boxes are disabled and not sent, so
+            # the rates already saved are kept for when it's switched back on.
+            pf_on = request.form.get("pf_enabled") == "1"
+            pf_emp = parse_finite_float(request.form.get("pf_employee_pct", saved["pf_employee_pct_saved"]))
+            pf_er = parse_finite_float(request.form.get("pf_employer_pct", saved["pf_employer_pct_saved"]))
+            pf_cap = parse_finite_float(request.form.get("pf_basic_cap", saved["pf_basic_cap"]))
             tds = parse_finite_float(request.form.get("tds_annual_pct", 0))
-            pf_cap = parse_finite_float(request.form.get("pf_basic_cap", 15000))
         except (ValueError, TypeError):
-            flash("Invalid values.", "error")
+            flash("Payroll settings not saved. Invalid number: every PF and TDS setting must be a number.", "error")
             cursor.close()
             db.close()
             return redirect(tpath("/payroll_settings"))
+        problem = None
+        if min(pf_emp, pf_er, pf_cap, tds) < 0 or max(pf_emp, pf_er) > 100:
+            problem = "Invalid PF or TDS settings: rates must be between 0% and 100%, and the cap can't be negative."
+        else:
+            # Professional Tax by state (utils/professional_tax.py).
+            try:
+                slabs = professional_tax.parse_slab_rows(request.form.getlist("pt_upto"),
+                                                         request.form.getlist("pt_amount"))
+                women = (professional_tax.parse_slab_rows(request.form.getlist("ptw_upto"),
+                                                          request.form.getlist("ptw_amount"),
+                                                          table="Women's Professional Tax")
+                         if request.form.get("pt_women_on") == "1" else None)
+                feb = professional_tax.parse_feb_amount(request.form.get("pt_feb_amount"))
+            except ValueError as exc:
+                problem = f"Invalid Professional Tax slabs: {exc}"
+        if problem:
+            flash(f"Payroll settings not saved. {problem}", "error")
+            cursor.close()
+            db.close()
+            return redirect(tpath("/payroll_settings"))
+        # Slabs edited away from a state's preset are saved as Custom.
+        pt_state = professional_tax.matching_preset(slabs, women, feb, preferred=request.form.get("pt_state"))
+        pt_exempt, pt_mid_upto, pt_mid, pt_top = professional_tax.legacy_columns(slabs)
         cursor.execute("""
             UPDATE payroll_config SET pf_employee_pct=%s, pf_employer_pct=%s,
-            professional_tax=%s, tds_annual_pct=%s, pf_basic_cap=%s
-        """, (pf_emp, pf_er, pt, tds, pf_cap))
+            professional_tax=%s, tds_annual_pct=%s, pf_basic_cap=%s,
+            pt_exempt_upto=%s, pt_mid_upto=%s, pt_mid_amount=%s,
+            pf_enabled=%s, pt_state=%s, pt_slabs=%s, pt_slabs_women=%s, pt_feb_amount=%s
+        """, (pf_emp, pf_er, pt_top, tds, pf_cap, pt_exempt, pt_mid_upto, pt_mid,
+              1 if pf_on else 0, pt_state, professional_tax.slabs_to_json(slabs),
+              professional_tax.slabs_to_json(women), feb))
         db.commit()
 
         # Update per-employee monthly CTC / basic_pct if submitted -- batched
@@ -1413,9 +1653,11 @@ def payroll_settings():
         db.close()
         return redirect(tpath("/payroll_settings"))
 
-    cursor.execute(
-        "SELECT pf_employee_pct, pf_employer_pct, professional_tax, tds_annual_pct, pf_basic_cap FROM payroll_config LIMIT 1")
-    cfg = cursor.fetchone() or (12, 12, 200, 0, 15000)
+    # The same row the payslips use (PT slab gaps filled the same way).
+    cursor.execute(PAYROLL_CONFIG_SQL)
+    pc = payroll_config_from_row(cursor.fetchone())
+    pt_rows = _pt_rows(pc["pt_slabs"])
+    ptw_rows = _pt_rows(pc["pt_slabs_women"] or pc["pt_slabs"])
 
     cursor.execute("""
         SELECT e.employee_id, e.name, e.role, e.department,
@@ -1432,7 +1674,9 @@ def payroll_settings():
     db.close()
 
     return render_template("payroll_settings.html", active_nav="salary",
-                           cfg=cfg, employees=employees,
+                           pc=pc, pt_presets=professional_tax.presets_for_page(),
+                           pt_rows=pt_rows, ptw_rows=ptw_rows, pt_feb=_pt_number(pc["pt_feb_amount"]),
+                           pt_max_slabs=professional_tax.PT_MAX_SLABS, employees=employees,
                            pending_leaves=pending_leaves,
                            pending_resignations=pending_resignations,
                            pending_tickets=pending_tickets,
@@ -1448,6 +1692,8 @@ def download_tax_statement(emp_id, year):
     session_emp = session.get("employee_id")
     if session_emp != emp_id and session.get("admin_role") != "admin":
         return jsonify({"ok": False, "msg": "Unauthorized access."}), 403
+    if session_emp != emp_id:
+        audit_read("download_tax_statement", "salary_config", f"{emp_id}:{year}")
 
     db = get_db_connection()
     cur = db.cursor()
@@ -1469,7 +1715,7 @@ def download_tax_statement(emp_id, year):
     <html>
     <head>
       <title>Form 16 / Tax Statement - {year}</title>
-      <style>
+      <style{csp_nonce_attr()}>
         body {{ font-family: Arial, sans-serif; padding: 30px; color: #0f172a; }}
         .header {{ border-bottom: 2px solid #2563eb; padding-bottom: 12px; margin-bottom: 20px; }}
         .box {{ background: #f8fafc; border: 1px solid #e2e8f0; padding: 16px; border-radius: 8px; margin-bottom: 16px; }}
@@ -1491,7 +1737,7 @@ def download_tax_statement(emp_id, year):
     </body>
     </html>
     """
-    return html_content, 200, {"Content-Type": "text/html"}
+    return trusted_html(html_content), 200, {"Content-Type": "text/html"}
 
 
 # ---------------- API: SHIFTS (JSON) ----------------

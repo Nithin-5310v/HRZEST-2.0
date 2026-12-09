@@ -5,8 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Register Organisation — HRzest Enterprise Platform</title>
   <meta name="description" content="Register your organisation on HRzest: face recognition attendance, GPS geo-fencing and automated payroll on one secure HR platform." />
-  <link rel="canonical" href="{{ seo_base_url }}/create_org" />
-  <link rel="icon" type="image/svg+xml" href="{{ static_url('favicon.svg') }}" />
+  {% from "_public_meta.html" import public_meta with context %}
+  {{ public_meta("Register Organisation — HRzest Enterprise Platform", "Register your organisation on HRzest: face recognition attendance, GPS geo-fencing and automated payroll on one secure HR platform.", "/signup") }}
+  <script type="application/ld+json">{{ breadcrumb_schema([("Home", "/"), ("Sign up", "/signup")]) | tojson }}</script>
   <link rel="stylesheet" href="{{ static_url('tabler-icons.min.css') }}" />
   <link rel="stylesheet" href="{{ static_url('shared.min.css') }}" />
   <link rel="stylesheet" href="{{ static_url('landing_v2.css') }}" />
@@ -231,7 +232,7 @@
         {% if application.admin_mobile %}
         <div class="entered-row"><i class="ti ti-phone"></i><span>{{ application.admin_mobile }}</span></div>
         {% endif %}
-        <a href="/create_org{{ '?free=1' if free_registration else '' }}" class="entered-change">Change details</a>
+        <a href="/signup{{ '?free=1' if free_registration else '' }}" class="entered-change">Change details</a>
       </div>
 
       <form method="POST" action="/create_org/verify_otp">
@@ -330,7 +331,7 @@
           <label class="field-label" for="admin_password_input"><i class="ti ti-lock"></i> Password</label>
           <div style="position:relative;">
             <input class="field-input" type="password" name="admin_password" id="admin_password_input"
-                   placeholder="At least 8 characters" required minlength="8" autocomplete="new-password" style="padding-right:44px;" />
+                   placeholder="At least 12 characters" required minlength="12" autocomplete="new-password" style="padding-right:44px;" />
             <button type="button" class="pw-toggle" data-target="admin_password_input" aria-label="Show password"
                     style="position:absolute;right:10px;top:50%;transform:translateY(-50%);background:none;border:0;cursor:pointer;color:inherit;opacity:.6;font-size:18px;"><i class="ti ti-eye"></i></button>
           </div>
@@ -340,7 +341,7 @@
           <label class="field-label" for="confirm_password_input"><i class="ti ti-lock-check"></i> Confirm Password</label>
           <div style="position:relative;">
             <input class="field-input" type="password" name="confirm_password" id="confirm_password_input"
-                   placeholder="Re-enter your password" required minlength="8" autocomplete="new-password" style="padding-right:44px;" />
+                   placeholder="Re-enter your password" required minlength="12" autocomplete="new-password" style="padding-right:44px;" />
             <button type="button" class="pw-toggle" data-target="confirm_password_input" aria-label="Show password"
                     style="position:absolute;right:10px;top:50%;transform:translateY(-50%);background:none;border:0;cursor:pointer;color:inherit;opacity:.6;font-size:18px;"><i class="ti ti-eye"></i></button>
           </div>
@@ -379,6 +380,10 @@
         {% endif %}
 
         <button type="submit" class="btn-submit"><span>Send Verification Code</span> <i class="ti ti-arrow-right"></i></button>
+        <p class="legal-agree" style="margin-top:12px;font-size:13px;color:var(--text-muted);text-align:center;">
+          By signing up you agree to our <a href="/terms" target="_blank" rel="noopener">Terms of Service</a>
+          and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.
+        </p>
       </form>
 
       <a href="/login" class="footer-login-link" style="margin-top: 18px;">Already registered? Log in to your corporate workspace →</a>

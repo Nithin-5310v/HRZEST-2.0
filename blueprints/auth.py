@@ -15,24 +15,29 @@ from flask import (
 from extensions import app, limiter, app_log, log_security_event
 from database import get_db_connection
 from utils.auth import (
-    generate_password_hash, check_password_hash, password_needs_rehash, _hash_token,
+    generate_password_hash, check_password_hash, password_needs_rehash,
     _check_login_lockout, _record_login_failure, _clear_login_failures,
     admin_required, role_required, employee_required, any_user_required, employee_api_required,
     _get_failed_count, verify_turnstile, turnstile_enabled,
     CAPTCHA_AFTER_ATTEMPTS, _TURNSTILE_SITE_KEY, HR_ROLE, MANAGER_ROLE,
-    api_required, validate_new_password, verify_and_update_password, _mask_identifier,
-    dummy_password_check, record_password_change, stamp_password_version, _TOKEN_NOT_STALE_SQL,
-    session_account_ok, employment_ended_on, access_ended_message,
+    api_required, validate_new_password, check_new_password, own_company_name,
+    verify_and_update_password, _mask_identifier,
+    dummy_password_check, record_password_change, stamp_password_version,
+    session_or_bearer_required, employment_ended_on, access_ended_message,
 )
-from utils.login_otp import issue_challenge, verify_challenge, discard_challenge
+from utils.login_otp import (
+    issue_challenge, verify_challenge, discard_challenge, challenge_owner, resend_wait, json_requested,
+    MAX_RESENDS, RESEND_AFTER_SEC,
+)
 from utils.helpers import (
     tpath, get_company_settings, _audit, _db, company_url, _safe_redirect, contact_lookup_keys,
     self_service_emp_id, self_service_return_path,
 )
 from utils.email_utils import get_email_config, send_email_smtp, send_email_async, notify_if_new_login_ip
 from utils.session_risk import end_session_server_side, ensure_session_id
-from utils.totp import verify_totp_code, send_mfa_login_email, mark_totp_enabled
+from utils.totp import TOTP_LOCKED_MSG, mark_totp_enabled, send_mfa_login_email, totp_locked, verify_totp_code
 from utils.face_utils import verify_uploaded_face
+from utils.data_cache import data_cache
 from utils.webauthn_utils import (
     webauthn, _webauthn_available, _wa_rp_id, _wa_check_rp_id, _wa_origins,
     _wa_b64url_encode, _wa_b64url_decode, _wa_verify_and_store_registration,
@@ -332,6 +337,11 @@ _KYC_REJECTED_LOGIN_MSG = (
 )
 
 
+def _mfa_role_label(role):
+    """How the login-code email names an admin-side account's role."""
+    return "Executive Administrator" if role == "admin" else (role or "admin").title()
+
+
 def _start_login_mfa(co, login_template, kind, identifier, email, role_label):
     """Common second step once a password has already checked out (called
     from admin_login()'s admin/employee branches): email a one-time code
@@ -392,7 +402,7 @@ def _get_employee_access_role(employee_id):
     """The RBAC access role assigned to this employee (a role_key from the roles
     table), or '' -- read separately from their free-text job title
     (employees.role). Login routing uses this, not the job title."""
-    with _db() as (cursor, db):
+    with _db() as (cursor, _conn):
         cursor.execute("SELECT COALESCE(access_role,'') FROM employees WHERE employee_id=%s", (employee_id,))
         row = cursor.fetchone()
         return row[0] if row else ""
@@ -681,7 +691,7 @@ def admin_login():
         will_need_captcha = turnstile_enabled() and (current_failed_count + 1) >= CAPTCHA_AFTER_ATTEMPTS
 
         # Try admin credentials first
-        with _db() as (cursor, db):
+        with _db() as (cursor, _conn):
             cursor.execute(
                 "SELECT password, COALESCE(role,'admin'), email, COALESCE(is_active,1) FROM admin_users WHERE username=%s",
                 (identifier,)
@@ -734,7 +744,7 @@ def admin_login():
                     _ud.commit()
             if app.config["MANDATORY_LOGIN_MFA"]:
                 return _start_login_mfa(co, "admin_login.html", "admin_users", identifier, admin_row[2],
-                                        "Executive Administrator" if admin_row[1] == "admin" else admin_row[1].title())
+                                        _mfa_role_label(admin_row[1]))
             begin_admin_session(identifier, admin_row[1])
             log_security_event(
                 "auth.admin_login_success", f"Admin login for '{identifier}' (role={admin_row[1]})",
@@ -750,7 +760,7 @@ def admin_login():
                 dest = redirect(tpath("/admin"))
             return dest
         # Try employee credentials
-        with _db() as (cursor, db):
+        with _db() as (cursor, _conn):
             cursor.execute(
                 "SELECT employee_id, name, role, password, COALESCE(force_pin_change,0), email, "
                 "COALESCE(must_change_password,0) FROM employees WHERE employee_id=%s",
@@ -790,6 +800,87 @@ def admin_login():
     return render_template("admin_login.html", co=co)
 
 
+# The code page's messages ("Type: reason", never markup).
+_MFA_WRONG_MSG = "Invalid code: that is not the latest code we emailed. Check your inbox and try again."
+_MFA_USED_UP_MSG = "Invalid code: too many wrong tries, or the code has expired. Sign in again to get a new code."
+_MFA_EXPIRED_MSG = "Code expired: codes last 5 minutes. Sign in again to get a new one."
+_MFA_NO_SESSION_MSG = "Session expired: sign in again to get a code."
+
+
+def _mfa_page(error=None):
+    """The glass code page (templates/mfa_verify.html) for the sign-in
+    waiting in this session; with no sign-in waiting, just the message and
+    "Sign in again"."""
+    pending = session.get("mfa_pending") and session.get("mfa_challenge_id")
+    return render_template(
+        "mfa_verify.html", username=session.get("mfa_user") if pending else None, error=error,
+        resend_wait=resend_wait(session.get("mfa_issued_at")) if pending else 0,
+    )
+
+
+def _mfa_reply(ok, msg=None, dest=None, wait=None):
+    """The code page's fetch() answer: {ok, msg?, redirect?, wait?}."""
+    body = {"ok": bool(ok)}
+    if msg:
+        body["msg"] = msg
+    if dest:
+        body["redirect"] = dest
+    if wait:
+        body["wait"] = wait
+    return jsonify(body)
+
+
+def _mfa_session_over(msg):
+    """End the waiting sign-in: drop its challenge and the session, then
+    tell the page (JSON) or show the message with "Sign in again"."""
+    challenge_id = session.get("mfa_challenge_id")
+    if challenge_id:
+        with _db() as (cursor, conn):
+            discard_challenge(cursor, challenge_id)
+            conn.commit()
+    session.clear()
+    if json_requested():
+        return _mfa_reply(False, msg, dest=tpath("/login"))
+    return _mfa_page(error=msg)
+
+
+def _complete_mfa_login(kind, username):
+    """Open the session for a verified login code; returns the redirect to
+    the account's landing page (or the leaver page _finish_employee_login
+    renders)."""
+    if kind == "employee":
+        with _db() as (cursor, _conn):
+            cursor.execute(
+                "SELECT employee_id, name, role, COALESCE(force_pin_change,0), email, "
+                "COALESCE(must_change_password,0) FROM employees WHERE employee_id=%s", (username,)
+            )
+            row = cursor.fetchone()
+        if not row:
+            session.clear()
+            return redirect(tpath("/login"))
+        return _finish_employee_login(row[0], row[1], row[2], bool(row[3] or row[5]), row[4])
+    with _db() as (cursor, _conn):
+        cursor.execute("SELECT role, email FROM admin_users WHERE username=%s", (username,))
+        row = cursor.fetchone()
+    if not row:
+        session.clear()
+        return redirect(tpath("/login"))
+    role = row[0] or "admin"
+    # This emailed code IS this login's MFA -- mark enrolled so
+    # app.py's _enforce_admin_mfa_enrollment (which still applies
+    # to admin/manager/hr sessions) doesn't also demand a
+    # separate authenticator-app enrollment right after.
+    mark_totp_enabled(username)
+    begin_admin_session(username, role)
+    if row[1]:
+        notify_if_new_login_ip(username, "admin", request.remote_addr, username, row[1])
+    if role == HR_ROLE:
+        return redirect(tpath("/hr_dashboard"))
+    if role == MANAGER_ROLE:
+        return redirect(tpath("/leave_holidays"))
+    return redirect(tpath("/admin"))
+
+
 @auth_bp.route("/mfa_verify", methods=["GET", "POST"])
 # Raised from 8/15min for the same reason as admin_login above -- all
 # visitors share one apparent IP under rootless Podman's port-forwarding.
@@ -797,19 +888,21 @@ def admin_login():
 @limiter.limit("40 per 15 minutes")
 def mfa_verify():
     """Completion step for _start_login_mfa(): checks the emailed one-time
-    code, then builds the real admin/HR/employee session."""
+    code, then builds the real admin/HR/employee session.
+
+    The glass code page posts here with fetch() (Accept: application/json)
+    and gets {ok, redirect} / {ok: false, msg[, redirect]} back, so it can
+    play the check; a plain form post gets the redirect or the page."""
     display_user = session.get("mfa_user")
     challenge_id = session.get("mfa_challenge_id")
     if not display_user or not challenge_id or not session.get("mfa_pending"):
+        if request.method == "POST" and json_requested():
+            return _mfa_reply(False, _MFA_NO_SESSION_MSG, dest=tpath("/login"))
         return redirect(tpath("/login"))
 
     issued_at = session.get("mfa_issued_at") or 0
     if (time.time() - issued_at) > _MFA_OTP_TTL_SEC:
-        with _db() as (cursor, conn):
-            discard_challenge(cursor, challenge_id)
-            conn.commit()
-        session.clear()
-        return render_template("mfa_verify.html", error="Your code expired. Please log in again.")
+        return _mfa_session_over(_MFA_EXPIRED_MSG)
 
     if request.method == "POST":
         submitted = (request.form.get("otp_code") or "").strip()
@@ -818,48 +911,87 @@ def mfa_verify():
         with _db() as (cursor, conn):
             verified = verify_challenge(cursor, challenge_id, submitted, ("admin_users", "employee"))
             conn.commit()
+            used_up = not verified and challenge_owner(cursor, challenge_id) is None
         if verified:
-            kind, username = verified
-            if kind == "employee":
-                with _db() as (cursor, db):
-                    cursor.execute(
-                        "SELECT employee_id, name, role, COALESCE(force_pin_change,0), email, "
-                        "COALESCE(must_change_password,0) FROM employees WHERE employee_id=%s", (username,)
-                    )
-                    row = cursor.fetchone()
-                if not row:
-                    session.clear()
-                    return redirect(tpath("/login"))
-                return _finish_employee_login(row[0], row[1], row[2], bool(row[3] or row[5]), row[4])
-            else:
-                with _db() as (cursor, db):
-                    cursor.execute("SELECT role, email FROM admin_users WHERE username=%s", (username,))
-                    row = cursor.fetchone()
-                if not row:
-                    session.clear()
-                    return redirect(tpath("/login"))
-                role = row[0] or "admin"
-                # This emailed code IS this login's MFA -- mark enrolled so
-                # app.py's _enforce_admin_mfa_enrollment (which still applies
-                # to admin/manager/hr sessions) doesn't also demand a
-                # separate authenticator-app enrollment right after.
-                mark_totp_enabled(username)
-                begin_admin_session(username, role)
-                if row[1]:
-                    notify_if_new_login_ip(username, "admin", request.remote_addr, username, row[1])
-                if role == HR_ROLE:
-                    dest = redirect(tpath("/hr_dashboard"))
-                elif role == MANAGER_ROLE:
-                    dest = redirect(tpath("/leave_holidays"))
-                else:
-                    dest = redirect(tpath("/admin"))
-                return dest
+            resp = _complete_mfa_login(*verified)
+            if not json_requested():
+                return resp
+            if resp.status_code in (301, 302, 303):
+                return _mfa_reply(True, dest=resp.location)
+            # Not a redirect: the account can't open a session (a leaver,
+            # see _finish_employee_login) -- the sign-in page says why.
+            return _mfa_reply(False, "Sign-in stopped: this account can't open a session. "
+                                     "Sign in again to see why.", dest=tpath("/login"))
 
         log_security_event("auth.mfa_failure", "Invalid login MFA code", level="WARNING",
                            identifier=_mask_identifier(display_user))
-        return render_template("mfa_verify.html", username=display_user, error="Invalid code. Please try again.")
+        if used_up:
+            # The 5th wrong try burned the code (or it expired in the
+            # database): this sign-in can only start over.
+            return _mfa_session_over(_MFA_USED_UP_MSG)
+        if json_requested():
+            return _mfa_reply(False, _MFA_WRONG_MSG)
+        return _mfa_page(error=_MFA_WRONG_MSG)
 
-    return render_template("mfa_verify.html", username=display_user)
+    return _mfa_page()
+
+
+@auth_bp.route("/mfa_resend", methods=["POST"])
+@limiter.limit("6 per 15 minutes")
+def mfa_resend():
+    """"Resend code" on the code page: emails a new code for the sign-in
+    waiting in this session, at most every RESEND_AFTER_SEC and MAX_RESENDS
+    times. The account and its email come from the challenge row and the
+    account table, never from the session; the new code replaces the old."""
+    json_mode = json_requested()
+
+    def answer(ok, msg, dest=None, wait=None):
+        if json_mode:
+            return _mfa_reply(ok, msg, dest=dest, wait=wait)
+        if dest:
+            return redirect(dest)
+        flash(msg, "notice" if ok else "error")
+        return redirect(tpath("/mfa_verify"))
+
+    challenge_id = session.get("mfa_challenge_id")
+    if not session.get("mfa_pending") or not challenge_id:
+        return answer(False, _MFA_NO_SESSION_MSG, dest=tpath("/login"))
+    wait = resend_wait(session.get("mfa_issued_at"))
+    if wait:
+        return answer(False, f"Too soon: you can ask for a new code in {wait} seconds.", wait=wait)
+    if int(session.get("mfa_resends") or 0) >= MAX_RESENDS:
+        return answer(False, "Too many codes: sign in again to get another one.")
+
+    with _db() as (cursor, conn):
+        owner = challenge_owner(cursor, challenge_id)
+        email = role_label = None
+        if owner:
+            kind, username = owner
+            if kind == "employee":
+                cursor.execute("SELECT email FROM employees WHERE employee_id=%s", (username,))
+                row = cursor.fetchone()
+                email, role_label = (row[0] if row else None), "Employee"
+            elif kind == "admin_users":
+                cursor.execute("SELECT role, email FROM admin_users WHERE username=%s", (username,))
+                row = cursor.fetchone()
+                if row:
+                    email, role_label = row[1], _mfa_role_label(row[0])
+        if owner and email:
+            new_id, otp_code = issue_challenge(cursor, owner[0], owner[1], _MFA_OTP_TTL_SEC)
+            conn.commit()
+    if not owner:
+        session.clear()
+        return answer(False, _MFA_USED_UP_MSG, dest=tpath("/login"))
+    if not email:
+        return answer(False, "No email on file: ask your administrator to add one, then sign in again.")
+
+    send_mfa_login_email(email, owner[1], role_label, "", otp_code)
+    session["mfa_challenge_id"] = new_id
+    session["mfa_issued_at"] = time.time()
+    session["mfa_resends"] = int(session.get("mfa_resends") or 0) + 1
+    log_security_event("auth.mfa_code_resent", "Login MFA code sent again", level="INFO",
+                       identifier=_mask_identifier(owner[1]))
+    return answer(True, "New code sent: check your email. It replaces the earlier code.", wait=RESEND_AFTER_SEC)
 
 
 @auth_bp.route("/logout", methods=["POST"])
@@ -887,9 +1019,11 @@ def change_admin_password():
     logged_in_as = session.get("admin_username", "admin")
     if not new_pw or new_pw != confirm_pw:
         return redirect(tpath("/settings?tab=email&pwd_error=mismatch"))
-    _pw_ok, _pw_err = validate_new_password(new_pw)
+    _pw_ok, _pw_code = check_new_password(new_pw, (logged_in_as, own_company_name()))
     if not _pw_ok:
-        return redirect(tpath("/settings?tab=email&pwd_error=weak"))
+        # 'weak' is this page's long-standing code for too short.
+        _pw_code = "weak" if _pw_code == "short" else _pw_code
+        return redirect(tpath(f"/settings?tab=email&pwd_error={_pw_code}"))
     if not verify_and_update_password("admin_users", "username", logged_in_as, current_pw, new_pw):
         return redirect(tpath("/settings?tab=email&pwd_error=wrong"))
     return redirect(tpath("/settings?tab=email&pwd_ok=1"))
@@ -913,7 +1047,7 @@ def api_change_admin_password():
 
     if not new_pw or new_pw != confirm_pw:
         return jsonify({"ok": False, "msg": "New password and confirmation must match."}), 400
-    _pw_ok, _pw_err = validate_new_password(new_pw)
+    _pw_ok, _pw_err = validate_new_password(new_pw, (username, own_company_name()))
     if not _pw_ok:
         return jsonify({"ok": False, "msg": _pw_err}), 400
 
@@ -926,24 +1060,42 @@ def api_change_admin_password():
 
 @auth_bp.route("/admin_set_recovery_email", methods=["POST"])
 @admin_required
+@limiter.limit("10 per 15 minutes", methods=["POST"])
 def admin_set_recovery_email():
+    """Where sign-in codes and password resets go: changing it needs the password
+    this session signed in with, and the replaced address is told
+    (utils/account_email.py)."""
+    from utils import account_email
     email = request.form.get("recovery_email", "").strip()
     username = session.get("admin_username", "admin")
-    if email:
-        db = get_db_connection()
-        cursor = db.cursor(buffered=True)
-        cursor.execute("UPDATE admin_users SET email=%s WHERE username=%s", (email, username))
-        db.commit()
-        cursor.close()
-        db.close()
     # return_to lets the Profile page's Company Info tab reuse this same
     # route for its own admin-contact-email field instead of re-implementing
     # it -- defaults to the original hardcoded redirect so every existing
     # caller (templates/settings.html's form has no such field) is unaffected.
-    return_to = request.form.get("return_to", "").strip()
-    if return_to == "profile":
-        return redirect(tpath("/profile?tab=company&email_ok=1"))
-    return redirect(tpath("/settings?tab=email&email_ok=1#password-management"))
+    on_profile = request.form.get("return_to", "").strip() == "profile"
+
+    def back(arg):
+        return redirect(tpath(f"/profile?tab=company&{arg}" if on_profile
+                              else f"/settings?tab=email&{arg}#password-management"))
+    if not email:
+        return back("email_ok=1")
+    if not account_email.valid(email):
+        return back("email_error=invalid")
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    try:
+        old = account_email.current(cursor, username)
+        if not account_email.is_change(old, email):
+            return back("email_ok=1")
+        if not account_email.confirm_password(username, request.form.get("current_password", "")):
+            return back("email_error=password")
+        cursor.execute("UPDATE admin_users SET email=%s WHERE username=%s", (email, username))
+        db.commit()
+    finally:
+        cursor.close()
+        db.close()
+    account_email.after_change(username, old, email)
+    return back("email_ok=1")
 
 
 # Was 1 hour -- widened after reports of links "expiring" almost
@@ -961,7 +1113,7 @@ def _new_reset_token():
     """(token, token_hash, expiry) for a password-reset link (forgot_password)."""
     token = secrets.token_hex(32)
     token_hash = hashlib.sha256(token.encode()).hexdigest()
-    expiry = datetime.datetime.utcnow() + datetime.timedelta(hours=RESET_TOKEN_VALID_HOURS)
+    expiry = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) + datetime.timedelta(hours=RESET_TOKEN_VALID_HOURS)
     return token, token_hash, expiry
 
 
@@ -973,7 +1125,7 @@ def _find_by_reset_token(cursor, table, id_column, token):
     token_hash = hashlib.sha256(token.encode()).hexdigest()
     cursor.execute(
         f"SELECT {id_column} FROM {table} WHERE reset_token=%s AND reset_token_expiry > %s",  # nosec B608 -- call-site literals
-        (token_hash, datetime.datetime.utcnow())
+        (token_hash, datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None))
     )
     return cursor.fetchone()
 
@@ -984,8 +1136,10 @@ def _find_by_reset_token(cursor, table, id_column, token):
 # (/<company>/forgot_password, or after /login's company step) it looks there;
 # opened from the landing page or the app with no company, it looks in every
 # company -- it used to bounce to /login instead, so "Forgot password" from
-# the landing page never worked. It says plainly whether an account was found
-# (owner's decision, 2026-11-19); rate-limited here and in nginx.
+# the landing page never worked. Rate-limited here and in nginx. Whatever
+# happens, the person sees one uniform answer (_RESET_UNIFORM_MSG below); the
+# specific outcomes, including the messages just below, go only to the server
+# log (security review 2026-11-20, reversing the 2026-11-19 "say plainly").
 
 _RESET_NOT_FOUND_EMAIL = "No account found with this email address."
 _RESET_NOT_FOUND_ID = "No account found with this employee ID or username."
@@ -1161,6 +1315,21 @@ def _request_password_reset(login):
     return "send_failed", _RESET_SEND_FAILED
 
 
+# One answer whatever happened (security review 2026-11-20). The specific
+# outcomes ("no account", "no email on file") told anyone which emails and
+# employee IDs exist in every company on the platform; they now go only to
+# the server log.
+_RESET_UNIFORM_MSG = (f"If an account matches, a password reset link has been sent to the email address on file. "
+                      f"It expires in {RESET_TOKEN_VALID_HOURS} hours. No email? Contact your HR or administrator.")
+
+
+def _log_reset_outcome(outcome):
+    if outcome in ("send_failed", "not_configured"):
+        app_log.error("Password reset email not sent: %s", outcome)
+    else:
+        app_log.info("Password reset request: %s", outcome)
+
+
 @auth_bp.route("/forgot_password", methods=["GET", "POST"])
 @auth_bp.route("/admin_forgot_password", methods=["GET", "POST"])
 @auth_bp.route("/employee_forgot_password", methods=["GET", "POST"])
@@ -1174,10 +1343,9 @@ def forgot_password():
     if not login:
         return render_template("forgot_password.html", sent=False, message=None, email="",
                                error="Please enter your email address.")
-    outcome, msg = _request_password_reset(login)
-    if outcome == "sent":
-        return render_template("forgot_password.html", sent=True, message=msg, error=None, email=login)
-    return render_template("forgot_password.html", sent=False, message=None, error=msg, email=login)
+    outcome, _msg = _request_password_reset(login)
+    _log_reset_outcome(outcome)
+    return render_template("forgot_password.html", sent=True, message=_RESET_UNIFORM_MSG, error=None, email=login)
 
 
 @auth_bp.route("/api/forgot_password", methods=["POST"])
@@ -1185,16 +1353,15 @@ def forgot_password():
 @limiter.limit("20 per hour")
 def api_forgot_password():
     """The app's "Forgot password?": the same search and email as the web
-    form. 200 when a link was sent, 404 when no account has this email, 422
-    when it has no email on file, 400 for an empty box, 503 when the email
-    couldn't be sent."""
+    form. Always 200 with the same message (no account enumeration), 400 for
+    an empty box."""
     data = request.get_json(silent=True) or {}
     login = str(data.get("email") or "").strip()
     if not login:
         return jsonify({"ok": False, "code": "empty", "msg": "Please enter your email address."}), 400
-    outcome, msg = _request_password_reset(login)
-    status = {"sent": 200, "not_found": 404, "no_email": 422}.get(outcome, 503)
-    return jsonify({"ok": outcome == "sent", "code": outcome, "msg": msg}), status
+    outcome, _msg = _request_password_reset(login)
+    _log_reset_outcome(outcome)
+    return jsonify({"ok": True, "code": "sent", "msg": _RESET_UNIFORM_MSG}), 200
 
 
 @auth_bp.route("/admin_reset_password/<token>", methods=["GET", "POST"])
@@ -1213,7 +1380,9 @@ def admin_reset_password(token):
         return render_template("admin_reset_password.html", valid=True, done=False, token=token, error=None)
     new_pw = request.form.get("new_password", "").strip()
     confirm_pw = request.form.get("confirm_password", "").strip()
-    _pw_ok, _pw_err = validate_new_password(new_pw)
+    cursor.execute("SELECT username FROM admin_users WHERE id=%s", (row[0],))
+    _reset_user = cursor.fetchone()
+    _pw_ok, _pw_err = validate_new_password(new_pw, (_reset_user[0] if _reset_user else "", own_company_name()))
     if not _pw_ok:
         cursor.close()
         db.close()
@@ -1255,7 +1424,7 @@ def employee_reset_password(token):
         return render_template("employee_reset_password.html", valid=True, done=False, token=token, error=None)
     new_pw = request.form.get("new_password", "").strip()
     confirm_pw = request.form.get("confirm_password", "").strip()
-    _pw_ok, _pw_err = validate_new_password(new_pw)
+    _pw_ok, _pw_err = validate_new_password(new_pw, (row[0], own_company_name()))
     if not _pw_ok:
         cursor.close()
         db.close()
@@ -1293,9 +1462,9 @@ def change_password():
     current = request.form.get("current_password", "").strip()
     new_pwd = request.form.get("new_password", "").strip()
     confirm = request.form.get("confirm_password", "").strip()
-    _pw_ok, _pw_err = validate_new_password(new_pwd)
+    _pw_ok, _pw_code = check_new_password(new_pwd, (emp_id, own_company_name()))
     if not _pw_ok:
-        return redirect(self_service_return_path("?pwd_error=short#my-profile"))
+        return redirect(self_service_return_path(f"?pwd_error={_pw_code}#my-profile"))
     if new_pwd != confirm:
         return redirect(self_service_return_path("?pwd_error=mismatch#my-profile"))
     # Note: a role-holder's REAL credential is always employees.password --
@@ -1315,13 +1484,11 @@ def force_change_pin():
     if request.method == "POST":
         new_pwd = request.form.get("new_password", "").strip()
         confirm = request.form.get("confirm_password", "").strip()
-        _pw_ok, _pw_err = validate_new_password(new_pwd)
+        _pw_ok, _pw_err = validate_new_password(new_pwd, (emp_id, own_company_name()))
         if not _pw_ok:
             error = _pw_err
         elif new_pwd != confirm:
             error = "Passwords do not match."
-        elif new_pwd in ("1234", "12345678", "password", "admin123"):
-            error = "That password is too common. Please choose a stronger one."
         else:
             db = get_db_connection()
             cursor = db.cursor(buffered=True)
@@ -1354,15 +1521,11 @@ def force_change_pin():
 
 @auth_bp.route("/webauthn/status", methods=["GET"])
 def webauthn_status():
-    """Diagnostic endpoint -- shows WebAuthn config without exposing sensitive data."""
-    return jsonify({
-        "webauthn_available": _webauthn_available,
-        "rp_id": _wa_rp_id() if _webauthn_available else None,
-        "expected_origins": _wa_origins() if _webauthn_available else [],
-        "challenge_in_session": bool(session.get("wa_reg_challenge")),
-        "request_host": request.host,
-        "request_scheme": request.scheme,
-    })
+    """Public capability probe: only whether fingerprint/passkey sign-in is
+    available. The RP id, expected origins and the request's host/scheme
+    are no longer returned -- internal configuration an outsider has no need
+    for (security review 2026-11-20); they are in the server log at boot."""
+    return jsonify({"webauthn_available": _webauthn_available})
 
 
 def _wa_has_credential(emp_id):
@@ -1431,7 +1594,9 @@ def api_kiosk_enroll_face_verify():
     cursor.close()
     db.close()
     if not row:
-        return jsonify({"ok": False, "msg": "Employee not found"}), 404
+        # Same answer as a failed face match, so this unauthenticated kiosk
+        # endpoint can't be used to test which employee IDs exist.
+        return jsonify({"ok": False, "msg": "Face not recognised. Please try again."}), 401
 
     from utils.tenant_files import face_logs_dir
     face_dir = face_logs_dir()
@@ -1502,7 +1667,18 @@ def webauthn_registration_options():
         return jsonify({"ok": False, "error": "Could not start WebAuthn registration. Please try again."}), 500
 
 
+def _wa_decoy_credential_id(emp_id):
+    """A stable, fake credential id for an employee ID with no passkey (or
+    no such employee), so the response looks the same either way and can't
+    be used to enumerate employees (security review 2026-11-20)."""
+    import hmac as _hmac
+    import hashlib as _hashlib
+    key = (app.secret_key or "").encode() if isinstance(app.secret_key, str) else (app.secret_key or b"")
+    return _hmac.new(key, b"wa-decoy:" + emp_id.encode(), _hashlib.sha256).digest()[:32]
+
+
 @auth_bp.route("/webauthn/authentication-options", methods=["GET"])
+@limiter.limit("20 per minute")
 def webauthn_authentication_options():
     """Server-generated WebAuthn authentication options with challenge stored in session."""
     if not _webauthn_available:
@@ -1529,6 +1705,10 @@ def webauthn_authentication_options():
                     )]
             except Exception as db_exc:
                 app_log.warning("WebAuthn auth-options: DB lookup failed for emp=%s: %s", emp_id, db_exc)
+            if not allow_creds:
+                allow_creds = [PublicKeyCredentialDescriptor(
+                    id=_wa_decoy_credential_id(emp_id), transports=[AuthenticatorTransport.INTERNAL]
+                )]
 
         options = webauthn.generate_authentication_options(
             rp_id=rp_id, allow_credentials=allow_creds, user_verification=UserVerificationRequirement.REQUIRED,
@@ -1703,43 +1883,18 @@ def webauthn_unenroll():
 
 @auth_bp.route("/api/employee/<emp_id>/webauthn-credential", methods=["GET"])
 @limiter.limit("30 per minute")
+@session_or_bearer_required()
+@data_cache("auth")
 def get_employee_webauthn_credential(emp_id):
-    """Return the stored WebAuthn credential_id -- requires an active admin or employee session."""
-    is_admin = session.get("admin_logged_in")
-    session_emp = session.get("employee_id")
-    if (is_admin or session_emp) and not session_account_ok():
-        is_admin = session_emp = None  # stale/flagged session -- fall through to Bearer check
-    token_emp = None  # set below only for an employee-type Bearer token
-    if not (is_admin or session_emp):
-        # Also accept a valid Bearer token (kiosk uses admin token)
-        auth = request.headers.get("Authorization", "")
-        if auth.startswith("Bearer "):
-            token_hash = _hash_token(auth[7:])
-            with _db() as (cursor, _):
-                cursor.execute(
-                    "SELECT t.identity, t.token_type FROM api_tokens t WHERE t.token=%s AND t.expires_at > NOW() "
-                    f"AND {_TOKEN_NOT_STALE_SQL}",  # nosec B608 -- fixed module constant
-                    (token_hash,)
-                )
-                token_row = cursor.fetchone()
-                if not token_row:
-                    return jsonify({"ok": False, "msg": "Unauthorized"}), 401
-                # Same ownership rule as a real employee session below --
-                # this path previously only checked the token was valid,
-                # never binding its identity to `emp_id` at all, so any
-                # employee's own token could fetch any OTHER employee's
-                # credential_id. An admin-type token (kiosk) is still
-                # unrestricted, matching the comment above.
-                if token_row[1] == "employee":
-                    token_emp = token_row[0]
-        else:
-            return jsonify({"ok": False, "msg": "Unauthorized"}), 401
+    """Return the stored WebAuthn credential_id -- for a signed-in admin or
+    employee (session or app token; the kiosk uses an admin token)."""
+    from flask import g as _g
     emp_id = emp_id.strip().upper()
     # Employees (session- or token-based) may only retrieve their own
     # credential; admins and admin-type Bearer tokens can retrieve any.
-    if session_emp and not is_admin and session_emp.upper() != emp_id:
-        return jsonify({"ok": False, "msg": "Unauthorized"}), 403
-    if token_emp and token_emp.upper() != emp_id:
+    # The token path once skipped this binding and leaked other employees'
+    # credential IDs; the guard is now the standard decorator (audit P2).
+    if _g.auth_kind != "admin" and str(_g.auth_identity).upper() != emp_id:
         return jsonify({"ok": False, "msg": "Unauthorized"}), 403
     try:
         db = get_db_connection()
@@ -1862,6 +2017,8 @@ def step_up_mfa():
 
     if request.method == "POST":
         totp_code = request.form.get("totp_code", "").strip()
+        if totp_locked(username):
+            return render_template("step_up_mfa.html", error=TOTP_LOCKED_MSG)
         # require_enabled=True: a secret that was generated but never
         # confirmed (enrollment abandoned) must not satisfy a step-up.
         valid = verify_totp_code(username, totp_code, require_enabled=True)

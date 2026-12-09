@@ -6,9 +6,11 @@ import os
 from database import get_db_connection
 from flask import jsonify, redirect, render_template, request, session
 from utils.attendance_utils import fetch_holidays_set, get_billable_past_days, infer_type_legacy, is_company_working_day
-from utils.auth import employee_api_required, employee_required, session_account_ok, validate_new_password
+from utils.auth import (
+    employee_api_required, employee_required, own_company_name,
+    session_or_bearer_required, validate_new_password,
+)
 from utils.helpers import (
-    _db,
     amount,
     coerce_datetime,
     company_today,
@@ -20,6 +22,9 @@ from utils.helpers import (
 )
 from utils.leave_utils import assign_leave_balances_for_employee
 from utils.tenant_files import resolve_face_photo
+from utils.data_cache import data_cache
+from utils.document_expiry import expiry_status
+from utils import overtime_requests as otr
 from . import _fmt_t, employee_portal_bp
 
 
@@ -359,22 +364,33 @@ def _build_portal_context(emp_id):
 
     try:
         cursor.execute(
-            "SELECT id, doc_type, original_name, uploaded_by, uploaded_at FROM employee_documents WHERE employee_id=%s ORDER BY uploaded_at DESC",
+            "SELECT id, doc_type, original_name, uploaded_by, uploaded_at, expiry_date FROM employee_documents "
+            "WHERE employee_id=%s ORDER BY uploaded_at DESC",
             (emp_id,)
         )
-        my_docs = cursor.fetchall()
+        # + (expiry status, days left) for the Expires column (utils/document_expiry.py)
+        my_docs = [(*row, *expiry_status(row[5])) for row in cursor.fetchall()]
     except Exception:
         my_docs = []
 
     try:
         cursor.execute(
-            "SELECT date, shift_end, actual_logout, ot_minutes, ot_pay, status FROM overtime_records "
-            "WHERE employee_id=%s AND EXTRACT(YEAR FROM date)=%s ORDER BY date DESC LIMIT 20",
-            (emp_id, today.year)
+            "SELECT date, shift_end, actual_logout, ot_minutes, ot_pay, status, "
+            "COALESCE(requested_by_employee, 0), employee_reason, requested_minutes, notes, "
+            "requested_start, requested_end "
+            "FROM overtime_records WHERE employee_id=%s AND date >= %s ORDER BY date DESC LIMIT 30",
+            (emp_id, today - datetime.timedelta(days=365))
         )
-        my_overtime = cursor.fetchall()
+        my_overtime = [(*r, otr.window_label(r[10], r[11])) for r in cursor.fetchall()]
     except Exception:
         my_overtime = []
+    # The overtime form: whom a request goes to, and a From-To that starts at
+    # the shift's end (blueprints/leave.py request_overtime).
+    try:
+        ot_approver = otr.approver_for(cursor, emp_id)[1]
+        ot_from, ot_to = otr.default_window(cursor, emp_id)
+    except Exception:
+        ot_approver, ot_from, ot_to = "your HR", "", ""
 
     # Salary summary for Earnings tab: the one net-pay calculation, as it
     # will be paid (QA BUG-05). This card used to pay late days in full, fix
@@ -444,6 +460,10 @@ def _build_portal_context(emp_id):
         "today": today.strftime("%d %b %Y"),
         "today_long": today.strftime("%A, %d %B %Y"),
         "today_att": today_att,
+        # What the attendance button does next, so it can say so: "out" while
+        # checked in (Check Out = logout), else "in" (Check In = login, or the
+        # re-login after checking out). Same rule as the check-in routes.
+        "att_next": "out" if (today_att and today_att[0] and not today_att[1]) else "in",
         "monthly_att": monthly_att,
         "full_days": full_days, "late_days": late_days,
         "half_days": half_days, "absent_days": absent_days,
@@ -452,6 +472,12 @@ def _build_portal_context(emp_id):
         "my_resignation": my_resignation,
         "my_tickets": my_tickets,
         "leave_sent": request.args.get("leave_sent") == "1",
+        # The Overtime form's result (blueprints/leave.py request_overtime).
+        "ot_form_msg": session.pop("ot_form_msg", None),
+        "ot_today": today.isoformat(),
+        "ot_approver": ot_approver, "ot_from": ot_from, "ot_to": ot_to,
+        "ot_min_date": (today - datetime.timedelta(days=7)).isoformat(),
+        "ot_max_date": (today + datetime.timedelta(days=30)).isoformat(),
         "resigned": request.args.get("resigned") == "1",
         "ticket_sent": request.args.get("ticket_sent") == "1",
         "month_name": datetime.date(year, month, 1).strftime("%B %Y"),
@@ -520,45 +546,33 @@ def employee_portal():
 @employee_portal_bp.route("/api/employee/change-password", methods=["POST"])
 @employee_api_required
 def api_employee_change_password():
-    data = request.get_json() or {}
-    current_password = data.get("current_password", "").strip()
-    new_password = data.get("new_password", "").strip()
-    if not current_password or not new_password:
-        return jsonify({"ok": False, "msg": "current_password and new_password required"}), 400
-    _pw_ok, _pw_err = validate_new_password(new_password)
-    if not _pw_ok:
-        return jsonify({"ok": False, "msg": _pw_err}), 400
     from flask import g as _g
     from utils.auth import verify_and_update_password
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    # A number or list here used to reach .strip() and answer 500.
+    current_password, new_password = data.get("current_password"), data.get("new_password")
+    current_password = current_password.strip() if isinstance(current_password, str) else ""
+    new_password = new_password.strip() if isinstance(new_password, str) else ""
+    if not current_password or not new_password:
+        return jsonify({"ok": False, "msg": "current_password and new_password required"}), 400
     emp_id = _g.api_emp_id
+    _pw_ok, _pw_err = validate_new_password(new_password, (emp_id, own_company_name()))
+    if not _pw_ok:
+        return jsonify({"ok": False, "msg": _pw_err}), 400
     if not verify_and_update_password("employees", "employee_id", emp_id, current_password, new_password):
         return jsonify({"ok": False, "msg": "Current password is incorrect"}), 401
     return jsonify({"ok": True, "msg": "Password changed successfully"})
 
 
 @employee_portal_bp.route("/api/employee/portal", methods=["GET"])
+@session_or_bearer_required(session_kinds=("employee",), token_types=("employee",))
+@data_cache("employee_portal")
 def api_employee_portal():
+    # An employee session that passes the per-request checks, or a live
+    # employee app token (security audit P2: standard guard, not inline).
     from flask import g as _g
-    # A session only counts if it passes the same per-request checks the
-    # decorators apply (kill switch, account active, password unchanged).
-    emp_id = (session.get("employee_id") if session_account_ok() else None) or getattr(_g, "api_emp_id", None)
-    if not emp_id:
-        auth = request.headers.get("Authorization", "")
-        if auth.startswith("Bearer "):
-            from utils.auth import _hash_token, _TOKEN_NOT_STALE_SQL, _employment_ended_sql, access_cutoff_date
-            token_hash = _hash_token(auth[7:])
-            with _db() as (cursor, _conn):
-                cursor.execute(
-                    "SELECT t.identity FROM api_tokens t WHERE t.token=%s AND t.token_type='employee' "
-                    f"AND t.expires_at > NOW() AND {_TOKEN_NOT_STALE_SQL} "
-                    f"AND NOT {_employment_ended_sql('t.identity')}",  # nosec B608 -- fixed module constants
-                    (token_hash, access_cutoff_date())
-                )
-                row = cursor.fetchone()
-                if row:
-                    emp_id = row[0]
-    if not emp_id:
-        return jsonify({"ok": False, "msg": "Unauthorized"}), 401
+    emp_id = _g.auth_identity
 
     db = get_db_connection()
     cursor = db.cursor(buffered=True)

@@ -1,6 +1,5 @@
 import React from "react";
 import { createDrawerNavigator } from "@react-navigation/drawer";
-import AttendanceScreen from "../screens/employee/AttendanceScreen";
 import EmployeeNavigator from "./EmployeeNavigator";
 import useOfflineSync from "../utils/useOfflineSync";
 import EmployeeDrawerContent from "../screens/employee/EmployeeDrawerContent";
@@ -32,7 +31,6 @@ export default function EmployeeDrawerNavigator() {
       }}
     >
       <Drawer.Screen name="EmployeeTabs" component={EmployeeNavigator} />
-      <Drawer.Screen name="Attendance" component={AttendanceScreen} />
     </Drawer.Navigator>
   );
 }

@@ -12,9 +12,9 @@ from extensions import limiter, app_log, log_security_event
 from database import get_db_connection, transaction
 from utils.auth import (
     admin_required,
-    api_required, api_role_required, HR_ROLE, check_password_hash, generate_password_hash, password_needs_rehash, _hash_token,
+    api_required, api_require_access, api_role_required, HR_ROLE, check_password_hash, generate_password_hash, password_needs_rehash, _hash_token,
     _check_login_lockout, _record_login_failure, _clear_login_failures,
-    validate_new_password, dummy_password_check, _mask_identifier, stamp_password_version,
+    validate_new_password, own_company_name, dummy_password_check, _mask_identifier, stamp_password_version,
     turnstile_enabled, _TURNSTILE_SITE_KEY, employment_ended_on, access_ended_message,
 )
 from utils.login_otp import issue_challenge, verify_challenge
@@ -22,12 +22,15 @@ from utils.totp import send_mfa_login_email
 from utils.helpers import (
     _db, get_auth_config, validate_employee_email_domain,
     get_pending_counts, tpath, add_employee_seat_cap_check,
-    get_company_settings, _safe_app_url, company_today, encrypt_contact,
+    get_company_settings, _safe_app_url, company_today, encrypt_contact, csp_nonce_attr,
+    admin_actor, can_access,
 )
 from utils.plan_limits import get_tenant_employee_count, calculate_price, format_price_inr, get_billing_snapshot
 from utils.email_utils import public_contact_email
 from utils.billing_notices import notify_employee_added
 from utils.session_risk import is_session_compromised, ensure_session_id
+from utils.session_cutoff import issued_before_cutoff_sql
+from utils.data_cache import data_cache
 
 core_bp = Blueprint("core", __name__)
 
@@ -152,9 +155,8 @@ def home():
     # or session state -- logged-in admins/employees and tenant-slug
     # visits used to be auto-redirected straight to their portal/login;
     # now everyone lands here first and clicks through themselves.
-    from utils.analytics import track_page_view
     from utils.plan_limits import get_per_employee_paise
-    track_page_view("/")
+    # Page views are counted by blueprints/seo.py for every public page.
     # The page's company-registration form (POST /create_org) comes back
     # here with ?registration=failed when its submission is rejected. Only
     # then does this page show flashes, and only "error" ones -- same rule
@@ -246,7 +248,7 @@ def _api_admin_login(username, password):
     locked, _until = _check_login_lockout(username)
     if locked:
         return jsonify({"ok": False, "msg": "Too many failed attempts. Try again later."}), 429
-    with _db() as (cursor, conn):
+    with _db() as (cursor, _conn):
         # role + is_active added: this never checked either before, so a
         # terminated HR account (blueprints/admin_views.py's
         # api_hr_accounts_set_status_bearer -- the very deactivate action
@@ -325,21 +327,26 @@ def _issue_admin_api_token(username, mfa_verified):
 @limiter.limit("10 per minute")
 @limiter.limit("40 per hour")
 def api_login_verify():
-    """Step 2 of the mobile admin login: exchanges the challenge_id from
-    /api/login plus the emailed code for a Bearer token. The challenge is
-    single-use, expires after 5 minutes and is burned after 5 wrong codes
+    """Step 2 of the mobile login, admin and employee alike: exchanges the
+    challenge_id from /api/login, /api/employee/login or /api/signin plus
+    the emailed code for a Bearer token. The challenge is single-use,
+    expires after 5 minutes and is burned after 5 wrong codes
     (utils/login_otp.py). Tokens minted here are marked mfa_verified, which
-    is what /api/mobile/web_session_link requires."""
+    is what /api/mobile/web_session_link requires. The answer says which
+    account it signed in to ("account": "admin" | "employee"), as
+    /api/signin's does."""
     data = request.get_json(silent=True) or {}
     challenge_id = str(data.get("challenge_id") or "")
     submitted = str(data.get("otp_code") or "")
     with _db() as (cursor, conn):
-        verified = verify_challenge(cursor, challenge_id, submitted, ("admin_api",))
+        verified = verify_challenge(cursor, challenge_id, submitted, ("admin_api", _EMPLOYEE_API_MFA_KIND))
         conn.commit()
     if not verified:
         log_security_event("auth.mfa_failure", "Invalid mobile login MFA code", level="WARNING")
         return jsonify({"ok": False, "msg": "Invalid or expired code"}), 401
-    username = verified[1]
+    kind, username = verified
+    if kind == _EMPLOYEE_API_MFA_KIND:
+        return _finish_employee_api_login(username)
     with _db() as (cursor, _conn):
         cursor.execute(
             "SELECT COALESCE(role,'admin'), COALESCE(is_active,1) FROM admin_users WHERE username=%s",
@@ -351,11 +358,12 @@ def api_login_verify():
     token = _issue_admin_api_token(username, mfa_verified=True)
     log_security_event("auth.admin_login_success", "Admin mobile login completed with emailed code",
                        level="INFO", identifier=_mask_identifier(username), channel="mobile_api")
-    return jsonify({"ok": True, "token": token, "username": username, "role": row[0]})
+    return jsonify({"ok": True, "token": token, "username": username, "role": row[0], "account": "admin"})
 
 
 @core_bp.route("/api/admin/me", methods=["GET"])
 @api_required
+@data_cache("core")
 def api_admin_me():
     """The signed-in admin's own employee profile, if any: what the app's
     "Me" tab needs (utils/own_profile.py). Asked on each app focus rather
@@ -387,6 +395,7 @@ def api_logout():
 
 @core_bp.route("/api/dashboard", methods=["GET"])
 @api_required
+@data_cache("core")
 def api_dashboard():
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
@@ -412,6 +421,12 @@ def api_dashboard():
         ORDER BY e.name
     """, (today,))
     rows = cursor.fetchall()
+    # Who checked in today is Attendance data: a role without that module
+    # gets the rest of the dashboard, and no attendance (the app shows 0).
+    _username, _role = admin_actor()
+    if not (_role and can_access("attendance", role=_role)):
+        present = late = None
+        rows = []
     today_rows = [
         {
             "employee_id": r[0], "name": r[1],
@@ -444,7 +459,7 @@ def api_dashboard():
 
     return jsonify({
         "ok": True, "total": total, "present": present,
-        "absent": total - present, "late": late,
+        "absent": None if present is None else total - present, "late": late,
         "today": today.strftime("%d %b %Y"), "today_rows": today_rows,
         "pending_leaves": pending_leaves, "pending_resignations": pending_resignations,
         "pending_tickets": pending_tickets, "unread_notifications": unread_notifications,
@@ -454,10 +469,11 @@ def api_dashboard():
 
 @core_bp.route("/api/billing_status", methods=["GET"])
 @api_required
+@data_cache("core")
 def api_billing_status():
     """Mobile equivalent of the web's employee-count/seat-limit banner
-    (templates/employees.html) and Seats & Billing page
-    (templates/seat_checkout.html) -- same underlying data, same tables,
+    (templates/employees.html) and Settings -> Billing
+    (templates/settings/_fin_billing.html) -- same underlying data, same tables,
     just JSON instead of server-rendered HTML."""
     co = get_company_settings()
     employee_count = get_tenant_employee_count(g.tenant_db)
@@ -564,20 +580,23 @@ def api_mobile_web_session_link():
 
 
 def _bridge_link_expired_response():
-    return (
+    from utils.csp import trusted_html
+    page = (
         "<!doctype html><html><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width, initial-scale=1.0'>"
         "<title>Link Expired</title>"
-        "<style>body{font-family:'Segoe UI',sans-serif;background:#f1f5f9;display:flex;"
+        f"<style{csp_nonce_attr()}>"
+        "body{font-family:'Segoe UI',sans-serif;background:#f1f5f9;display:flex;"
         "align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;}"
         ".card{max-width:380px;text-align:center;background:#fff;border-radius:16px;"
         "padding:32px 24px;box-shadow:0 4px 20px rgba(0,0,0,0.08);}"
         "h1{font-size:17px;color:#0f172a;margin:0 0 8px;}"
         "p{font-size:13px;color:#64748b;margin:0;}</style></head><body>"
         "<div class='card'><h1>This link has expired</h1>"
-        "<p>Go back to the app and try again.</p></div></body></html>",
-        403,
+        "<p>Go back to the app and try again.</p></div></body></html>"
     )
+    # Fixed text only; its own <style> gets this response's nonce (security audit P1).
+    return trusted_html(page), 403
 
 
 @core_bp.route("/mobile_bridge_login/<token>", methods=["GET"])
@@ -596,18 +615,20 @@ def mobile_bridge_login(token):
     with _db() as (cursor, conn):
         # Claim and consume in one statement: a SELECT followed by a
         # separate DELETE let two simultaneous requests both redeem the
-        # same single-use token.
+        # same single-use token. One minted before "sign out everyone"
+        # (utils/session_cutoff.py) is used up but refused.
         cursor.execute(
             "DELETE FROM mobile_bridge_tokens WHERE token_hash=%s AND expires_at > NOW() "
-            "RETURNING admin_username, target_path",
+            f"RETURNING admin_username, target_path, {issued_before_cutoff_sql('created_at')}",  # nosec B608 -- fixed column name
             (token_hash,)
         )
         row = cursor.fetchone()
-        if not row:
+        if not row or row[2]:
+            conn.commit()
             cursor.close()
             conn.close()
             return _bridge_link_expired_response()
-        username, target_path = row
+        username, target_path, _cut_off = row
         if target_path not in _BRIDGE_TARGET_ALLOWLIST:
             target_path = _BRIDGE_DEFAULT_TARGET
         cursor.execute("SELECT COALESCE(role,'admin') FROM admin_users WHERE username=%s", (username,))
@@ -639,6 +660,7 @@ def mobile_bridge_login(token):
 
 @core_bp.route("/api/settings/update", methods=["POST"])
 @api_required
+@api_role_required("admin")
 def api_settings_update():
     data = request.get_json() or {}
     return jsonify({"ok": True, "msg": "System settings updated successfully.", "settings": data})
@@ -646,6 +668,7 @@ def api_settings_update():
 
 @core_bp.route("/api/admin/profile", methods=["GET"])
 @api_required
+@data_cache("core")
 def api_admin_profile():
     """The logged-in admin/HR account's own real username/email/role --
     mobile/src/screens/admin/SettingsScreen.js's Admin Profile tab used to
@@ -681,13 +704,25 @@ def api_employee_login():
 
 
 def _api_employee_login(emp_id, password):
-    """The body of /api/employee/login, shared with /api/signin."""
+    """The body of /api/employee/login: the password, then the token or
+    -- with MANDATORY_LOGIN_MFA -- the emailed-code challenge."""
+    row, refusal = _employee_password_check(emp_id, password)
+    if refusal is not None:
+        return refusal
+    return _employee_token_or_challenge(emp_id, row[0], row[1])
+
+
+def _employee_password_check(emp_id, password):
+    """Every check an employee sign-in makes before anything is issued:
+    lockout, password, employment ended, admin-reset password.
+    Returns (row, None) with row = (name, email) when the person may
+    sign in, else (None, the refusal to answer with)."""
     if not emp_id or not password:
-        return jsonify({"ok": False, "msg": "Employee ID and password are required."}), 400
+        return None, (jsonify({"ok": False, "msg": "Employee ID and password are required."}), 400)
     # Check lockout before hitting the DB with credentials
     locked, _until = _check_login_lockout(emp_id, "employee")
     if locked:
-        return jsonify({"ok": False, "msg": "Too many failed attempts. Try again later."}), 429
+        return None, (jsonify({"ok": False, "msg": "Too many failed attempts. Try again later."}), 429)
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
     cursor.execute("SELECT name, email, password, COALESCE(must_change_password,0) FROM employees "
@@ -698,11 +733,27 @@ def _api_employee_login(emp_id, password):
     if not row:
         dummy_password_check(password)  # equal timing for unknown IDs
         _record_login_failure(emp_id, "employee")
-        return jsonify({"ok": False, "msg": "Invalid credentials"}), 401
+        return None, (jsonify({"ok": False, "msg": "Invalid credentials"}), 401)
     if not row[2] or not check_password_hash(row[2], password):
         _record_login_failure(emp_id, "employee")
-        return jsonify({"ok": False, "msg": "Invalid credentials"}), 401
+        return None, (jsonify({"ok": False, "msg": "Invalid credentials"}), 401)
     _clear_login_failures(emp_id, "employee")
+    refusal = _employee_cannot_sign_in(emp_id, row[3])
+    if refusal is not None:
+        return None, refusal
+    # Upgrade bcrypt/pbkdf2 (or weaker Argon2) hashes to Argon2id transparently
+    if password_needs_rehash(row[2]):
+        with _db() as (_uc, _ud):
+            _uc.execute("UPDATE employees SET password=%s WHERE employee_id=%s",
+                        (generate_password_hash(password), emp_id))
+            _ud.commit()
+    return (row[0], row[1]), None
+
+
+def _employee_cannot_sign_in(emp_id, must_change_password):
+    """The refusal for a right password that still mustn't get a token, or
+    None. Asked again when the emailed code comes back, since the account
+    can change in the minutes between."""
     # Past the last working day of an accepted resignation: the right
     # password, but no token. Records are kept (utils/auth.py).
     ended_on = employment_ended_on(emp_id)
@@ -712,46 +763,83 @@ def _api_employee_login(emp_id, password):
     # must be replaced before it can mint a 24h token; the app has no
     # change-password screen that works without one, so send them to the
     # web login, whose /force_change_pin step clears the flag.
-    if row[3]:
+    if must_change_password:
         return jsonify({"ok": False, "password_change_required": True,
                         "msg": "Your password was reset by your administrator. Sign in on the web portal "
                                "to set a new password, then sign in here again."}), 403
-    # Upgrade bcrypt/pbkdf2 (or weaker Argon2) hashes to Argon2id transparently
-    if password_needs_rehash(row[2]):
-        with _db() as (_uc, _ud):
-            _uc.execute("UPDATE employees SET password=%s WHERE employee_id=%s",
-                        (generate_password_hash(password), emp_id))
-            _ud.commit()
-    return jsonify({
-        "ok": True, "token": _issue_employee_api_token(emp_id), "employee_id": emp_id,
-        "name": row[0], "email": row[1],
-    })
+    return None
 
 
-def _issue_employee_api_token(emp_id):
+# The mobile employee login's challenge kind: never redeemable at the web's
+# /mfa_verify, whose kinds are the web ones (utils/login_otp.py).
+_EMPLOYEE_API_MFA_KIND = "employee_api"
+
+
+def _employee_token_or_challenge(emp_id, name, email):
+    """An employee whose password just checked out: their token, or -- with
+    MANDATORY_LOGIN_MFA -- an emailed-code challenge that /api/login/verify
+    exchanges for the token. The website's employee login has asked for
+    this code all along (auth.admin_login); the app's handed out a 24h
+    token on the password alone, so a phished password was enough to
+    change the bank account salary is paid into (security review
+    2026-11-27)."""
+    if not current_app.config["MANDATORY_LOGIN_MFA"]:
+        return jsonify({"ok": True, "token": _issue_employee_api_token(emp_id), "employee_id": emp_id,
+                        "name": name, "email": email})
+    if not email:
+        # Same refusal as the website's login for an account with nowhere
+        # to send the code (auth._start_login_mfa).
+        log_security_event("auth.mfa_email_missing", "Account has no email on file for login MFA delivery",
+                           level="ERROR", identifier=_mask_identifier(emp_id))
+        _record_login_failure(emp_id, "employee")
+        return jsonify({"ok": False, "msg": "Invalid credentials"}), 401
+    with _db() as (cursor, conn):
+        challenge_id, otp_code = issue_challenge(cursor, _EMPLOYEE_API_MFA_KIND, emp_id, _API_MFA_TTL_SEC)
+        conn.commit()
+    send_mfa_login_email(email, emp_id, "Employee", "", otp_code)
+    return jsonify({"ok": True, "mfa_required": True, "challenge_id": challenge_id})
+
+
+def _finish_employee_api_login(emp_id):
+    """/api/login/verify for an employee challenge: the token, after the
+    same account checks the password step made."""
+    with _db() as (cursor, _conn):
+        cursor.execute("SELECT name, email, COALESCE(must_change_password,0) FROM employees "
+                       "WHERE employee_id=%s", (emp_id,))
+        row = cursor.fetchone()
+    if not row:
+        return jsonify({"ok": False, "msg": "Invalid or expired code"}), 401
+    refusal = _employee_cannot_sign_in(emp_id, row[2])
+    if refusal is not None:
+        return refusal
+    token = _issue_employee_api_token(emp_id, mfa_verified=True)
+    log_security_event("auth.employee_login_success", "Employee mobile login completed with emailed code",
+                       level="INFO", identifier=_mask_identifier(emp_id), channel="mobile_api")
+    return jsonify({"ok": True, "token": token, "employee_id": emp_id, "name": row[0], "email": row[1],
+                    "account": "employee"})
+
+
+def _issue_employee_api_token(emp_id, mfa_verified=False):
     token = secrets.token_hex(32)
     with _db() as (cursor, conn):
         cursor.execute(
-            "INSERT INTO api_tokens (token, token_type, identity, expires_at) "
-            "VALUES (%s, 'employee', %s, NOW() + INTERVAL '24 hours')",
-            (_hash_token(token), emp_id)
+            "INSERT INTO api_tokens (token, token_type, identity, expires_at, mfa_verified) "
+            "VALUES (%s, 'employee', %s, NOW() + INTERVAL '24 hours', %s)",
+            (_hash_token(token), emp_id, 1 if mfa_verified else 0)
         )
         conn.commit()
     return token
 
 
-def _hr_employee_signin(emp_id, employee_result):
+def _signs_in_to_hr_panel(emp_id):
     """Like the website's login (auth._finish_employee_login): an employee
     assigned the HR role in Settings -> Roles & Access signs in to the HR
     panel, through the same admin login -- emailed code included -- not as a
     plain employee. A job title of "HR" alone grants nothing. Their own
     employee view is one tap away (/api/hr/my_employee_session).
-    Returns the admin answer, or None to keep the employee one."""
-    resp, status = employee_result if isinstance(employee_result, tuple) else (employee_result, 200)
-    body = resp.get_json(silent=True) or {}
-    if not body.get("ok"):
-        return None
-    with _db() as (cursor, conn):
+    Decided before anything is issued, so an HR sign-in never mints an
+    employee token or sends a second code."""
+    with _db() as (cursor, _conn):
         # The assignment (utils.helpers.rbac.assign_employee_role) keeps the
         # admin_users login on the role and active; clearing it deactivates it.
         cursor.execute(
@@ -761,13 +849,7 @@ def _hr_employee_signin(emp_id, employee_result):
             (HR_ROLE, emp_id),
         )
         row = cursor.fetchone()
-        if not row or row[0] != HR_ROLE or not row[1]:
-            return None
-    with _db() as (cursor, conn):
-        # The employee token minted on the way here isn't handed out.
-        cursor.execute("DELETE FROM api_tokens WHERE token=%s", (_hash_token(body["token"]),))
-        conn.commit()
-    return _admin_token_or_challenge(emp_id, HR_ROLE, body.get("email"))
+    return bool(row) and row[0] == HR_ROLE and bool(row[1])
 
 
 @core_bp.route("/api/hr/my_employee_session", methods=["POST"])
@@ -806,8 +888,9 @@ def api_hr_my_employee_session():
     log_security_event("auth.hr_switched_to_own_portal",
                        f"Account '{g.api_user}' switched to its own employee view '{emp_id}' in the app",
                        level="INFO", identifier=emp_id, channel="mobile_api")
-    return jsonify({"ok": True, "token": _issue_employee_api_token(emp_id), "employee_id": emp_id,
-                    "name": row[0], "email": row[1]})
+    # The employee token is as verified as the HR token it was switched from.
+    token = _issue_employee_api_token(emp_id, mfa_verified=getattr(g, "api_token_mfa_verified", False))
+    return jsonify({"ok": True, "token": token, "employee_id": emp_id, "name": row[0], "email": row[1]})
 
 
 @core_bp.route("/api/signin", methods=["POST"])
@@ -840,10 +923,14 @@ def api_signin():
     if _admin_password_matches(identifier, password):
         account, result = "admin", _api_admin_login(identifier, password)
     else:
-        account, result = "employee", _api_employee_login(identifier.upper(), password)
-        hr_result = _hr_employee_signin(identifier.upper(), result)
-        if hr_result is not None:
-            account, result = "admin", hr_result
+        emp_id = identifier.upper()
+        row, refusal = _employee_password_check(emp_id, password)
+        if refusal is not None:
+            account, result = "employee", refusal
+        elif _signs_in_to_hr_panel(emp_id):
+            account, result = "admin", _admin_token_or_challenge(emp_id, HR_ROLE, row[1])
+        else:
+            account, result = "employee", _employee_token_or_challenge(emp_id, row[0], row[1])
     resp, status = result if isinstance(result, tuple) else (result, 200)
     body = resp.get_json(silent=True)
     if isinstance(body, dict) and body.get("ok"):
@@ -884,6 +971,7 @@ def api_employee_logout():
 @core_bp.route("/api/employee/signup", methods=["POST"])
 @limiter.limit("5 per minute")
 @api_required
+@api_require_access("employees", "edit")
 def api_employee_signup():
     """The app's admin Add Employee (mobile/src/api/client.js's addEmployee):
     creates an employee with the password the admin typed. Needs an admin
@@ -909,7 +997,7 @@ def api_employee_signup():
         except ValueError:
             return jsonify({"ok": False, "msg": "Date of joining must be in YYYY-MM-DD format."}), 400
 
-    _pw_ok, _pw_err = validate_new_password(password)
+    _pw_ok, _pw_err = validate_new_password(password, (emp_id, name, email, own_company_name()))
     if not _pw_ok:
         return jsonify({"ok": False, "msg": _pw_err}), 400
 

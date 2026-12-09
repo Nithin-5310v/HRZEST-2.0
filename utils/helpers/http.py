@@ -1,7 +1,33 @@
 # -*- coding: utf-8 -*-
 """helpers: response helpers: JSON-vs-HTML negotiation, the error page renderer"""
-from flask import jsonify, request, session
+import re
+from flask import g, has_app_context, jsonify, request, session
+from markupsafe import escape
+from utils.csp import trusted_html
 from .urls import static_url
+
+
+# ── CSP nonce ─────────────────────────────────────────────────────────────────
+# app_setup/csrf_csp.py mints one nonce per request (g.csp_nonce) and lists it
+# in the Content-Security-Policy header. Only tags WE write may carry it:
+# Jinja templates get it added at compile time (app_setup/templating.py), and
+# HTML built in Python adds it with csp_nonce_attr(). Nothing stamps it onto
+# the finished response any more -- that also blessed any <script> an
+# attacker managed to inject, leaving the CSP no defence against injection.
+
+def csp_nonce():
+    """This request's CSP nonce, or "" outside a request (an email body built
+    by a background job, say -- where a nonce has no meaning anyway)."""
+    if not has_app_context():
+        return ""
+    return getattr(g, "csp_nonce", "") or ""
+
+
+def csp_nonce_attr():
+    """' nonce="..."' for a <script>/<style> tag in HTML built outside Jinja,
+    or "" when there is no nonce."""
+    nonce = csp_nonce()
+    return f' nonce="{nonce}"' if nonce else ""
 
 
 # ── Error page renderer ───────────────────────────────────────────────────────
@@ -32,26 +58,40 @@ def wants_json_response():
     )
 
 
+def error_code_slug(title):
+    """"Page Not Found" -> "page_not_found": the machine-readable error type
+    sent with JSON errors, beside the human-readable msg."""
+    return re.sub(r"[^a-z0-9]+", "_", (title or "error").lower()).strip("_") or "error"
+
+
 def _error_page(code, icon, title, subtitle, hint):
     # API clients (the mobile app, the pages' fetch() calls) can't parse an
     # HTML page; same {"ok": False, "msg": ...} shape as every API error
-    # (QA ERR-01). Only the generic title goes out -- never exception details.
+    # (QA ERR-01). msg says what went wrong and why ("Page Not Found: The
+    # page you're looking for ...") -- the fixed text below, never exception
+    # details.
     if wants_json_response():
-        return jsonify({"ok": False, "msg": title}), code
+        return jsonify({"ok": False, "error": error_code_slug(title), "msg": f"{title}: {subtitle}"}), code
     back_admin = session.get("admin_logged_in")
     back_emp = session.get("employee_id")
     back_link = "/admin" if back_admin else ("/employee_portal" if back_emp else "/")
     back_label = "Go to Admin Dashboard" if back_admin else ("Go to My Portal" if back_emp else "Go to Home")
+    # Escaped although every caller passes fixed text: trusted_html() below
+    # requires that nothing unescaped reaches the page (security audit P1).
+    icon, title, subtitle, hint = (escape(v) for v in (icon, title, subtitle, hint))
     # Same landing_v2.css design system as admin_login.html/create_org.html
     # (see admin_login.html's header comment) -- this page used to be the
     # last one still on the old plain blue-and-white style.
-    return f"""<!doctype html>
+    # hz-actions.js is loaded here explicitly: _inject_csrf_meta only adds it
+    # to status<300 pages, and "Go Back" needs it (a javascript: URL is
+    # blocked by the CSP).
+    return trusted_html(f"""<!doctype html>
 <html lang="en" data-theme="light"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{code} – {title}</title>
 <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
 <link rel="stylesheet" href="{static_url('shared.min.css')}" />
 <link rel="stylesheet" href="{static_url('landing_v2.css')}" />
-<style>
+<style{csp_nonce_attr()}>
   * {{ margin: 0; padding: 0; box-sizing: border-box; font-family: var(--font-body); }}
   html, body {{ min-height: 100vh; color: var(--text-main); }}
   body {{
@@ -72,7 +112,8 @@ def _error_page(code, icon, title, subtitle, hint):
   }}
   .code {{ font-family: var(--font-heading); font-size: 15px; font-weight: 800; letter-spacing: 2px;
            color: var(--accent-cyan); margin-bottom: 8px; text-transform: uppercase; }}
-  .title {{ font-family: var(--font-heading); font-size: 22px; font-weight: 800; color: var(--text-main); margin-bottom: 10px; }}
+  .title {{ font-family: var(--font-heading); font-size: 22px; font-weight: 800; color: var(--text-main); margin-bottom: 10px;
+           line-height: inherit; letter-spacing: normal; }}
   .sub {{ font-size: 14px; color: var(--text-muted); margin-bottom: 6px; line-height: 1.6; }}
   .hint {{ font-size: 12.5px; color: var(--text-subtle); margin-bottom: 28px; }}
   .actions {{ display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }}
@@ -97,12 +138,13 @@ def _error_page(code, icon, title, subtitle, hint):
 <div class="box">
   <div class="icon">{icon}</div>
   <div class="code">Error {code}</div>
-  <div class="title">{title}</div>
+  <h1 class="title">{title}</h1>
   <div class="sub">{subtitle}</div>
   <div class="hint">{hint}</div>
   <div class="actions">
     <a href="{back_link}" class="btn">{back_label}</a>
-    <a href="javascript:history.back()" class="sec">← Go Back</a>
+    <a href="{back_link}" class="sec" data-on-click="return HZ.back()">← Go Back</a>
   </div>
 </div>
-</body></html>""", code
+<script src="{static_url('hz-actions.js')}"{csp_nonce_attr()}></script>
+</body></html>"""), code

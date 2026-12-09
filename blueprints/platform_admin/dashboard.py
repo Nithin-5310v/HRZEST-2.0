@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """platform_admin: dashboard, tenant list/status/delete, costs, rate, leads, CSV exports"""
+import math
 import os
 import re
 import time
@@ -362,12 +363,6 @@ def platform_admin_dashboard():
         # else just gets a connection timeout, same as typing the URL in
         # directly would.
         grafana_url=os.environ.get("GRAFANA_URL", "").rstrip("/") or None,
-        # Gates the "SOC Dashboard" nav button -- points at the standalone
-        # cross-app SOC service (soc-dashboard/, see its README) that
-        # aggregates security events from the 4 separate apps into one
-        # MongoDB collection. Distinct from this table's own
-        # security_events (Postgres, platform-admin-only audit log above).
-        soc_dashboard_configured=bool(os.environ.get("SOC_DASHBOARD_URL")),
     )
 
 
@@ -487,6 +482,9 @@ def platform_admin_set_rate():
     try:
         rupees = float(raw)
     except ValueError:
+        flash("Enter a valid rate in rupees.", "error")
+        return redirect("/super_admin")
+    if not math.isfinite(rupees):  # "nan" / "inf" parse, then round() raised: a 500
         flash("Enter a valid rate in rupees.", "error")
         return redirect("/super_admin")
     if rupees <= 0:

@@ -27,7 +27,6 @@ Run with:
 import os
 import re
 import time
-import tempfile
 
 import pytest
 
@@ -126,7 +125,7 @@ class TestLoginFlow:
             "username": self.LOGIN_USERNAME, "password": self.LOGIN_PASSWORD,
         }, follow_redirects=False)
         assert resp.status_code == 200
-        assert b"Check Your Email" in resp.data
+        assert b'class="gotp' in resp.data and b'name="otp_code"' in resp.data  # the glass code step
         assert captured.get("otp"), "MFA OTP email was never 'sent'"
         with client.session_transaction() as sess:
             assert sess.get("platform_mfa_pending") is True
@@ -136,7 +135,7 @@ class TestLoginFlow:
     def test_login_without_pending_session_shows_credentials_step(self, client):
         resp = client.get("/super_admin/login", follow_redirects=False)
         assert resp.status_code == 200
-        assert b"Check Your Email" not in resp.data
+        assert b'name="otp_code"' not in resp.data and b'name="password"' in resp.data
 
     def test_restart_query_param_clears_pending_mfa_session(self, client, platform_admin_row, monkeypatch):
         self._capture_otp(monkeypatch)
@@ -156,7 +155,7 @@ class TestLoginFlow:
         })
         resp = client.post("/super_admin/login", data={"otp_code": "000000"})
         assert resp.status_code == 200
-        assert b"Invalid verification code." in resp.data
+        assert b"Invalid code: that is not the latest code we emailed." in resp.data
         with client.session_transaction() as sess:
             assert not sess.get("platform_admin_logged_in")
 
@@ -182,7 +181,7 @@ class TestLoginFlow:
             sess["platform_mfa_issued_at"] = time.time() - 400  # > _MFA_OTP_TTL_SEC (300)
         resp = client.get("/super_admin/login")
         assert resp.status_code == 200
-        assert b"Your code expired" in resp.data
+        assert b"Code expired: codes last 5 minutes." in resp.data
         with client.session_transaction() as sess:
             assert not sess.get("platform_mfa_pending")
 
@@ -437,7 +436,7 @@ class TestNewCompanyFreeLink:
     def test_dashboard_links_to_the_free_registration_wizard(self, client):
         _login_platform_admin(client)
         page = client.get("/super_admin").get_data(as_text=True)
-        assert 'href="/create_org?free=1"' in page
+        assert 'href="/signup?free=1"' in page
         assert "/super_admin/tenants/create" not in page
 
     def test_direct_create_route_is_gone(self, client):
@@ -804,9 +803,15 @@ class TestApplicationsQueueAndDetail:
 
 class TestApplicationDocument:
     @pytest.fixture
-    def application_with_doc(self, db_engine):
-        fd, path = tempfile.mkstemp(suffix=".pdf")
-        with os.fdopen(fd, "wb") as f:
+    def application_with_doc(self, db_engine, tmp_path, monkeypatch):
+        # Where save_application_document() puts it: under private_uploads/,
+        # the only folder open_private() reads from (utils/storage.py).
+        from utils import storage
+        monkeypatch.setattr(storage, "_APP_ROOT", str(tmp_path))
+        folder = tmp_path / "private_uploads" / "tenant_applications" / "test"
+        folder.mkdir(parents=True)
+        path = str(folder / "registration_cert.pdf")
+        with open(path, "wb") as f:
             f.write(b"%PDF-1.4 fake certificate contents")
 
         cur = db_engine.cursor()

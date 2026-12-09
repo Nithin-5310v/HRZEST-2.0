@@ -245,6 +245,7 @@ class TestKioskAttendance:
         assert cur.fetchone()[0] is not None
         cur.close()
 
+    @pytest.mark.usefixtures("working_hours")
     def test_qr_only_relogin_clears_logout_time(self, client, seed_employee, attendance_completed, db_engine, mocker, signed_qr):
         # Face off: non-face check-in methods are only permitted then (allowed_checkin_combos).
         mocker.patch("blueprints.attendance.get_auth_config", return_value={
@@ -416,6 +417,7 @@ class TestApiAdminCheckin:
         assert data["type"] == "logout"
         assert "att_type" in data
 
+    @pytest.mark.usefixtures("working_hours")
     def test_relogin_clears_logout_time(self, client, seed_admin, seed_employee, attendance_completed):
         token = _admin_token(client, seed_admin)
         rv = client.post("/api/attendance/checkin",
@@ -483,6 +485,7 @@ class TestApiEmployeeCheckin:
         assert data["action"] == "logout"
         assert "att_type" in data
 
+    @pytest.mark.usefixtures("working_hours")
     def test_relogin_after_completed(self, client, seed_employee, attendance_completed):
         token = _emp_token(client, seed_employee)
         rv = client.post("/api/employee/checkin", json=OFFICE,
@@ -667,7 +670,9 @@ class TestApiQrFaceCheckin:
             "employee_id": signed_qr("GHOST99"),
             "auth_combo":  "qr_face",
         })
-        assert rv.status_code == 404
+        # The signed-in employee's own token can't check in a different ID
+        # (security review 2026-11-20: buddy-punching guard), so this stops at 403.
+        assert rv.status_code == 403
 
     def test_qr_fingerprint_login_with_verified_fingerprint(
             self, client, seed_employee, db_engine, mocker, signed_qr):
@@ -730,6 +735,7 @@ class TestApiQrFaceCheckin:
         assert rv.status_code == 503
         assert "unavailable" in rv.get_json()["msg"].lower()
 
+    @pytest.mark.usefixtures("working_hours")
     def test_qr_fingerprint_relogin_after_completed(
             self, client, seed_employee, attendance_completed, mocker, signed_qr):
         # Face off: non-face check-in methods are only permitted then (allowed_checkin_combos).
@@ -966,7 +972,9 @@ class TestMyAttendancePdf:
     def test_print_button_present(self, client, seed_employee):
         _emp_session(client, seed_employee)
         rv = client.get("/my_attendance_pdf")
-        assert b"window.print()" in rv.data
+        # Bound by static/hz-actions.js: an inline onclick is blocked by the CSP.
+        assert b'data-on-click="print()"' in rv.data
+        assert b"onclick=" not in rv.data
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

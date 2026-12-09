@@ -11,100 +11,32 @@
       const _viewKey = window.HZ_VIEW_STORAGE_KEY || 'portalView';
       const _defaultView = window.HZ_DEFAULT_VIEW || 'dashboard';
 
-      // Server-sourced strings (incentive titles/notes below, and
-      // result.name further down this same block) reach innerHTML with no
-      // escaping elsewhere in this file -- admin-set text (an incentive
-      // bonus title, an employee's own display name) rendered unescaped
+      // Server-sourced strings (break names, result.name further down this
+      // same block) reach innerHTML with no escaping elsewhere in this
+      // file -- admin-set text (a break name, an employee's own display
+      // name) rendered unescaped
       // into another employee's authenticated session is a stored-XSS
       // sink. Mirrors the escape helper already used in admin.html and
       // _admin_chat_widget.html.
       function escHtml(s) { return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#x27;'); }
+      // "−₹100.00 (10% late deduction)" next to the late row: the amount shown is
+      // what the late days paid, so say what was taken off (payroll's late_ded).
+      // Plain text -- the row escapes it where it puts it into the page.
+      function lateNote(d) {
+        if (!d || !(Number(d.late_ded) > 0)) return "";
+        return `−₹${Number(d.late_ded).toFixed(2)} (${d.late_pct}% late deduction)`;
+      }
+      // "3 h × ₹100.00" for the early-logout row: whole hours missed before
+      // the shift end (payroll's early_hours) at the hourly rate. Plain text.
+      function earlyNote(d) {
+        if (!d || !(Number(d.early_ded) > 0)) return "";
+        return `${Number(d.early_hours)} h × ₹${Number(d.hourly_rate).toFixed(2)}`;
+      }
       // Server values for HTML built in template literals below come from the
       // #portal-data JSON block and are inserted with escHtml(). Never splice a
       // server value straight into a `...` literal: a backtick or ${ in it would
       // break out and run as script.
       const _portalEmp = _portalData.emp;
-
-      function loadPayslip(year, month, label) {
-        const modal   = document.getElementById('payslip-modal');
-        const title   = document.getElementById('payslip-modal-title');
-        const content = document.getElementById('payslip-modal-content');
-        title.textContent = '💳 ' + label + ' — Salary Breakdown';
-        content.innerHTML = '<div class="u-ta-center u-c-94a3b8 u-p-40 u-fs-15">Loading…</div>';
-        modal.style.display = 'block';
-        document.body.style.overflow = 'hidden';
-        fetch('/my_payslip_summary/' + year + '/' + month)
-          .then(r => r.json())
-          .then(d => {
-            content.innerHTML = `
-              <div class="u-bg-f0f7ff u-br-12 u-p-16-20 u-mb-20 u-d-flex u-ai-center u-gap-14">
-                <div class="u-fs-36">👤</div>
-                <div>
-                  <div class="u-fs-16 u-fw-700 u-c-1e293b">${escHtml(_portalEmp.name)}</div>
-                  <div class="u-fs-13 u-c-64748b">${escHtml(_portalEmp.role)} &nbsp;|&nbsp; ${escHtml(label)}</div>
-                  <div class="u-fs-12 u-c-94a3b8 u-mt-2">Daily Rate: ₹${d.salary_per_day.toFixed(2)}</div>
-                </div>
-              </div>
-              <div class="u-bd-1-solid-dbeafe u-br-14 u-ov-hidden u-mb-20">
-                <div class="u-d-grid u-gtc-1fr-auto-auto u-gap-0 u-p-12-18 u-bg-1e3a8a u-fs-12 u-fw-700 u-c-bfdbfe u-ttr-uppercase u-ls-d05em">
-                  <span>Description</span><span class="u-ta-center u-pr-28">Days</span><span class="u-ta-right">Amount</span>
-                </div>
-                <div class="u-d-grid u-gtc-1fr-auto-auto u-p-14-18 u-fs-14 u-bdt-1-solid-e2e8f0 u-ai-center">
-                  <span class="u-d-flex u-ai-center u-gap-8"><span class="u-w-10 u-h-10 u-br-50pct u-bg-16a34a u-d-inline-block"></span><span class="u-c-16a34a u-fw-600">Full Day Present</span></span>
-                  <span class="u-ta-center u-pr-28 u-c-1e293b u-fw-600">${Number(d.full_days)}</span>
-                  <span class="u-ta-right u-c-1e293b">₹${d.full_earn.toFixed(2)}</span>
-                </div>
-                <div class="u-d-grid u-gtc-1fr-auto-auto u-p-14-18 u-fs-14 u-bdt-1-solid-e2e8f0 u-bg-fefce8 u-ai-center">
-                  <span class="u-d-flex u-ai-center u-gap-8"><span class="u-w-10 u-h-10 u-br-50pct u-bg-d97706 u-d-inline-block"></span><span class="u-c-d97706 u-fw-600">Late – Full Day</span></span>
-                  <span class="u-ta-center u-pr-28 u-c-1e293b u-fw-600">${Number(d.late_days)}</span>
-                  <span class="u-ta-right u-c-1e293b">₹${d.late_earn.toFixed(2)}</span>
-                </div>
-                <div class="u-d-grid u-gtc-1fr-auto-auto u-p-14-18 u-fs-14 u-bdt-1-solid-e2e8f0 u-ai-center">
-                  <span class="u-d-flex u-ai-center u-gap-8"><span class="u-w-10 u-h-10 u-br-50pct u-bg-f97316 u-d-inline-block"></span><span class="u-c-f97316 u-fw-600">Half Day (×0.5)</span></span>
-                  <span class="u-ta-center u-pr-28 u-c-1e293b u-fw-600">${Number(d.half_days)}</span>
-                  <span class="u-ta-right u-c-1e293b">₹${d.half_earn.toFixed(2)}</span>
-                </div>
-                <div class="u-d-grid u-gtc-1fr-auto-auto u-p-14-18 u-fs-14 u-fw-700 u-bdt-2-solid-dbeafe u-bg-f0f7ff u-ai-center">
-                  <span class="u-c-1e3a8a">Gross Pay</span><span></span>
-                  <span class="u-ta-right u-c-1e3a8a u-fs-16">₹${d.gross.toFixed(2)}</span>
-                </div>
-                <div class="u-d-grid u-gtc-1fr-auto-auto u-p-14-18 u-fs-14 u-bdt-1-solid-e2e8f0 u-bg-fff5f5 u-ai-center">
-                  <span class="u-c-dc2626 u-fw-600">PF, PT &amp; TDS</span><span></span>
-                  <span class="u-ta-right u-c-dc2626">−₹${d.statutory.toFixed(2)}</span>
-                </div>
-                ${(d.incentive && d.incentive > 0) ? `
-                <div class="u-d-grid u-gtc-1fr-auto-auto u-p-14-18 u-fs-14 u-bdt-1-solid-e2e8f0 u-bg-f0fdf4 u-ai-center">
-                  <div>
-                    <span class="u-c-16a34a u-fw-700">🏆 Incentive Bonus</span>
-                    ${d.incentive_details && d.incentive_details.length ? '<div class="u-fs-11 u-c-64748b u-mt-4">' + d.incentive_details.map(function(i){return escHtml(i.title) + (i.notes?' — '+escHtml(i.notes):'');}).join(' &nbsp;·&nbsp; ') + '</div>' : ''}
-                  </div>
-                  <span></span>
-                  <span class="u-ta-right u-c-16a34a u-fw-700">+₹${d.incentive.toFixed(2)}</span>
-                </div>` : ''}
-                <div class="u-d-grid u-gtc-1fr-auto-auto u-p-18-18 u-fs-18 u-fw-700 u-bdt-2-solid-16a34a u-bg-linear-gradien16a897 u-ai-center">
-                  <span class="u-c-15803d">💰 Net Pay</span><span></span>
-                  <span class="u-ta-right u-c-15803d">₹${d.net.toFixed(2)}</span>
-                </div>
-              </div>
-              <div class="u-d-flex u-gap-12 u-fxw-wrap">
-                <a class="u-fx-1 u-minw-160 u-d-inline-flex u-ai-center u-jc-center u-gap-8 u-p-13-24 u-bg-linear-gradiene7a6cb u-c-fff u-br-11 u-fs-14 u-fw-600 u-tdec-none u-shad-0-4-14-rgba37_e838f4" href="/view_payslip/${encodeURIComponent(_portalEmp.id)}/${Number(year)}/${Number(month)}">
-                  🖨️ Open & Print Full Slip
-                </a>
-                <button class="u-fx-1 u-minw-120 u-p-13-24 u-bg-f1f5f9 u-bd-1-solid-e2e8f0 u-c-475569 u-br-11 u-fs-14 u-fw-600 u-cur-pointer" data-on-click="closePayslipModal()">
-                  Close
-                </button>
-              </div>`;
-          })
-          .catch(() => { content.innerHTML = '<div class="u-c-dc2626 u-p-20 u-ta-center">Failed to load. Please try again.</div>'; });
-      }
-
-      function closePayslipModal() {
-        document.getElementById('payslip-modal').style.display = 'none';
-        document.body.style.overflow = '';
-      }
-      document.getElementById('payslip-modal').addEventListener('click', function(e) {
-        if (e.target === this) closePayslipModal();
-      });
 
       // (date + time now shown in the blue top banner -- static/employee-topbar.js)
 
@@ -487,7 +419,7 @@
                     <span class="u-ta-right u-fs-13 u-c-1e293b">₹${d.full_earn.toFixed(2)}</span>
                   </div>
                   <div class="u-p-12-0 u-d-grid u-gtc-1fr-80-110 u-ai-center u-bdb-1-solid-f1f5f9 u-bg-fefce8">
-                    <span class="u-d-flex u-ai-center u-gap-8 u-pl-2"><span class="u-w-8 u-h-8 u-br-50pct u-bg-d97706 u-d-inline-block"></span><span class="u-fs-13 u-c-d97706 u-fw-600">Late – Full Day</span></span>
+                    <span class="u-d-flex u-ai-center u-gap-8 u-pl-2"><span class="u-w-8 u-h-8 u-br-50pct u-bg-d97706 u-d-inline-block"></span><span class="u-fs-13 u-c-d97706 u-fw-600">Late – Full Day</span>${lateNote(d) ? ` <span class="u-fs-11 u-c-dc2626">${escHtml(lateNote(d))}</span>` : ''}</span>
                     <span class="u-ta-center u-fs-13 u-fw-700 u-c-1e293b">${Number(d.late_days)}</span>
                     <span class="u-ta-right u-fs-13 u-c-1e293b">₹${d.late_earn.toFixed(2)}</span>
                   </div>
@@ -496,6 +428,11 @@
                     <span class="u-ta-center u-fs-13 u-fw-700 u-c-1e293b">${Number(d.half_days)}</span>
                     <span class="u-ta-right u-fs-13 u-c-1e293b">₹${d.half_earn.toFixed(2)}</span>
                   </div>
+                  ${earlyNote(d) ? `<div class="u-p-12-0 u-d-grid u-gtc-1fr-80-110 u-ai-center u-bdb-1-solid-f1f5f9 u-bg-fef2f2">
+                    <span class="u-d-flex u-ai-center u-gap-8 u-pl-2"><span class="u-w-8 u-h-8 u-br-50pct u-bg-dc2626 u-d-inline-block"></span><span class="u-fs-13 u-c-dc2626 u-fw-600">Early logout</span> <span class="u-fs-11 u-c-dc2626">${escHtml(earlyNote(d))}</span></span>
+                    <span class="u-ta-center u-fs-13 u-fw-700 u-c-1e293b">${Number(d.early_days)}</span>
+                    <span class="u-ta-right u-fs-13 u-c-dc2626">−₹${Number(d.early_ded).toFixed(2)}</span>
+                  </div>` : ''}
                   <div class="u-p-12-0 u-d-grid u-gtc-1fr-80-110 u-ai-center u-bdb-2-solid-dbeafe u-bg-f0f7ff">
                     <span class="u-fs-13 u-fw-800 u-c-1e3a8a">Gross Pay</span><span></span>
                     <span class="u-ta-right u-fs-15 u-fw-800 u-c-1e3a8a">₹${d.gross.toFixed(2)}</span>
@@ -526,11 +463,24 @@
       }
 
       function switchEarningsTab(tab) {
+        // Swap classes, not inline styles: the hidden panels carry .u-d-none
+        // (clearing style.display left them hidden) and the theme sets the
+        // tab colours with !important (dashboard-unify.css).
         ['salary','incentives','overtime'].forEach(function(t) {
-          document.getElementById('epanel-' + t).style.display    = tab === t ? '' : 'none';
-          document.getElementById('etab-' + t).style.background   = tab === t ? '#1e3a8a' : 'transparent';
-          document.getElementById('etab-' + t).style.color        = tab === t ? '#fff' : '#64748b';
-          document.getElementById('etab-' + t).style.fontWeight   = tab === t ? '700' : '600';
+          var on = tab === t;
+          var panel = document.getElementById('epanel-' + t);
+          var btn = document.getElementById('etab-' + t);
+          if (!panel || !btn) return;
+          panel.classList.toggle('u-d-none', !on);
+          panel.style.display = '';
+          btn.classList.toggle('u-bg-1e3a8a', on);
+          btn.classList.toggle('u-c-fff', on);
+          btn.classList.toggle('u-fw-700', on);
+          btn.classList.toggle('u-bg-transparent', !on);
+          btn.classList.toggle('u-c-64748b', !on);
+          btn.classList.toggle('u-fw-600', !on);
+          btn.style.background = btn.style.color = btn.style.fontWeight = '';
+          btn.setAttribute('aria-pressed', on ? 'true' : 'false');
         });
       }
 
@@ -598,20 +548,41 @@
         return null;
       }
 
+      // The attendance buttons say what the next punch does: "Check In"
+      // (login, or the re-login after checking out) or "Check Out" (logout).
+      // The page starts from portal.py's att_next (the modal's
+      // data-att-next) and flips it after each punch.
+      function attNext() {
+        var modal = document.getElementById("wfhScanModal");
+        return modal && modal.getAttribute("data-att-next") === "out" ? "out" : "in";
+      }
+      function setAttNext(next) {
+        var modal = document.getElementById("wfhScanModal");
+        if (modal) modal.setAttribute("data-att-next", next);
+        var word = next === "out" ? "Check Out" : "Check In";
+        document.querySelectorAll("[data-att-label]").forEach(function (el) { el.textContent = word; });
+        document.querySelectorAll("[data-att-icon]").forEach(function (el) {
+          el.className = "ti " + (next === "out" ? "ti-logout" : "ti-login");
+        });
+      }
+
       function openWfhScanner() {
         resetWfhUI();
         var combo = pickAuthCombo();
-        var labels = {
-          qr_face: "Start QR + Face Scanner", qr_fingerprint: "Start QR + Fingerprint Check-In",
-          fingerprint_only: "Start Fingerprint Check-In", qr_only: "Start QR Check-In",
+        var word = attNext() === "out" ? "Check Out" : "Check In";
+        var methods = {
+          qr_face: "QR + Face", qr_fingerprint: "QR + Fingerprint",
+          fingerprint_only: "Fingerprint", qr_only: "QR Code",
         };
+        var labels = {};
+        Object.keys(methods).forEach(function (k) { labels[k] = word + " with " + methods[k]; });
         var subtitles = {
           qr_face: "QR code + face verification + location check",
           qr_fingerprint: "QR code + fingerprint verification + location check",
           fingerprint_only: "Fingerprint verification + location check",
           qr_only: "QR code + location check",
         };
-        document.getElementById("wfhStartBtnLabel").textContent = labels[combo] || "Start Attendance Check-In";
+        document.getElementById("wfhStartBtnLabel").textContent = labels[combo] || word;
         document.getElementById("wfhSubtitle").textContent = subtitles[combo] || "Location check + verification";
         document.getElementById("wfhScanModal").style.display = "flex";
       }
@@ -635,6 +606,8 @@
         s.style.display = "block";
       }
       function wfhShowError(msg) {
+        // Plain "Type: reason", never HTML or code (static/hz-errors.js).
+        if (window.HZErrors) msg = HZErrors.clean(msg);
         document.getElementById("wfhError").textContent   = "❌ " + msg;
         document.getElementById("wfhError").style.display = "block";
         document.getElementById("wfhStatus").style.display= "none";
@@ -852,13 +825,18 @@
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(body),
           });
-          var result = await resp.json();
+          // readJson never throws: a web page or proxy error instead of JSON
+          // becomes {ok: false, msg: "Server unreachable: ..."} (hz-errors.js).
+          var result = window.HZErrors ? await HZErrors.readJson(resp) : await resp.json();
 
           document.getElementById("wfhStatus").style.display    = "none";
           document.getElementById("wfhPhaseLabel").style.display = "none";
           document.getElementById("wfhStartBtn").disabled        = false;
 
-          if (!result.ok) { wfhShowError(result.msg); return; }
+          if (!result || !result.ok) {
+            wfhShowError((result && result.msg) || "Attendance not recorded: the server didn't confirm it. Please try again.");
+            return;
+          }
 
           var statusMap = {
             "Full Day Login":  "Full Day Login ✅",  "Late Login": "Late Login ⚠️",
@@ -868,8 +846,14 @@
           var typeMap = {
             "Full Day": "Full Day ✅", "Late - Full Day": "Late – Full Day ⚠️", "Half Day": "Half Day ⚠️",
           };
+          // A logout means the next punch is a Check In again; a login or a
+          // re-login means it's a Check Out. (A re-login used to be shown as
+          // a logout.)
+          var checkedOut = result.type === "logout";
+          setAttNext(checkedOut ? "in" : "out");
           var resBox    = document.getElementById("wfhResult");
-          var resTitle  = result.type === "login" ? "📍 Login Recorded ✅" : "📍 Logout Recorded ✅";
+          var resTitle  = checkedOut ? "📍 Check-Out Recorded ✅"
+                        : result.type === "relogin" ? "📍 Checked In Again ✅" : "📍 Check-In Recorded ✅";
           var resStatus = statusMap[result.status] || result.status;
           var resType   = result.att_type ? (typeMap[result.att_type] || result.att_type) : "";
           resBox.innerHTML =
@@ -887,9 +871,11 @@
           document.getElementById("wfhStartBtn").disabled = false;
           document.getElementById("wfhStatus").style.display = "none";
           if (err.code === 1) {
-            wfhShowError("Location access denied. Please allow location in your browser settings.");
+            wfhShowError("Location blocked: allow location access for this site in your browser settings, then try again.");
           } else {
-            wfhShowError(err.message || "Something went wrong. Please try again.");
+            wfhShowError(window.HZErrors
+              ? HZErrors.describe(err, "Attendance not recorded: something went wrong. Please try again.")
+              : (err.message || "Attendance not recorded: something went wrong. Please try again."));
           }
         }
       }

@@ -1,24 +1,15 @@
 import React, { useRef, useState } from "react";
 import {
-  View,
   ScrollView,
   StyleSheet,
   RefreshControl,
-  TouchableOpacity,
   Text,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
-import { Ionicons } from "@expo/vector-icons";
-import { useNavigation } from "@react-navigation/native";
 
-import { Alert } from "react-native";
-import * as Location from "expo-location";
-import { fetchEmployeeAttendance, employeeCheckin } from "../../api/client";
-import { queuePunch } from "../../utils/offlineQueue";
-import { getDeviceId } from "../../utils/deviceId";
+import { fetchEmployeeAttendance } from "../../api/client";
 import useLiveRefresh, { formatUpdated } from "../../utils/useLiveRefresh";
 
-import { useAuth } from "../../store/AuthContext";
 import { useTheme } from "../../store/ThemeContext";
 
 import LoadingSkeleton from "../../components/ui/LoadingSkeleton";
@@ -37,8 +28,6 @@ import { localISODate } from "../../utils/dates";
 import { reportError } from "../../utils/crashReporting";
 
 export default function AttendanceScreen() {
-  const navigation = useNavigation();
-  const { signOut } = useAuth();
   const { colors } = useTheme();
   const styles = React.useMemo(() => makeStyles(colors), [colors]);
 
@@ -49,7 +38,6 @@ export default function AttendanceScreen() {
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [checking, setChecking] = useState(false);
   const [showScanner, setShowScanner] = useState(false);
 
   const [attendance, setAttendance] = useState([]);
@@ -82,81 +70,6 @@ export default function AttendanceScreen() {
   // Reloads on opening the screen and every 30 s while it's open, so a
   // check-in made on Home shows here straight away (useLiveRefresh.js).
   const { lastUpdated } = useLiveRefresh(loadAttendance, [month, year]);
-
-  const handleCheckIn = async () => {
-    setChecking(true);
-    let lat = null;
-    let lon = null;
-    let mocked = false;
-    try {
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status === "granted") {
-        const loc = await Promise.race([
-          Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }),
-          new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 8000)),
-        ]);
-        lat = loc.coords.latitude;
-        lon = loc.coords.longitude;
-        mocked = !!loc.mocked;
-      }
-    } catch (_) {}
-
-    const timeNow = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const todayIso = localISODate();
-
-    try {
-      const res = await employeeCheckin(lat, lon, { mocked, device_id: await getDeviceId() });
-      if (res.data?.ok) {
-        const title = res.data.action === "logout" ? "✅ Shift Completed ⏱" : "✅ Attendance Marked 📍";
-        Alert.alert(title, `${res.data.name || ""}\nStatus: ${res.data.status}\nTime: ${res.data.time || timeNow}`, [
-          { text: "OK", onPress: () => loadAttendance() }
-        ]);
-        setAttendance((prev) => {
-          const updated = [...prev];
-          const idx = updated.findIndex((x) => x.date === todayIso);
-          if (idx >= 0) {
-            updated[idx] = { ...updated[idx], login_time: timeNow, status: "Checked In", attendance_type: "Full Day" };
-          } else {
-            updated.unshift({ date: todayIso, login_time: timeNow, logout_time: "", status: "Checked In", attendance_type: "Full Day" });
-          }
-          return updated;
-        });
-      } else {
-        Alert.alert("Notice", res.data?.msg || "Could not mark attendance.");
-      }
-    } catch (e) {
-      if (e.response?.status === 401) {
-        Alert.alert(
-          "Session Expired",
-          "Your login session has expired. Please sign in again to continue.",
-          [{ text: "Sign In", onPress: () => signOut() }]
-        );
-      } else if (e.response) {
-        Alert.alert("Notice", e.response?.data?.msg || "Could not mark attendance.");
-      } else {
-        await queuePunch(lat, lon, { mocked });
-        const existing = attendance.find((x) => x.date === todayIso);
-        const wasCheckedIn = existing?.login_time && !existing?.logout_time;
-        setAttendance((prev) => {
-          const updated = [...prev];
-          const idx = updated.findIndex((x) => x.date === todayIso);
-          if (idx >= 0) {
-            updated[idx] = wasCheckedIn
-              ? { ...updated[idx], logout_time: timeNow, status: "Checked Out" }
-              : { ...updated[idx], login_time: timeNow, status: "Checked In", attendance_type: "Full Day" };
-          } else {
-            updated.unshift({ date: todayIso, login_time: timeNow, logout_time: "", status: "Checked In", attendance_type: "Full Day" });
-          }
-          return updated;
-        });
-        Alert.alert(
-          wasCheckedIn ? "Check-Out Recorded 📍" : "Check-In Recorded 📍",
-          `Punch recorded at ${timeNow}. Saved locally and will sync to server.`
-        );
-      }
-    }
-    setChecking(false);
-  };
 
   const previousMonth = () => {
     if (month === 1) {
@@ -276,7 +189,6 @@ export default function AttendanceScreen() {
           workingHours={hoursVal}
           status={statusVal}
           onCheckIn={() => setShowScanner(true)}
-          checking={checking}
         />
 
         {attendance.length > 0 ? (

@@ -36,6 +36,19 @@
     .tbl-input:focus{border-color:#3b82f6;background:#fff}
     .info-box{background:#eff6ff;border:1px solid #bfdbfe;border-radius:12px;padding:14px 18px;margin-bottom:16px;font-size:15px;color:#1e3a8a;display:flex;gap:10px;align-items:flex-start}
 
+    .pf-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+    .switch-line{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:700;color:#1e293b;cursor:pointer}
+    .switch-line input{width:18px;height:18px;accent-color:#1e3a8a}
+    .pf-fields.is-off{opacity:.45}
+    .pt-label{font-size:13px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:.4px;margin:14px 0 6px}
+    .pt-table{width:100%;border-collapse:collapse;font-size:14px;margin-bottom:6px}
+    .pt-table th{background:transparent;color:#64748b;padding:4px 6px;font-size:12px}
+    .pt-table td{padding:4px 6px;border-bottom:none;white-space:nowrap}
+    .pt-table .tbl-input{width:110px}
+    .pt-above{font-weight:700;color:#15803d}
+    .pt-del{background:none;border:none;color:#ef4444;cursor:pointer;font-size:16px;padding:4px}
+    .pt-add{background:#fff;border:1.5px dashed #86efac;color:#15803d;border-radius:8px;padding:5px 12px;font-size:13px;font-weight:700;cursor:pointer}
+
     /* ── Dark mode ── */
     body.dark-mode .page-hdr h1{color:#cdd9e5!important}
     body.dark-mode .page-hdr p{color:#768390!important}
@@ -48,6 +61,10 @@
     body.dark-mode .emp-name{color:#cdd9e5!important}
     body.dark-mode .emp-sub{color:#768390!important}
     body.dark-mode .info-box{background:#0f1f3d!important;border-color:#1e3a8a!important;color:#93c5fd!important}
+    body.dark-mode .switch-line{color:#cdd9e5!important}
+    body.dark-mode .pt-label,body.dark-mode .pt-table th{color:#768390!important}
+    body.dark-mode .pt-above{color:#4ade80!important}
+    body.dark-mode .pt-add{background:#0d1117!important;border-color:#166534!important;color:#4ade80!important}
     body.dark-mode .flash-success{background:#14532d!important;border-color:#166534!important;color:#4ade80!important}
   </style>
 {% endblock %}
@@ -73,44 +90,116 @@
         <span>These rates apply to all employees. PF is on Basic salary (capped at the basic cap). LOP = Gross ÷ 26 × absent days (standard Indian payroll). TDS is annual % ÷ 12 per month.</span>
       </div>
 
-      {# Row 1: PF settings (3 columns) #}
-      <div class="u-bg-eff6ff u-br-10 u-p-16-18 u-mb-14">
-        <div class="u-fs-11 u-fw-800 u-c-1e3a8a u-ttr-uppercase u-ls-d4 u-mb-12">
-          <i class="ti ti-building-bank"></i> Provident Fund (PF)
+      {# Provident Fund: on or off, and the company's own rates. #}
+      <div class="u-bg-eff6ff u-br-10 u-p-16-18 u-mb-14" id="pf-box">
+        <div class="pf-head">
+          <div class="u-fs-11 u-fw-800 u-c-1e3a8a u-ttr-uppercase u-ls-d4">
+            <i class="ti ti-building-bank"></i> Provident Fund (PF)
+          </div>
+          <label class="switch-line">
+            <input type="checkbox" name="pf_enabled" value="1" id="pf_enabled" {% if pc.pf_enabled %}checked{% endif %}
+                   data-on-change="pfToggle(this)"/>
+            <span>This company provides PF</span>
+          </label>
         </div>
-        <div class="grid3">
+        <div class="grid3 pf-fields{% if not pc.pf_enabled %} is-off{% endif %}">
           <div class="form-group">
-            <label>Employee Contribution (%)</label>
-            <input type="number" name="pf_employee_pct" value="{{ cfg[0] }}" step="0.01" min="0" max="100"/>
-            <div class="hint">Standard: 12% of Basic — deducted from salary</div>
+            <label for="pf_employee_pct">Employee Contribution (%)</label>
+            <input type="number" id="pf_employee_pct" name="pf_employee_pct" value="{{ pc.pf_employee_pct_saved }}" step="0.01" min="0" max="100"
+                   {% if not pc.pf_enabled %}disabled{% endif %}/>
+            <div class="hint">Deducted from salary. Standard: 12% of Basic</div>
           </div>
           <div class="form-group">
-            <label>Employer Contribution (%)</label>
-            <input type="number" name="pf_employer_pct" value="{{ cfg[1] }}" step="0.01" min="0" max="100"/>
-            <div class="hint">Standard: 12% of Basic — company's cost, shown in slip for reference</div>
+            <label for="pf_employer_pct">Employer Contribution (%)</label>
+            <input type="number" id="pf_employer_pct" name="pf_employer_pct" value="{{ pc.pf_employer_pct_saved }}" step="0.01" min="0" max="100"
+                   {% if not pc.pf_enabled %}disabled{% endif %}/>
+            <div class="hint">The company's share, shown on the payslip. Standard: 12% of Basic</div>
           </div>
           <div class="form-group">
-            <label>Basic Salary Cap for PF (Rs.)</label>
-            <input type="number" name="pf_basic_cap" value="{{ cfg[4] }}" step="1" min="0"/>
-            <div class="hint">PF computed on min(Basic, cap). At Rs.15,000 cap → max PF = Rs.1,800</div>
+            <label for="pf_basic_cap">Basic Salary Cap for PF (Rs.)</label>
+            <input type="number" id="pf_basic_cap" name="pf_basic_cap" value="{{ pc.pf_basic_cap }}" step="1" min="0"
+                   {% if not pc.pf_enabled %}disabled{% endif %}/>
+            <div class="hint">PF is on min(Basic, cap). To take PF on the full Basic, set the cap above your highest Basic.</div>
           </div>
+        </div>
+        <div class="hint pf-off-note{% if pc.pf_enabled %} u-d-none{% endif %}" id="pf-off-note">
+          PF is off: no PF is deducted and payslips show no PF lines. Your rates above are kept for when you switch it back on.
         </div>
       </div>
 
-      {# Row 2: PT + TDS (2 columns) #}
+      {# Professional Tax by state (utils/professional_tax.py) + TDS #}
       <div class="u-bg-f0fdf4 u-br-10 u-p-16-18">
         <div class="u-fs-11 u-fw-800 u-c-15803d u-ttr-uppercase u-ls-d4 u-mb-12">
           <i class="ti ti-receipt-tax"></i> Tax Deductions
         </div>
         <div class="grid2">
           <div class="form-group">
-            <label>Professional Tax — Monthly (Rs.)</label>
-            <input type="number" name="professional_tax" value="{{ cfg[2] }}" step="1" min="0"/>
-            <div class="hint">Fixed flat amount per employee per month (varies by state)</div>
+            <label for="pt_state">Professional Tax — State</label>
+            <select id="pt_state" name="pt_state" data-on-change="ptPreset(this)" data-presets='{{ pt_presets|tojson }}'
+                    data-max="{{ pt_max_slabs }}">
+              {% for key, p in pt_presets.items() %}
+              <option value="{{ key }}" {% if pc.pt_state == key %}selected{% endif %}>{{ p.label }}</option>
+              {% endfor %}
+              <option value="custom" {% if pc.pt_state == 'custom' %}selected{% endif %}>Custom slabs (any other state)</option>
+            </select>
+            <div class="hint">Choosing a state fills in its monthly slabs; every slab stays editable. For any other state, or one that works out PT on half-yearly or yearly pay (e.g. Tamil Nadu, Kerala), choose Custom and enter the monthly amounts. Check your state's latest notification.</div>
+
+            <div class="pt-label">Monthly slabs — on the month's gross pay</div>
+            <table class="pt-table">
+              <thead><tr><th>Gross pay</th><th>PT (Rs.)</th><th></th></tr></thead>
+              <tbody id="pt-rows" data-prefix="pt">
+                {% for upto, amt, above in pt_rows %}
+                <tr class="pt-row">
+                  {% if loop.last %}
+                  <td><span class="pt-above">{{ above }}</span><input type="hidden" name="pt_upto" value=""/></td>
+                  {% else %}
+                  <td>up to Rs. <input type="number" class="tbl-input" name="pt_upto" value="{{ upto }}" min="1" step="1"
+                             aria-label="Gross pay up to (Rs.)" data-on-input="ptEdited(this)"/></td>
+                  {% endif %}
+                  <td><input type="number" class="tbl-input" name="pt_amount" value="{{ amt }}" min="0" max="2500" step="0.01"
+                             aria-label="Professional Tax (Rs.)" data-on-input="ptEdited(this)"/></td>
+                  <td>{% if not loop.last %}<button type="button" class="pt-del" data-on-click="ptRemoveRow(this)" aria-label="Remove this slab"><i class="ti ti-x"></i></button>{% endif %}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+            <button type="button" class="pt-add" data-on-click="ptAddRow('pt-rows')"><i class="ti ti-plus"></i> Add a slab</button>
+
+            <label class="switch-line u-mt-12">
+              <input type="checkbox" name="pt_women_on" value="1" id="pt_women_on" {% if pc.pt_slabs_women %}checked{% endif %}
+                     data-on-change="ptWomenToggle(this)"/>
+              <span>Different slabs for women (e.g. Maharashtra)</span>
+            </label>
+            <div id="ptw-box" class="{% if not pc.pt_slabs_women %}u-d-none{% endif %}">
+              <table class="pt-table">
+                <thead><tr><th>Gross pay (women)</th><th>PT (Rs.)</th><th></th></tr></thead>
+                <tbody id="ptw-rows" data-prefix="ptw">
+                  {% for upto, amt, above in ptw_rows %}
+                  <tr class="pt-row">
+                    {% if loop.last %}
+                    <td><span class="pt-above">{{ above }}</span><input type="hidden" name="ptw_upto" value=""/></td>
+                    {% else %}
+                    <td>up to Rs. <input type="number" class="tbl-input" name="ptw_upto" value="{{ upto }}" min="1" step="1"
+                               aria-label="Gross pay up to (Rs.), women" data-on-input="ptEdited(this)"/></td>
+                    {% endif %}
+                    <td><input type="number" class="tbl-input" name="ptw_amount" value="{{ amt }}" min="0" max="2500" step="0.01"
+                               aria-label="Professional Tax (Rs.), women" data-on-input="ptEdited(this)"/></td>
+                    <td>{% if not loop.last %}<button type="button" class="pt-del" data-on-click="ptRemoveRow(this)" aria-label="Remove this slab"><i class="ti ti-x"></i></button>{% endif %}</td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+              <button type="button" class="pt-add" data-on-click="ptAddRow('ptw-rows')"><i class="ti ti-plus"></i> Add a slab</button>
+            </div>
+
+            <div class="pt-label u-mt-12"><label for="pt_feb_amount">February amount for the top slab (Rs.)</label></div>
+            <input type="number" id="pt_feb_amount" name="pt_feb_amount" value="{{ pt_feb }}" min="0" max="2500" step="0.01"
+                   placeholder="Same as other months" data-on-input="ptEdited(this)"/>
+            <div class="hint">Some states take more in February so the year adds up to Rs.2,500 (Maharashtra, Karnataka: Rs.300). Leave blank if February is the same.</div>
           </div>
           <div class="form-group">
-            <label>TDS — Annual Income Tax Rate (%)</label>
-            <input type="number" name="tds_annual_pct" value="{{ cfg[3] }}" step="0.01" min="0" max="50"/>
+            <label for="tds_annual_pct">TDS — Annual Income Tax Rate (%)</label>
+            <input type="number" id="tds_annual_pct" name="tds_annual_pct" value="{{ pc.tds_annual_pct }}" step="0.01" min="0" max="50"/>
             <div class="hint">Applied as: Annual CTC × rate% ÷ 12 per month. Set 0 to disable.</div>
           </div>
         </div>
@@ -193,6 +282,113 @@
 {% block scripts %}
 
 <script>
+// ── PF on/off ──────────────────────────────────────────────────────────────
+// Switched off, the rate boxes are disabled (so not sent): the server keeps
+// the rates already saved for when PF is switched back on.
+function pfToggle(cb) {
+  var on = cb.checked;
+  document.querySelectorAll('.pf-fields input').forEach(function (inp) { inp.disabled = !on; });
+  document.querySelector('.pf-fields').classList.toggle('is-off', !on);
+  document.getElementById('pf-off-note').classList.toggle('u-d-none', on);
+}
+
+// ── Professional Tax slabs by state ────────────────────────────────────────
+function ptPresets() {
+  try { return JSON.parse(document.getElementById('pt_state').dataset.presets || '{}'); }
+  catch (e) { return {}; }
+}
+
+function ptFmt(v) {
+  if (v === null || v === undefined || v === '') return '';
+  var n = Number(v);
+  return Number.isInteger(n) ? String(n) : n.toFixed(2);
+}
+
+function ptRowHtml(prefix, upto, amt, last) {
+  var who = prefix === 'ptw' ? ', women' : '';
+  var pay = last
+    ? '<span class="pt-above"></span><input type="hidden" name="' + prefix + '_upto" value=""/>'
+    : 'up to Rs. <input type="number" class="tbl-input" name="' + prefix + '_upto" value="' + ptFmt(upto) +
+      '" min="1" step="1" aria-label="Gross pay up to (Rs.)' + who + '" data-on-input="ptEdited(this)"/>';
+  var del = last ? '' : '<button type="button" class="pt-del" data-on-click="ptRemoveRow(this)" aria-label="Remove this slab"><i class="ti ti-x"></i></button>';
+  return '<td>' + pay + '</td>' +
+    '<td><input type="number" class="tbl-input" name="' + prefix + '_amount" value="' + ptFmt(amt) +
+    '" min="0" max="2500" step="0.01" aria-label="Professional Tax (Rs.)' + who + '" data-on-input="ptEdited(this)"/></td>' +
+    '<td>' + del + '</td>';
+}
+
+// The "and above" row says what it's above.
+function ptRelabel(tbody) {
+  var rows = tbody.querySelectorAll('tr.pt-row');
+  if (!rows.length) return;
+  var prev = rows.length > 1 ? rows[rows.length - 2].querySelector('input[name$="_upto"]') : null;
+  var label = rows[rows.length - 1].querySelector('.pt-above');
+  if (!label) return;
+  if (!prev) { label.textContent = 'Any pay'; return; }
+  var v = Number(prev.value);
+  label.textContent = v > 0 ? 'Above Rs. ' + v.toLocaleString('en-IN') : 'Above the last limit';
+}
+
+function ptFill(tbodyId, slabs) {
+  var tbody = document.getElementById(tbodyId);
+  var prefix = tbody.dataset.prefix;
+  tbody.textContent = '';
+  slabs.forEach(function (s, i) {
+    var tr = document.createElement('tr');
+    tr.className = 'pt-row';
+    tr.innerHTML = ptRowHtml(prefix, s[0], s[1], i === slabs.length - 1);
+    tbody.appendChild(tr);
+  });
+  ptRelabel(tbody);
+}
+
+function ptPreset(sel) {
+  var p = ptPresets()[sel.value];
+  if (!p) return;                          // Custom: keep what's there
+  ptFill('pt-rows', p.slabs);
+  var women = document.getElementById('pt_women_on');
+  women.checked = !!p.women;
+  if (p.women) ptFill('ptw-rows', p.women);
+  ptWomenToggle(women);
+  document.getElementById('pt_feb_amount').value = ptFmt(p.feb);
+}
+
+// Any change to a slab makes them the company's own (saved as Custom
+// unless they still match a state exactly).
+function ptEdited(el) {
+  document.getElementById('pt_state').value = 'custom';
+  var tbody = el.closest ? el.closest('tbody') : null;
+  if (tbody) ptRelabel(tbody);
+}
+
+function ptAddRow(tbodyId) {
+  var tbody = document.getElementById(tbodyId);
+  var rows = tbody.querySelectorAll('tr.pt-row');
+  var max = Number(document.getElementById('pt_state').dataset.max) || 12;
+  if (rows.length >= max) {
+    window.alert('Too many slabs: Professional Tax allows at most ' + max + ' slabs.');
+    return;
+  }
+  var prev = rows.length > 1 ? Number(rows[rows.length - 2].querySelector('input[name$="_upto"]').value) || 0 : 0;
+  var tr = document.createElement('tr');
+  tr.className = 'pt-row';
+  tr.innerHTML = ptRowHtml(tbody.dataset.prefix, prev + 5000, '', false);
+  tbody.insertBefore(tr, rows[rows.length - 1]);
+  ptEdited(tr);
+}
+
+function ptRemoveRow(btn) {
+  var tr = btn.closest('tr');
+  var tbody = tr.parentNode;
+  tr.remove();
+  document.getElementById('pt_state').value = 'custom';
+  ptRelabel(tbody);
+}
+
+function ptWomenToggle(cb) {
+  document.getElementById('ptw-box').classList.toggle('u-d-none', !cb.checked);
+}
+
 // The basic-% select's row: recompute from that employee's CTC input.
 function updateRowFor(el) {
   updateRow(document.querySelector('[name="ctc_' + el.dataset.empid + '"]'));

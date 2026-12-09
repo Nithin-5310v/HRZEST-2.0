@@ -29,6 +29,173 @@ def _run_schema_migrations(cursor, db):
     _run_leave_declined_to_rejected(cursor, db)
     _run_role_hierarchy_migration(cursor, db)
     _run_default_roles_to_custom_migration(cursor, db)
+    _run_pt_slabs_migration(cursor, db)
+    _run_pf_switch_and_state_pt_migration(cursor, db)
+    _run_employee_id_cascade_migration(cursor, db)
+    _run_overtime_rules_migration(cursor, db)
+    _run_early_logout_pay_migration(cursor, db)
+    _run_ot_window_migration(cursor, db)
+    _run_payslip_emails_migration(cursor, db)
+
+
+def _run_payslip_emails_migration(cursor, db):
+    """Payslip emails sent and failed (2026-12-02): the Payslips page shows
+    each employee's last one, and a payslip emailed minutes ago isn't sent
+    twice by a double click. The employee ID follows a renamed employee
+    (utils/employee_ids.py) through ON UPDATE CASCADE."""
+    try:
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS payslip_emails (
+                id          SERIAL PRIMARY KEY,
+                employee_id VARCHAR(50) NOT NULL
+                            REFERENCES employees(employee_id) ON UPDATE CASCADE ON DELETE CASCADE,
+                year        INT NOT NULL,
+                month       INT NOT NULL,
+                status      VARCHAR(20) NOT NULL,
+                sent_to     VARCHAR(255),
+                error       VARCHAR(300),
+                sent_by     VARCHAR(100),
+                created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_payslip_emails_emp_month "
+                       "ON payslip_emails (employee_id, year, month, id DESC)")
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        app_log.warning("Migration 'payslip_emails' failed: %s", exc, exc_info=True)
+
+
+def _run_overtime_rules_migration(cursor, db):
+    """Overtime rules (owner's request, 2026-12-02; utils/overtime.py): the
+    minimum that counts (1 hour), the pay multiplier (1x) and whether
+    approved overtime is added to salary (on). edited_by / edited_at /
+    pay_manual record an admin's hand edit of an overtime record, which
+    check-out then leaves alone."""
+    try:
+        cursor.execute("ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS ot_min_minutes INT DEFAULT 60")
+        cursor.execute("ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS ot_rate_multiplier DECIMAL(4,2) "
+                       "DEFAULT 1.00")
+        cursor.execute("ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS ot_pay_in_salary SMALLINT DEFAULT 1")
+        cursor.execute("ALTER TABLE overtime_records ADD COLUMN IF NOT EXISTS edited_by VARCHAR(100)")
+        cursor.execute("ALTER TABLE overtime_records ADD COLUMN IF NOT EXISTS edited_at TIMESTAMP")
+        cursor.execute("ALTER TABLE overtime_records ADD COLUMN IF NOT EXISTS pay_manual SMALLINT DEFAULT 0")
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        app_log.warning("Migration 'overtime_rules' failed: %s", exc, exc_info=True)
+
+
+def _company_month_start(cursor):
+    """The 1st of the current month in this company's timezone
+    (company_settings.timezone; Asia/Kolkata when unset or unknown, as
+    utils/helpers/settings.py's company_today() does). A migration runs
+    outside a request, so it reads the setting itself."""
+    import datetime
+    import pytz
+    cursor.execute("SELECT timezone FROM company_settings LIMIT 1")
+    row = cursor.fetchone()
+    try:
+        tz = pytz.timezone(((row[0] if row else None) or "Asia/Kolkata").strip())
+    except Exception:
+        tz = pytz.timezone("Asia/Kolkata")
+    return datetime.datetime.now(pytz.utc).astimezone(tz).date().replace(day=1)
+
+
+def _run_early_logout_pay_migration(cursor, db):
+    """Early logout paid by the hour (owner's decision, 2026-12-05; see
+    utils/config.py's early_logout_rule): on for every company.
+
+    early_logout_from is the first day it applies -- for a company that
+    already exists, the 1st of the month this migration first runs, so
+    months already paid keep their pay. Both are filled only where still
+    NULL, so a company's later choice is kept; a company created after this
+    gets it on from its first day (early_logout_from stays NULL)."""
+    try:
+        cursor.execute("ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS early_logout_hourly SMALLINT")
+        cursor.execute("ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS early_logout_from DATE")
+        cursor.execute("UPDATE company_settings SET early_logout_hourly = 1, "
+                       "early_logout_from = COALESCE(early_logout_from, %s) "
+                       "WHERE early_logout_hourly IS NULL", (_company_month_start(cursor),))
+        cursor.execute("ALTER TABLE company_settings ALTER COLUMN early_logout_hourly SET DEFAULT 1")
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        app_log.warning("Migration 'early_logout_pay' failed: %s", exc, exc_info=True)
+
+
+def _run_ot_window_migration(cursor, db):
+    """Overtime From-To requests and the automatic check-out (owner's rules,
+    2026-12-05; see utils/workday.py): the window an employee asks for, and
+    a flag on a check-out the system made (the day's end was saved)."""
+    try:
+        cursor.execute("ALTER TABLE overtime_records ADD COLUMN IF NOT EXISTS requested_start TIME")
+        cursor.execute("ALTER TABLE overtime_records ADD COLUMN IF NOT EXISTS requested_end TIME")
+        cursor.execute("ALTER TABLE attendance ADD COLUMN IF NOT EXISTS auto_logout SMALLINT")
+        cursor.execute("ALTER TABLE attendance ALTER COLUMN auto_logout SET DEFAULT 0")
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        app_log.warning("Migration 'ot_window' failed: %s", exc, exc_info=True)
+
+
+_FK_REFERENCES_RE = re.compile(r"(REFERENCES\s+\S+?\([^)]*\)(?:\s+MATCH\s+\w+)?)", re.I)
+
+
+def _run_employee_id_cascade_migration(cursor, db):
+    """Renaming employee IDs (utils/employee_ids.py, when the company code
+    changes, 2026-12-01): every foreign key to employees(employee_id)
+    follows a renamed ID (ON UPDATE CASCADE). Before, a renamed employee
+    with any attendance, leave or salary row couldn't be renamed at all --
+    the key refused the change. What happens ON DELETE is kept as it was.
+    Only keys not already cascading are changed, so this runs once."""
+    try:
+        cursor.execute("""
+            SELECT c.conname, cl.relname, pg_get_constraintdef(c.oid)
+            FROM pg_constraint c
+            JOIN pg_class cl ON cl.oid = c.conrelid
+            JOIN pg_class ref ON ref.oid = c.confrelid
+            JOIN pg_namespace n ON n.oid = c.connamespace
+            WHERE c.contype = 'f' AND ref.relname = 'employees' AND n.nspname = current_schema()
+              AND c.confupdtype <> 'c'
+        """)
+        for name, table, definition in cursor.fetchall():
+            new_definition, count = _FK_REFERENCES_RE.subn(r"\1 ON UPDATE CASCADE", definition, count=1)
+            if not count or "ON UPDATE" in definition.upper():
+                continue
+            # Identifiers come from the catalog, quoted; the definition is
+            # Postgres's own text for this key.
+            cursor.execute(f'ALTER TABLE "{table}" DROP CONSTRAINT "{name}", '  # nosec B608 -- catalog names
+                           f'ADD CONSTRAINT "{name}" {new_definition}')
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        app_log.warning("Migration 'employee_id_cascade' failed: %s", exc, exc_info=True)
+
+
+def _run_pf_switch_and_state_pt_migration(cursor, db):
+    """PF on/off and Professional Tax by state (owner's request, 2026-12-01).
+
+    pf_enabled: a company that doesn't provide PF switches it off instead of
+    typing 0%. A company whose PF rates are both 0 starts switched off; the
+    rest start on. Filled only where still NULL, so a later change is kept.
+
+    pt_state / pt_slabs / pt_slabs_women / pt_feb_amount: the state's slab
+    table (utils/professional_tax.py). NULL until the company saves its
+    slabs; until then the three-slab columns apply as before."""
+    try:
+        cursor.execute("ALTER TABLE payroll_config ADD COLUMN IF NOT EXISTS pf_enabled SMALLINT")
+        cursor.execute("UPDATE payroll_config SET pf_enabled = CASE WHEN COALESCE(pf_employee_pct, 12) = 0 "
+                       "AND COALESCE(pf_employer_pct, 12) = 0 THEN 0 ELSE 1 END WHERE pf_enabled IS NULL")
+        cursor.execute("ALTER TABLE payroll_config ALTER COLUMN pf_enabled SET DEFAULT 1")
+        cursor.execute("ALTER TABLE payroll_config ADD COLUMN IF NOT EXISTS pt_state VARCHAR(40)")
+        cursor.execute("ALTER TABLE payroll_config ADD COLUMN IF NOT EXISTS pt_slabs TEXT")
+        cursor.execute("ALTER TABLE payroll_config ADD COLUMN IF NOT EXISTS pt_slabs_women TEXT")
+        cursor.execute("ALTER TABLE payroll_config ADD COLUMN IF NOT EXISTS pt_feb_amount DECIMAL(8,2)")
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        app_log.warning("Migration 'pf_switch_and_state_pt' failed: %s", exc, exc_info=True)
 
 
 def _run_leave_declined_to_rejected(cursor, db):
@@ -45,6 +212,32 @@ def _run_leave_declined_to_rejected(cursor, db):
     except Exception as exc:
         db.rollback()
         app_log.warning("Migration 'leave_declined_to_rejected_v1' failed: %s", exc, exc_info=True)
+
+
+def _run_pt_slabs_migration(cursor, db):
+    """Professional Tax by slab (owner's request, 2026-12-01; Telangana's
+    slabs as the default): no PT up to Rs.15,000 of the month's gross pay,
+    Rs.150 up to Rs.20,000, and professional_tax (Rs.200) above that. Each
+    company can change them in Payroll Settings.
+
+    A company that had set PT to 0 (a state without professional tax) keeps
+    paying none: its middle slab starts at 0 too, never above the top one.
+    Filled only where still NULL, so a later edit in Settings is kept."""
+    try:
+        cursor.execute("ALTER TABLE payroll_config ADD COLUMN IF NOT EXISTS pt_exempt_upto DECIMAL(10,2)")
+        cursor.execute("ALTER TABLE payroll_config ADD COLUMN IF NOT EXISTS pt_mid_upto DECIMAL(10,2)")
+        cursor.execute("ALTER TABLE payroll_config ADD COLUMN IF NOT EXISTS pt_mid_amount DECIMAL(8,2)")
+        cursor.execute("UPDATE payroll_config SET pt_exempt_upto = 15000 WHERE pt_exempt_upto IS NULL")
+        cursor.execute("UPDATE payroll_config SET pt_mid_upto = 20000 WHERE pt_mid_upto IS NULL")
+        cursor.execute("UPDATE payroll_config SET pt_mid_amount = LEAST(150, COALESCE(professional_tax, 200)) "
+                       "WHERE pt_mid_amount IS NULL")
+        cursor.execute("ALTER TABLE payroll_config ALTER COLUMN pt_exempt_upto SET DEFAULT 15000")
+        cursor.execute("ALTER TABLE payroll_config ALTER COLUMN pt_mid_upto SET DEFAULT 20000")
+        cursor.execute("ALTER TABLE payroll_config ALTER COLUMN pt_mid_amount SET DEFAULT 150")
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        app_log.warning("Migration 'pt_slabs' failed: %s", exc, exc_info=True)
 
 
 def _run_role_hierarchy_migration(cursor, db):
@@ -458,6 +651,7 @@ def _run_column_migrations(cursor, db):
         "ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS compoff_minutes_per_day INT DEFAULT 480",
         "ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS late_deduction_pct DECIMAL(5,2) DEFAULT 10.00",
         "ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS half_day_deduction_pct DECIMAL(5,2) DEFAULT 50.00",
+        "ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS half_day_min_hours DECIMAL(4,2) DEFAULT 3.00",
         "ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS grace_minutes INT DEFAULT 15",
         "ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS holiday_pay VARCHAR(20) DEFAULT 'paid' CHECK (holiday_pay IN ('paid','unpaid'))",
         "ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS leave_pay VARCHAR(20) DEFAULT 'exclude' CHECK (leave_pay IN ('exclude','absent'))",
@@ -466,6 +660,9 @@ def _run_column_migrations(cursor, db):
         "ALTER TABLE employee_documents ADD COLUMN IF NOT EXISTS expiry_date DATE DEFAULT NULL",
         "ALTER TABLE overtime_records ADD COLUMN IF NOT EXISTS requested_by_employee SMALLINT DEFAULT 0",
         "ALTER TABLE overtime_records ADD COLUMN IF NOT EXISTS employee_reason VARCHAR(500) DEFAULT NULL",
+        "ALTER TABLE overtime_records ADD COLUMN IF NOT EXISTS requested_minutes INT DEFAULT NULL",
+        "ALTER TABLE overtime_records ADD COLUMN IF NOT EXISTS decided_by VARCHAR(100) DEFAULT NULL",
+        "ALTER TABLE overtime_records ADD COLUMN IF NOT EXISTS decided_at TIMESTAMP DEFAULT NULL",
         "ALTER TABLE leave_requests ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMP DEFAULT NULL",
         "ALTER TABLE salary_config ADD COLUMN IF NOT EXISTS last_hike_quarter SMALLINT DEFAULT NULL",
         "ALTER TABLE salary_config ADD COLUMN IF NOT EXISTS last_hike_year INT DEFAULT NULL",
@@ -515,6 +712,9 @@ def _run_column_migrations(cursor, db):
         "ALTER TABLE employees ADD COLUMN IF NOT EXISTS reset_token_expiry TIMESTAMP DEFAULT NULL",
         "ALTER TABLE admin_users ADD COLUMN IF NOT EXISTS totp_secret VARCHAR(255) DEFAULT NULL",
         "ALTER TABLE admin_users ADD COLUMN IF NOT EXISTS totp_enabled SMALLINT NOT NULL DEFAULT 0",
+        # The last 30-second step an authenticator code was accepted for, so
+        # each code works once (utils/totp.py's _claim_step).
+        "ALTER TABLE admin_users ADD COLUMN IF NOT EXISTS totp_last_step BIGINT DEFAULT NULL",
         # Lets an admin terminate/reactivate an HR account (or any admin_users
         # row) without deleting it -- login history and the row itself stay
         # intact. Existing accounts default active (1), so this is a no-op
@@ -1295,7 +1495,7 @@ def _run_company_policies_seed_v2(cursor, db):
         cursor.execute("SELECT 1 FROM _applied_migrations WHERE name='company_policies_seed_v2'")
         if cursor.fetchone():
             return
-        for category, title, body in _POLICY_SEED_CONTENT:
+        for category, _title, body in _POLICY_SEED_CONTENT:
             legacy_body = _POLICY_SEED_CONTENT_V1_LEGACY.get(category)
             if legacy_body is None:
                 continue

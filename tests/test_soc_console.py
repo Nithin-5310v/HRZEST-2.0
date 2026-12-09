@@ -279,6 +279,27 @@ class TestLoginFlow:
             assert client.post("/socperson/login", data={"action": "code", "code": first}).status_code == 401
         assert client.post("/socperson/login", data={"action": "code", "code": second}).status_code == 303
 
+    def test_the_code_step_is_the_glass_card_without_script(self, client):
+        """The code step wears the glass card (templates/_glass_otp.html, dark
+        unless the device is in light mode) but, like every SOC sign-in screen,
+        runs no script: the six code slots are CSS, the forms post as before."""
+        email = make_user("alice")
+        request_code(client, email)
+        page = client.get("/socperson/login").get_data(as_text=True)
+        assert 'class="gotp-col gotp-auto gotp-solo"' in page and "/static/glass-otp.css" in page
+        # The glass script stays off this page (the template itself has no
+        # <script>: test_soc_frontend_static; the app's own CSRF/error
+        # helpers are added to every page).
+        assert "glass-otp.js" not in page
+        assert 'name="code"' in page and 'name="action" value="code"' in page
+        assert 'name="action" value="resend"' in page and 'name="action" value="restart"' in page
+        assert "Check your email" in page and "Signing in as <b>alice@example.com</b>" in page
+        for form in re.findall(r"<form[^>]*method=\"post\"[^>]*>.*?</form>", page, re.S):
+            assert "_csrf_token" in form
+        # The other steps keep the plain card.
+        client.post("/socperson/login", data={"action": "restart"})
+        assert "gotp" not in client.get("/socperson/login").get_data(as_text=True)
+
     def test_codes_are_stored_only_as_a_keyed_hash(self, client, db_engine):
         email = make_user("alice")
         code = request_code(client, email)
@@ -507,7 +528,7 @@ class TestIsolation:
 
     def test_console_is_not_advertised(self, client):
         link = re.compile(rb"""["'(=\s]/soc(?:person)?(?:["'/?#)\s<]|$)""")
-        for path in ("/robots.txt", "/sitemap.xml", "/", "/login", "/create_org"):
+        for path in ("/robots.txt", "/sitemap.xml", "/", "/login", "/signup"):
             assert not link.search(client.get(path).data), path
 
 
@@ -824,6 +845,99 @@ class TestEntitiesAndDetections:
         assert {r["name"] for r in d["rules"]} == {r.name for r in RULES}
         assert all(r["label"] and r["meaning"] for r in d["rules"])
         assert [e["label"] for e in d["events"]] == ["Photo replay"]
+        assert all(isinstance(t, int) for r in d["rules"] for t in r["thresholds"])     # numbers, not action lists
+
+    def test_detection_engine_status(self, soc, db_engine):
+        """"No detections" means something only if the rules ran: Detections and the
+        header say whether the engine is running and which rules failed."""
+        c, _ = soc("viewer1", "viewer")
+        cur = db_engine.cursor()
+
+        def status():
+            return (c.get("/socperson/api/detections").get_json()["engine"],
+                    c.get("/socperson/api/pulse").get_json()["engine"])
+
+        def add_run(minutes_ago, failed=0, errors=None):
+            cur.execute("INSERT INTO att_master.detection_runs (ran_at, duration_ms, scopes, rules_run, rules_failed, "
+                        "findings, errors) VALUES (NOW() - (%s * INTERVAL '1 minute'), 420, 3, 60, %s, 1, %s)",
+                        (minutes_ago, failed, json.dumps(errors) if errors else None))
+
+        engine, header = status()
+        assert engine["state"] == header["state"] == "never" and engine["interval_minutes"] == 5
+        add_run(2)
+        engine, header = status()
+        assert engine["state"] == header["state"] == "ok" and "failures" not in header
+        assert (engine["rules_run"], engine["scopes"], engine["findings"], engine["failures"]) == (60, 3, 1, [])
+        assert engine["day"] == {"runs": 1, "failed_runs": 0, "slowest_ms": 420, "findings": 1, "expected_runs": 288}
+        add_run(1, 3, [{"rule": "payroll_off_hours", "scope": "acme", "error": "UndefinedTable: holidays"},
+                       {"rule": "payroll_off_hours", "scope": "globex", "error": "UndefinedTable: holidays"},
+                       {"rule": "*", "scope": "initech", "error": "OperationalError: no such schema"}])
+        engine, header = status()
+        assert engine["state"] == header["state"] == "failing"
+        assert engine["failures"] == [
+            {"rule": "*", "label": "Whole run", "scopes": ["initech"], "error": "OperationalError: no such schema"},
+            {"rule": "payroll_off_hours", "label": "Payroll access out of hours", "scopes": ["acme", "globex"],
+             "error": "UndefinedTable: holidays"}]
+        cur.execute("DELETE FROM att_master.detection_runs")
+        add_run(16)                                    # three 5-minute runs missed
+        assert [s["state"] for s in status()] == ["stalled", "stalled"]
+        cur.close()
+
+
+class TestIpLocations:
+    """Locations come from the GeoIP files on the server (utils/ip_geo.py);
+    tests/fixtures/geoip stands in for DB-IP's files. PUBLIC_IP is in Fremont there."""
+
+    @pytest.fixture
+    def geoip(self, monkeypatch):
+        from utils import ip_geo
+        here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "geoip")
+        monkeypatch.delenv("GEOIP_CITY_DB", raising=False)
+        monkeypatch.delenv("GEOIP_ASN_DB", raising=False)
+
+        def use(installed=True):
+            monkeypatch.setenv("GEOIP_DIR", here if installed else os.path.join(here, "not-installed"))
+            ip_geo.reset()
+        yield use
+        ip_geo.reset()
+
+    def test_one_request_places_every_address_on_screen(self, soc, geoip):
+        geoip()
+        c, _ = soc("vic", "viewer")
+        r = c.get("/socperson/api/geo", query_string={"ips": f"{PUBLIC_IP}, 10.0.0.1,not-an-ip,81.2.69.142,"})
+        d = r.get_json()
+        assert r.status_code == 200 and d["available"] is True
+        assert set(d["results"]) == {PUBLIC_IP, "10.0.0.1", "81.2.69.142"}
+        here = d["results"][PUBLIC_IP]
+        assert (here["city"], here["region"], here["country_code"]) == ("Fremont", "California", "US")
+        assert (here["asn"], here["org"], here["network"]) == (64503, "Example Cloud Hosting", "45.33.32.0/20")
+        assert d["results"]["10.0.0.1"] == {"scope": "private"}
+        assert d["attribution"] == [{"text": "IP geolocation by DB-IP", "url": "https://db-ip.com"}]
+        assert c.get("/socperson/api/geo").get_json()["results"] == {}
+
+    def test_ip_lookup_carries_the_location_and_its_source(self, soc, geoip, db_engine):
+        geoip()
+        c, _ = soc()
+        add_event(db_engine, "auth.failure", ip=PUBLIC_IP, identifier="u1")
+        d = c.get(f"/socperson/api/entity/ip/{PUBLIC_IP}").get_json()
+        assert d["entity"]["events"] == 1
+        assert d["geo"]["city"] == "Fremont"
+        assert d["geo_status"]["available"] is True
+        assert [db["kind"] for db in d["geo_status"]["databases"]] == ["city", "asn"]
+
+    def test_without_the_files_nothing_is_located_and_nothing_breaks(self, soc, geoip, db_engine):
+        geoip(installed=False)
+        c, _ = soc()
+        d = c.get("/socperson/api/geo", query_string={"ips": PUBLIC_IP}).get_json()
+        assert (d["available"], d["results"], d["attribution"]) == (False, {}, [])
+        add_event(db_engine, "auth.failure", ip=PUBLIC_IP, identifier="u1")
+        e = c.get(f"/socperson/api/entity/ip/{PUBLIC_IP}").get_json()
+        assert e["entity"]["events"] == 1 and e["geo"] is None and e["geo_status"]["available"] is False
+
+    def test_needs_a_console_session(self, client, geoip):
+        geoip()
+        r = client.get("/socperson/api/geo", query_string={"ips": PUBLIC_IP})
+        assert r.status_code == 401 and r.get_json()["ok"] is False
 
 
 class TestResponseActions:
@@ -1289,6 +1403,76 @@ class TestLoki:
         c, _ = soc("ann", "analyst")
         assert c.post("/socperson/api/loki/query", json={"query": '{a="b"}'}).status_code == 502
 
+    def test_a_query_loki_rejects_shows_lokis_reason(self, soc, monkeypatch):
+        # Loki 3.4 answers a malformed query with 400 and a plain-text reason
+        # (checked against a real Loki). The analyst sees it and can fix the query.
+        import io
+        import urllib.error
+        monkeypatch.setenv("LOKI_URL", "http://loki.internal:3100")
+        reason = b"parse error at line 1, col 12: syntax error: unexpected $end, expecting } or ,\n\x1b[31mmore"
+
+        def reject(req, timeout=None):
+            raise urllib.error.HTTPError(req.full_url, 400, "Bad Request", {}, io.BytesIO(reason))
+        monkeypatch.setattr("urllib.request.urlopen", reject)
+        c, _ = soc("ann", "analyst")
+        r = c.post("/socperson/api/loki/query", json={"query": '{app="hrms"'})
+        assert r.status_code == 400
+        msg = r.get_json()["msg"]
+        assert msg.startswith("Loki could not run this query: parse error at line 1, col 12")
+        assert "\x1b" not in msg and "more" not in msg
+
+    def test_a_loki_server_error_is_still_a_502(self, soc, monkeypatch):
+        import io
+        import urllib.error
+        monkeypatch.setenv("LOKI_URL", "http://loki.internal:3100")
+
+        def down(req, timeout=None):
+            raise urllib.error.HTTPError(req.full_url, 503, "Unavailable", {}, io.BytesIO(b"too many outstanding requests"))
+        monkeypatch.setattr("urllib.request.urlopen", down)
+        c, _ = soc("ann", "analyst")
+        r = c.post("/socperson/api/loki/query", json={"query": '{a="b"}'})
+        assert r.status_code == 502 and "outstanding" not in r.get_json()["msg"]
+
+    def test_metric_queries_are_refused_instead_of_listed_as_lines(self, soc, monkeypatch):
+        # count_over_time() answers with a matrix of [seconds, "count"] pairs; these
+        # used to be listed as log lines reading "1", dated 1970.
+        monkeypatch.setenv("LOKI_URL", "http://loki.internal:3100")
+        matrix = {"status": "success", "data": {"resultType": "matrix", "result": [
+            {"metric": {"app": "hrms"}, "values": [[1795425828, "1"], [1795425842, "3"]]}]}}
+
+        class Resp:
+            def read(self, n=-1):
+                return json.dumps(matrix).encode()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+        monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=None: Resp())
+        c, _ = soc("ann", "analyst")
+        r = c.post("/socperson/api/loki/query", json={"query": 'count_over_time({app="hrms"}[5m])'})
+        assert r.status_code == 400 and "Metric queries" in r.get_json()["msg"]
+
+    def test_entries_with_structured_metadata_are_read(self, soc, monkeypatch):
+        monkeypatch.setenv("LOKI_URL", "http://loki.internal:3100")
+        streams = {"data": {"resultType": "streams", "result": [
+            {"stream": {"app": "hrms"}, "values": [["1795425828000000000", "a line", {"trace_id": "x"}]]}]}}
+
+        class Resp:
+            def read(self, n=-1):
+                return json.dumps(streams).encode()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+        monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=None: Resp())
+        c, _ = soc("ann", "analyst")
+        r = c.post("/socperson/api/loki/query", json={"query": '{app="hrms"}'}).get_json()
+        assert r["lines"][0]["line"] == "a line" and r["lines"][0]["ts"] == 1795425828000000000
+
 
 class TestLogAnalysisEndpoint:
     def test_rejects_missing_file_and_reports_truncation(self, soc, monkeypatch):
@@ -1529,10 +1713,28 @@ class TestGenuineActivityOnly:
         d = c.get("/socperson/api/ban-reviews").get_json()
         assert [r["ip"] for r in d["reviews"]] == [PUBLIC_IP] and d["counts"]["pending"] == 1
 
-    def test_nothing_is_looked_up_outside(self, soc, db_engine):
+    def test_nothing_is_looked_up_outside(self, soc, db_engine, monkeypatch):
+        # IP locations are read from GeoIP files on this server (utils/ip_geo.py), so
+        # placing an address must not open a single network connection, not even DNS.
+        # The old outside lookup (proxycheck.io: utils/soc_geo.py, soc_ip_intel) stays gone.
         import importlib.util
+        import socket
+        import urllib.request
+        from utils import ip_geo
+        monkeypatch.setenv("GEOIP_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "geoip"))
+        ip_geo.reset()
         c, _ = soc()
-        assert c.get("/socperson/api/geo", query_string={"ips": PUBLIC_IP}).status_code == 404
+        add_event(db_engine, "auth.failure", ip=PUBLIC_IP, identifier="u1")
+
+        def no_network(*args, **kwargs):
+            raise AssertionError(f"the console reached out to the network: {args!r}")
+        for target, name in ((socket, "getaddrinfo"), (socket, "create_connection"), (socket.socket, "connect"),
+                             (socket.socket, "connect_ex"), (urllib.request, "urlopen")):
+            monkeypatch.setattr(target, name, no_network)
+        d = c.get("/socperson/api/geo", query_string={"ips": f"{PUBLIC_IP},81.2.69.142"}).get_json()
+        assert d["results"][PUBLIC_IP]["city"] == "Fremont" and d["results"]["81.2.69.142"]["city"] == "London"
+        assert c.get(f"/socperson/api/entity/ip/{PUBLIC_IP}").get_json()["geo"]["country_code"] == "US"
+        ip_geo.reset()
         assert importlib.util.find_spec("utils.soc_geo") is None
         cur = db_engine.cursor()
         cur.execute("SELECT to_regclass('att_master.soc_ip_intel')")
@@ -1709,3 +1911,134 @@ class TestBrief:
         add_event(db_engine, "access.denied", ip=PUBLIC_IP)
         ev = c.get("/socperson/api/events", query_string={"event_type": "auth.failure,auth.mfa_failure"}).get_json()["events"]
         assert sorted(e["event_type"] for e in ev) == ["auth.failure", "auth.mfa_failure"]
+
+
+# ── review 2026-12-04 ──
+RANGE = "203.0.113.0/24"
+IN_RANGE = "203.0.113.77"
+
+
+@pytest.fixture
+def range_ban(db_engine):
+    cur = db_engine.cursor()
+    cur.execute("DELETE FROM public.banned_cidrs WHERE cidr = %s::cidr", (RANGE,))
+    cur.execute("INSERT INTO public.banned_cidrs (cidr, reason, banned_by) VALUES (%s::cidr, 'scanner range', 'soc:ann')",
+                (RANGE,))
+    db_engine.commit()
+    soc_queries.clear_cache()
+    yield
+    cur.execute("DELETE FROM public.banned_cidrs WHERE cidr = %s::cidr", (RANGE,))
+    db_engine.commit()
+    cur.close()
+
+
+class TestReviewFixes:
+    def test_range_bans_count_everywhere_the_response_view_counts_them(self, soc, db_engine, range_ban):
+        from utils import live_feed
+        c, _ = soc("ann", "analyst")
+        add_event(db_engine, "waf.sqli_blocked", "ERROR", ip=IN_RANGE)
+        total = c.get("/socperson/api/bans").get_json()["active_total"]
+        ov = c.get("/socperson/api/overview").get_json()
+        live_feed._kpi_cache.update(at=0.0, value=None)
+        assert ov["active_bans"] == total == live_feed.kpis()["blocked_ips"] >= 1
+        assert next(t for t in ov["top_ips"] if t["ip"] == IN_RANGE)["banned"] is True
+        # Lookup: banned through the range, and "Lift ban" lifts the range.
+        ban = c.get(f"/socperson/api/entity/ip/{IN_RANGE}").get_json()["entity"]["ban"]
+        assert (ban["range"], ban["reason"]) == (RANGE, "scanner range")
+        assert c.post("/socperson/api/bans/remove", json={"ip": ban["range"]}).status_code == 200
+        assert c.get(f"/socperson/api/entity/ip/{IN_RANGE}").get_json()["entity"]["ban"] is None
+
+    def test_a_company_list_that_cannot_be_read_is_reported_not_counted_as_zero(self, monkeypatch):
+        monkeypatch.setattr(soc_queries, "each_tenant", lambda fn: ([], [{"tenant": "slow-co", "error": "QueryCanceled"}]))
+        soc_queries.clear_cache()
+        assert soc_queries.overview(24)["active_bans_unread"] == 1
+
+    def test_platform_admin_mfa_failures_are_failed_logins(self, db_engine):
+        before = soc_queries.overview(24)["kpi"]["failed_logins"]
+        add_event(db_engine, "auth.platform_admin_mfa_failure", ip=PUBLIC_IP, identifier="ops@hrzest.example")
+        assert soc_queries.overview(24)["kpi"]["failed_logins"] == before + 1
+
+    def test_a_typed_address_is_banned_in_the_form_the_app_compares(self, soc, db_engine):
+        c, _ = soc("ann", "analyst")
+        r = c.post("/socperson/api/bans", json={"ip": "2001:DB8:0:0::A1", "reason": "spelling test", "minutes": 60})
+        assert r.status_code == 200
+        cur = db_engine.cursor()
+        cur.execute("SELECT ip FROM public.banned_ips WHERE ip ILIKE '2001:db8%%'")
+        assert [x for (x,) in cur.fetchall()] == ["2001:db8::a1"]
+        assert c.post("/socperson/api/bans/remove", json={"ip": "2001:db8:0:0:0:0:0:a1"}).status_code == 200
+        cur.close()
+
+    def test_your_own_address_in_another_spelling_is_still_yours(self, soc):
+        from utils import soc_actions
+        ok, msg = soc_actions.ban_ip("::ffff:45.33.32.200", "self test", 60, "ann", "45.33.32.200")
+        assert not ok and "connected from" in msg
+
+
+# ── alert triage: new -> acknowledged -> closed ──
+class TestAlertTriage:
+    def _alerts(self, c, triage):
+        return [e["id"] for e in c.get("/socperson/api/events", query_string={"alerts": "1", "triage": triage}).get_json()["events"]]
+
+    def test_an_alert_is_acknowledged_closed_and_reopened(self, soc, db_engine):
+        c, _ = soc("ann", "analyst")
+        aid = add_event(db_engine, "detection.credential_stuffing", "ERROR", ip=PUBLIC_IP)
+        other = add_event(db_engine, "waf.sqli_blocked", "ERROR", ip=PUBLIC_IP)
+        soc_queries.clear_cache()
+        new_before = c.get("/socperson/api/pulse").get_json()["alerts_new"]
+        assert aid in self._alerts(c, "new") and aid in self._alerts(c, "open")
+
+        r = c.post("/socperson/api/alerts/triage", json={"ids": [aid], "status": "acknowledged", "note": "on it"})
+        assert r.status_code == 200 and r.get_json()["alerts_new"] == new_before - 1
+        assert aid not in self._alerts(c, "new") and aid in self._alerts(c, "acknowledged") and aid in self._alerts(c, "open")
+        assert other in self._alerts(c, "new")
+        t = c.get(f"/socperson/api/events/{aid}").get_json()["event"]["triage"]
+        assert (t["status"], t["by"], t["note"]) == ("acknowledged", "ann", "on it")
+        assert c.get("/socperson/api/pulse").get_json()["alerts_new"] == new_before - 1
+
+        assert c.post("/socperson/api/alerts/triage", json={"ids": [aid], "status": "closed"}).status_code == 200
+        assert aid in self._alerts(c, "closed") and aid not in self._alerts(c, "open")
+        assert c.get(f"/socperson/api/events/{aid}").get_json()["event"]["triage"]["note"] == "on it"   # kept
+
+        assert c.post("/socperson/api/alerts/triage", json={"ids": [aid], "status": "new"}).status_code == 200
+        assert aid in self._alerts(c, "new")
+        acts = [a for _, a, t in audit_actions(db_engine) if t == f"event:{aid}"]
+        assert sorted(acts) == ["alert_acknowledged", "alert_closed", "alert_reopened"]
+
+    def test_many_at_once(self, soc, db_engine):
+        c, _ = soc("ann", "analyst")
+        ids = [add_event(db_engine, "detection.mass_export", "WARNING", identifier=f"hr{i}@acme.example") for i in range(3)]
+        r = c.post("/socperson/api/alerts/triage", json={"ids": ids, "status": "acknowledged"})
+        assert r.status_code == 200 and r.get_json()["changed"] == 3
+        assert ("alert_acknowledged", "3 alerts") in [(a, t) for _, a, t in audit_actions(db_engine)]
+
+    @pytest.mark.parametrize("body", [
+        {"ids": [], "status": "closed"},
+        {"ids": ["12"], "status": "closed"},
+        {"ids": [{"a": 1}], "status": "closed"},
+        {"ids": [True], "status": "closed"},
+        {"ids": list(range(1, 202)), "status": "closed"},
+        {"ids": [1], "status": "resolved"},
+    ])
+    def test_bad_requests_are_refused(self, soc, body):
+        c, _ = soc("ann", "analyst")
+        assert c.post("/socperson/api/alerts/triage", json=body).status_code == 400
+
+    def test_only_alerts_can_be_triaged(self, soc, db_engine):
+        c, _ = soc("ann", "analyst")
+        info = add_event(db_engine, "auth.admin_login_success", "INFO", ip=PUBLIC_IP)
+        r = c.post("/socperson/api/alerts/triage", json={"ids": [info], "status": "closed"})
+        assert r.status_code == 400 and "Only alerts" in r.get_json()["msg"]
+        assert "triage" not in c.get(f"/socperson/api/events/{info}").get_json()["event"]
+
+    def test_a_new_alert_reaches_the_badge_within_seconds(self, db_engine, monkeypatch):
+        before = soc_queries.new_alert_count()
+        add_event(db_engine, "detection.credential_stuffing", "ERROR", ip=PUBLIC_IP)
+        assert soc_queries.new_alert_count() == before                 # cached ...
+        later = soc_queries.time.monotonic() + soc_queries.ALERTS_NEW_TTL + 1
+        monkeypatch.setattr(soc_queries.time, "monotonic", lambda: later)
+        assert soc_queries.new_alert_count() == before + 1             # ... for seconds, not 45
+
+    def test_a_viewer_cannot_triage(self, soc, db_engine):
+        aid = add_event(db_engine, "detection.credential_stuffing", "ERROR", ip=PUBLIC_IP)
+        c, _ = soc("vic", "viewer")
+        assert c.post("/socperson/api/alerts/triage", json={"ids": [aid], "status": "closed"}).status_code == 403

@@ -29,7 +29,7 @@ import re
 import threading
 import time
 
-from utils import soc_scope
+from utils import soc_certin, soc_scope
 from utils import soc_taxonomy as tax
 from utils.soc_db import each_tenant, list_tenants, read_cursor
 from utils.soc_util import clamp_int, iso, like_escape, looks_like_ip
@@ -43,7 +43,16 @@ _WINDOW = "created_at >= NOW() - (%s * INTERVAL '1 hour')"
 ALERT_SQL = "(event_type LIKE 'detection.%%' OR level IN ('ERROR','CRITICAL'))"
 
 
-FAILED_LOGIN_TYPES = ("auth.failure", "auth.platform_admin_login_failed", "auth.mfa_failure")
+FAILED_LOGIN_TYPES = tax.LOGIN_FAILURE_EVENTS
+# Alert triage (att_master.soc_alert_states): new (no row) -> acknowledged -> closed.
+# "open" = not closed. The header badge counts new alerts this many days back.
+TRIAGE_FILTERS = ("new", "acknowledged", "closed", "open")
+ALERT_TRIAGE_DAYS = 7
+# The header badge is refreshed by the live feed every few seconds: a new alert
+# reaches it within this many seconds (the 45 s of the other cached counts was
+# too slow for the one number on every screen). A triage change clears it at once.
+ALERTS_NEW_TTL = 10
+_STATE_OF = "(SELECT s.status FROM att_master.soc_alert_states s WHERE s.event_id = ev.id)"
 HONEYPOT_TYPES = ("secops.honeypot_triggered", "honeypot.tcp_decoy_hit")
 WAF_BLOCK_TYPES = ("waf.sqli_blocked", "waf.xss_blocked", "waf.path_traversal_blocked")
 
@@ -115,7 +124,47 @@ def _banned_set(cur, ips):
     if not ips:
         return set()
     cur.execute("SELECT ip FROM public.banned_ips WHERE ip = ANY(%s) AND (expires_at IS NULL OR expires_at > NOW())", (ips,))
-    return {r[0] for r in cur.fetchall()} | (set(ips) & set(_tenant_active_bans()))
+    banned = {r[0] for r in cur.fetchall()} | (set(ips) & set(_tenant_active_bans()))
+    return banned | set(_range_bans_for(cur, [i for i in ips if i not in banned]))
+
+
+def _range_bans_for(cur, ips):
+    """{ip: the newest active range ban containing it} for addresses inside a
+    platform range ban (public.banned_cidrs). app_setup/security.py refuses them
+    like a single-address ban, so they are banned for every "is it banned"
+    answer too (the Overview's flags, the event drawer, Lookup)."""
+    addrs = [i for i in set(ips) if looks_like_ip(i)]       # only real addresses reach the ::inet cast
+    if not addrs:
+        return {}
+    cur.execute("SELECT to_regclass('public.banned_cidrs')")
+    if cur.fetchone()[0] is None:
+        return {}
+    cur.execute("SELECT DISTINCT ON (a.ip) a.ip, c.cidr::text, c.reason, c.banned_by, c.banned_at, c.expires_at "
+                "FROM unnest(%s::text[]) AS a(ip) JOIN public.banned_cidrs c ON c.cidr >>= a.ip::inet "
+                "WHERE c.expires_at IS NULL OR c.expires_at > NOW() ORDER BY a.ip, c.banned_at DESC", (addrs,))
+    return {ip: {"range": cidr, "reason": reason, "by": by, "at": iso(at), "expires": iso(ex), "company": None,
+                 "tenant_id": None}
+            for ip, cidr, reason, by, at, ex in cur.fetchall()}
+
+
+def _active_ranges(cur):
+    """Active platform range bans (public.banned_cidrs), as CIDR text."""
+    cur.execute("SELECT to_regclass('public.banned_cidrs')")
+    if cur.fetchone()[0] is None:
+        return []
+    cur.execute("SELECT cidr::text FROM public.banned_cidrs WHERE expires_at IS NULL OR expires_at > NOW()")
+    return [c for (c,) in cur.fetchall()]
+
+
+def active_ban_entries(cur):
+    """Every still-enforced ban, as the Response view counts them: platform
+    addresses, platform ranges and companies' own lists (one entry per company
+    list an address is in). -> (entries, companies whose list could not be read).
+    The Overview's "Active bans" and the live strip's "Blocked IPs" both use it,
+    so neither can drift from the Response view again."""
+    tenant, errors = _tenant_ban_state()
+    entries = _active_platform_bans(cur) + _active_ranges(cur) + [ip for ip, n in tenant.items() for _ in range(n)]
+    return entries, errors
 
 
 def _tenant_active_bans():
@@ -123,6 +172,13 @@ def _tenant_active_bans():
     banned_ips tables. Those rows are no longer written but app.py's ban hook
     still enforces them, so every "is this IP banned" answer must include them,
     not only the Response view (bans()). Cached; ban/unban clears the cache."""
+    return _tenant_ban_state()[0]
+
+
+def _tenant_ban_state():
+    """-> ({ip: number of companies}, companies that could not be read). A company
+    whose list could not be read (timeout, pool exhausted) is reported, not
+    silently counted as having no bans."""
     def build():
         def per_tenant(t, cur):
             if t["schema"] == "public":
@@ -134,10 +190,11 @@ def _tenant_active_bans():
             cur.execute("SELECT ip FROM " + table + " WHERE expires_at IS NULL OR expires_at > NOW()")  # nosec B608 -- validated schema name
             return [ip for (ip,) in cur.fetchall()] or None
         out = {}
-        for ips in each_tenant(per_tenant)[0]:
+        groups, errors = each_tenant(per_tenant)
+        for ips in groups:
             for ip in ips:
                 out[ip] = out.get(ip, 0) + 1
-        return out
+        return out, errors
     return _cached(("tenant_active_bans",), build)
 
 
@@ -187,14 +244,15 @@ def overview(hours=24):
             "COUNT(*) FILTER (WHERE " + k["waf_blocks"] + "), "
             "COUNT(*) FILTER (WHERE " + k["honeypot_hits"] + "), "
             "COUNT(*) FILTER (WHERE " + k["lockouts"] + "), "
+            "COUNT(*) FILTER (WHERE " + ALERT_SQL + "), "
             "MAX(created_at) "
             "FROM ev WHERE " + _WINDOW, ep + [hours])  # nosec B608 -- KPI_SQL is constant
-        (total, crit, err, warn, det, authfail, waf, honey, lock, last_ts) = cur.fetchone()
+        (total, crit, err, warn, det, authfail, waf, honey, lock, alerts, last_ts) = cur.fetchone()
         cur.execute(ev + "SELECT COUNT(DISTINCT ip) FROM ev WHERE " + _WINDOW + " AND ip IS NOT NULL", ep + [hours])
         ips = cur.fetchone()[0]
         out["kpi"] = {"events": total, "critical": crit, "error": err, "warning": warn, "detections": det,
                       "failed_logins": authfail, "waf_blocks": waf, "honeypot_hits": honey, "lockouts": lock,
-                      "unique_ips": ips, "last_event": iso(last_ts)}
+                      "unique_ips": ips, "alerts": alerts, "last_event": iso(last_ts)}
         cur.execute(ev + "SELECT level, COUNT(*) FROM ev WHERE created_at >= NOW() - INTERVAL '1 hour' GROUP BY level", ep)
         lh = {"CRITICAL": 0, "ERROR": 0, "WARNING": 0, "INFO": 0}
         lh.update({lvl: c for lvl, c in cur.fetchall() if lvl in lh})
@@ -268,10 +326,11 @@ def overview(hours=24):
         cur.execute(ev + "SELECT " + EV_COLS + " FROM ev WHERE " + _WINDOW + " AND " + ALERT_SQL +
                     " ORDER BY created_at DESC, id DESC LIMIT 12", ep + [hours])
         out["recent_alerts"] = [shape_event(r) for r in cur.fetchall()]
-        # Same count as the Response view's active_total (platform + company rows,
-        # bans on your own test addresses apart).
-        ips = _active_platform_bans(cur) + [ip for ip, n in _tenant_active_bans().items() for _ in range(n)]
-        out["active_bans"], out["active_bans_testing"] = _count_bans(ips)
+        # Same count as the Response view's active_total (platform addresses and
+        # ranges, company rows; bans on your own test addresses apart).
+        entries, errors = active_ban_entries(cur)
+        out["active_bans"], out["active_bans_testing"] = _count_bans(entries)
+        out["active_bans_unread"] = len(errors)
     with read_cursor("att_master") as cur:
         cur.execute("SELECT status, COUNT(*) FROM soc_cases GROUP BY status")
         cases = dict(cur.fetchall())
@@ -294,7 +353,35 @@ def pulse():
     with read_cursor("att_master") as cur:
         cur.execute("SELECT COUNT(*) FROM soc_cases WHERE status IN ('open','investigating','contained')")
         open_cases = cur.fetchone()[0]
-    return {"now": iso(now), "threat": threat_level(lh), "last_hour": lh, "alerts_24h": alerts_24h, "open_cases": open_cases}
+    try:
+        engine = engine_status(detail=False)
+    except Exception:           # the header must still load; Detections says more
+        engine = {"state": "unknown"}
+    try:
+        from utils import soc_response
+        overdue = soc_response.overdue_now()
+    except Exception:           # the header must still load; Response times says more
+        overdue = None
+    try:
+        certin = soc_certin.clock()
+    except Exception:           # the header must still load; Cases says more
+        certin = None
+    return {"now": iso(now), "threat": threat_level(lh), "last_hour": lh, "alerts_24h": alerts_24h,
+            "alerts_new": new_alert_count(), "open_cases": open_cases, "engine": engine, "overdue": overdue,
+            "certin": certin}
+
+
+def new_alert_count():
+    """Alerts nobody has acknowledged or closed, in the last ALERT_TRIAGE_DAYS: the
+    header badge. Cached like the other cross-schema counts; a triage change
+    clears the cache (soc_actions._invalidate)."""
+    def build():
+        with read_cursor("public") as cur:
+            ev, ep = soc_scope.events_cte(cur, ALERT_TRIAGE_DAYS * 24)
+            cur.execute(ev + "SELECT COUNT(*) FROM ev WHERE created_at >= NOW() - (%s * INTERVAL '1 day') AND "  # nosec B608
+                        + ALERT_SQL + " AND " + _STATE_OF + " IS NULL", ep + [ALERT_TRIAGE_DAYS])
+            return cur.fetchone()[0]
+    return _cached(("alerts_new",), build, ALERTS_NEW_TTL)
 
 
 def event_totals(hours=24):
@@ -311,7 +398,7 @@ def event_totals(hours=24):
 
 # ── events ───────────────────────────────────────────────────────────
 def search_events(*, q=None, levels=None, family=None, event_type=None, ip=None, identifier=None, tenant=None,
-                  alerts_only=False, hours=24, cursor=None, limit=100, since=None):
+                  alerts_only=False, hours=24, cursor=None, limit=100, since=None, triage=None):
     hours = hours_arg(hours)
     limit = clamp_int(limit, 100, 1, 200)
     where, params = [_WINDOW], [hours]
@@ -346,6 +433,10 @@ def search_events(*, q=None, levels=None, family=None, event_type=None, ip=None,
             params.append(tenant[:100].lower())
         if alerts_only:
             where.append(ALERT_SQL)
+        if triage in TRIAGE_FILTERS:
+            where.append({"new": _STATE_OF + " IS NULL", "acknowledged": _STATE_OF + " = 'acknowledged'",
+                          "closed": _STATE_OF + " = 'closed'",
+                          "open": "COALESCE(" + _STATE_OF + ", 'new') <> 'closed'"}[triage])
         if q:
             pat = "%" + like_escape(q.strip()[:200]) + "%"
             clause = ("(message ILIKE %s ESCAPE '\\' OR identifier ILIKE %s ESCAPE '\\' OR path ILIKE %s ESCAPE '\\' "
@@ -373,9 +464,22 @@ def search_events(*, q=None, levels=None, family=None, event_type=None, ip=None,
             cur.execute("SELECT source_event_id, id, status FROM soc_cases WHERE source_event_id = ANY(%s)",
                         ([e["id"] for e in ev],))
             linked = {r[0]: {"id": r[1], "status": r[2]} for r in cur.fetchall()}
+        states = alert_states([e["id"] for e in ev if e["alert"]])
         for e in ev:
             e["case"] = linked.get(e["id"])
+            if e["alert"]:
+                e["triage"] = states.get(e["id"], {"status": "new"})
     return {"events": ev, "next_cursor": ev[-1]["id"] if more and ev else None, "hours": hours}
+
+
+def alert_states(ids):
+    """{event_id: {status, by, at, note}} for the alerts someone has triaged."""
+    if not ids:
+        return {}
+    with read_cursor("att_master") as cur:
+        cur.execute("SELECT event_id, status, actor, updated_at, note FROM soc_alert_states WHERE event_id = ANY(%s)",
+                    (list(ids),))
+        return {i: {"status": s, "by": a, "at": iso(t), "note": n} for i, s, a, t, n in cur.fetchall()}
 
 
 def event_detail(event_id):
@@ -400,17 +504,24 @@ def event_detail(event_id):
             related[key] = [shape_event(r) for r in cur.fetchall()
                             if soc_scope.is_genuine(r[1], r[5], r[4], r[6], r[10])][:25]
         ev["related"] = related
+        # Read in a savepoint: a failure inside this READ ONLY transaction would
+        # otherwise abort it, and the ban lookup below then failed the whole drawer.
+        cur.execute("SAVEPOINT chain_read")
         try:
             cur.execute("SELECT prev_hash, row_hash FROM security_events WHERE id=%s", (event_id,))
             ph, rh = cur.fetchone()
             ev["chain"] = {"prev_hash": ph, "row_hash": rh}
+            cur.execute("RELEASE SAVEPOINT chain_read")
         except Exception:
+            cur.execute("ROLLBACK TO SAVEPOINT chain_read")
             ev["chain"] = None
         ev["banned"] = bool(ev["ip"]) and ev["ip"] in _banned_set(cur, [ev["ip"]])
         ev["protected"] = _protected(ev["ip"]) if ev["ip"] else False
     with read_cursor("att_master") as cur:
         cur.execute("SELECT id, status, title FROM soc_cases WHERE source_event_id=%s ORDER BY id DESC LIMIT 5", (event_id,))
         ev["cases"] = [{"id": a, "status": b, "title": c} for a, b, c in cur.fetchall()]
+    if ev["alert"]:
+        ev["triage"] = alert_states([event_id]).get(event_id, {"status": "new"})
     return ev
 
 
@@ -468,6 +579,10 @@ def _profile(col, value, days=30):
             b = cur.fetchone()
             prof["ban"] = ({"reason": b[0], "by": b[1], "at": iso(b[2]), "expires": iso(b[3]), "company": None,
                             "tenant_id": None} if b else None)
+            if prof["ban"] is None:
+                # Inside a platform range ban: refused all the same, and lifted by
+                # lifting the range (prof["ban"]["range"]).
+                prof["ban"] = _range_bans_for(cur, [value]).get(value)
             prof["protected"] = _protected(value)
     if col == "ip" and prof["ban"] is None and value in _tenant_active_bans():
         # Still enforced from a company's own list (app.py's ban hook): banned all
@@ -530,7 +645,9 @@ def detections(hours=72):
     for r in RULES:
         label, techniques, meaning = tax.DETECTIONS.get(r.name, (r.name, [], r.summary))
         try:
-            thresholds = list(r.params())
+            # The numbers only: payroll_off_hours also binds its list of audit
+            # actions, which filled the column and squeezed the whole table.
+            thresholds = [p for p in r.params() if isinstance(p, (int, float))]
         except Exception:
             thresholds = []
         catalog.append({"name": r.name, "label": label, "level": r.level, "scope": r.scope,
@@ -538,7 +655,74 @@ def detections(hours=72):
                         "mitre": [tax._technique(t) for t in techniques], "thresholds": thresholds,
                         "last_fired": fired.get(r.name, {}).get("last"), "times_fired": fired.get(r.name, {}).get("times", 0),
                         "case_outcomes": outcomes.get(r.name)})
-    return {"hours": hours, "events": events, "rules": catalog, "history_days": DETECTION_HISTORY_DAYS}
+    return {"hours": hours, "events": events, "rules": catalog, "history_days": DETECTION_HISTORY_DAYS,
+            "engine": engine_status()}
+
+
+def detection_counts(hours=24):
+    """{rule: times it fired} in the window, genuine activity only. Every firing:
+    the Detections list (detections()) holds only the newest 200, so totals
+    counted from it stopped at 200 on a busy day."""
+    hours = hours_arg(hours, 24)
+    with read_cursor("public") as cur:
+        ev, ep = soc_scope.events_cte(cur, hours)
+        cur.execute(ev + "SELECT substr(event_type, 11), COUNT(*) FROM ev "  # nosec B608 -- constant SQL
+                    "WHERE event_type LIKE 'detection.%%' AND " + _WINDOW + " GROUP BY 1", ep + [hours])
+        return {rule: int(n) for rule, n in cur.fetchall()}
+
+
+# A run older than this many scheduler intervals means the engine has stopped.
+ENGINE_STALL_INTERVALS = 3
+
+
+def engine_status(detail=True):
+    """Is the detection engine running, and are all its rules? From
+    att_master.detection_runs (utils/detections._record_run):
+
+      never    no run recorded (just deployed, or the scheduler never started)
+      stalled  no run in ENGINE_STALL_INTERVALS intervals: the scheduler, or the
+               worker that runs it, has stopped
+      failing  the latest run had rules that could not run
+      ok       the latest run ran every rule
+
+    Without this, "no detections" looked the same whether nothing happened or
+    nothing was checked. `detail` adds the failing rules and 24-hour figures."""
+    from utils.detections import interval_minutes
+    interval = interval_minutes()
+    out = {"state": "never", "interval_minutes": interval, "last_run": None, "age_seconds": None}
+    with read_cursor("att_master") as cur:
+        cur.execute("SELECT ran_at::timestamp, EXTRACT(EPOCH FROM NOW() - ran_at), duration_ms, scopes, rules_run, "
+                    "rules_failed, findings, errors FROM detection_runs ORDER BY ran_at DESC LIMIT 1")
+        last = cur.fetchone()
+        day = None
+        if detail and last:
+            cur.execute("SELECT COUNT(*), COUNT(*) FILTER (WHERE rules_failed > 0), COALESCE(MAX(duration_ms), 0), "
+                        "COALESCE(SUM(findings), 0) FROM detection_runs WHERE ran_at > NOW() - INTERVAL '24 hours'")
+            day = cur.fetchone()
+    if not last:
+        return out
+    ran_at, age, duration_ms, scopes, rules_run, rules_failed, findings, errors = last
+    age = max(0, int(age))
+    state = "stalled" if age > ENGINE_STALL_INTERVALS * interval * 60 else ("failing" if rules_failed else "ok")
+    out.update({"state": state, "last_run": iso(ran_at), "age_seconds": age, "duration_ms": duration_ms,
+                "scopes": scopes, "rules_run": rules_run, "rules_failed": rules_failed, "findings": findings})
+    if detail:
+        try:
+            errs = json.loads(errors) if errors else []
+        except ValueError:
+            errs = []
+        grouped = {}
+        for e in errs if isinstance(errs, list) else []:
+            rule = e.get("rule") or "*"
+            entry = grouped.setdefault(rule, {"rule": rule, "scopes": [], "error": e.get("error")})
+            entry["scopes"].append(e.get("scope"))
+        for entry in grouped.values():
+            entry["label"] = "Whole run" if entry["rule"] == "*" else tax.DETECTIONS.get(entry["rule"], (entry["rule"],))[0]
+        out["failures"] = sorted(grouped.values(), key=lambda g: g["rule"])
+        if day:
+            out["day"] = {"runs": day[0], "failed_runs": day[1], "slowest_ms": day[2], "findings": int(day[3]),
+                          "expected_runs": 24 * 60 // interval}
+    return out
 
 
 # ── platform activity as log lines (Log analysis without an upload) ──
@@ -565,7 +749,7 @@ def platform_log_text(hours=24, max_bytes=None, max_events=PLATFORM_LOG_MAX_EVEN
                     ep + [hours, max_events])
         rows = cur.fetchall()
     lines, size = [], 0
-    for eid, et, level, msg, ident, ip, path, method, extra, ts, _tenant in rows:      # newest first
+    for _eid, et, level, msg, ident, ip, path, method, extra, ts, _tenant in rows:     # newest first
         rec = {"created_at": iso(ts), "ip": ip, "method": method, "path": path, "event_type": et,
                "level": level, "identifier": ident if ident not in (None, "", "None") else None, "message": msg}
         x = _extra(extra)           # parse whole: cutting first breaks the JSON and loses the UA
@@ -720,6 +904,9 @@ def bans():
     with read_cursor("public") as cur:
         rows = _ban_rows(cur, "public", {"tenant_id": None, "company": None})
         active_ips = _active_platform_bans(cur)
+        ranges = _cidr_ban_rows(cur)
+    rows += ranges
+    active_ips += [b["ip"] for b in ranges if b["active"]]
 
     def per_tenant(t, cur):
         if t["schema"] == "public":         # same table as the platform list above
@@ -730,7 +917,7 @@ def bans():
     active_ips += [b["ip"] for b in tenant_rows if b["active"]]
     rows += tenant_rows
     for b in rows:
-        b["testing"] = soc_scope.is_test_ip(b["ip"])          # listed (and liftable), not counted
+        b["testing"] = _is_test_entry(b["ip"])                # listed (and liftable), not counted
     rows.sort(key=lambda b: b["at"] or "", reverse=True)    # newest first ...
     rows.sort(key=lambda b: not b["active"])                # ... within active, then expired (stable)
     active_total, testing = _count_bans(active_ips)
@@ -742,28 +929,63 @@ def _active_platform_bans(cur):
     return [ip for (ip,) in cur.fetchall()]
 
 
+def _cidr_ban_rows(cur):
+    """Platform-wide range bans (public.banned_cidrs), listed with the address
+    bans; `ip` holds the CIDR, which the console's lift action accepts."""
+    cur.execute("SELECT to_regclass('public.banned_cidrs')")
+    if cur.fetchone()[0] is None:
+        return []
+    cur.execute("SELECT cidr::text, reason, banned_by, banned_at, expires_at, "
+                "(expires_at IS NULL OR expires_at > NOW()) AS act "
+                "FROM public.banned_cidrs ORDER BY act DESC, banned_at DESC LIMIT %s", (BANS_LIMIT,))
+    return [{"ip": c, "reason": r, "by": by, "at": iso(at), "expires": iso(ex), "active": bool(act),
+             "tenant_id": None, "company": None, "range": True}
+            for c, r, by, at, ex, act in cur.fetchall()]
+
+
 def _count_bans(active_ips):
     """-> (counted, testing). A ban on one of your own SOC_TEST_CIDRS addresses is
     real and stays listed so it can be lifted, but it is your testing, not an
-    attacker stopped, so it is counted apart (as the Overview does)."""
-    testing = sum(1 for ip in active_ips if soc_scope.is_test_ip(ip))
+    attacker stopped, so it is counted apart (as the Overview does). A range ban
+    counts as testing when the whole range is inside one of those ranges."""
+    testing = sum(1 for ip in active_ips if _is_test_entry(ip))
     return len(active_ips) - testing, testing
 
 
+def _is_test_entry(entry):
+    if "/" not in (entry or ""):
+        return soc_scope.is_test_ip(entry)
+    import ipaddress
+    try:
+        net = ipaddress.ip_network(entry, strict=False)
+    except ValueError:
+        return False
+    return any(net.version == t.version and net.subnet_of(t) for t in soc_scope.test_networks())
+
+
 # ── cases ────────────────────────────────────────────────────────────
-_CASE_COLS = "id, title, severity, status, assignee, source_type, source_event_id, summary, resolution, created_by, created_at, updated_at, closed_at"
+_CASE_KEYS = ("id", "title", "severity", "status", "assignee", "source_type", "source_event_id", "summary",
+              "resolution", "created_by", "created_at", "updated_at", "closed_at")
+_CASE_COLS = ", ".join(_CASE_KEYS) + ", " + soc_certin.CASE_COLS
 
 
 def _case(row):
-    keys = ("id", "title", "severity", "status", "assignee", "source_type", "source_event_id", "summary", "resolution",
-            "created_by", "created_at", "updated_at", "closed_at")
-    return {k: iso(v) for k, v in zip(keys, row)}
+    c = {k: iso(v) for k, v in zip(_CASE_KEYS, row)}
+    extra = row[len(_CASE_KEYS):]
+    c["certin"] = soc_certin.shape(extra, iso)       # None unless marked reportable to CERT-In
+    c["personal_data"] = bool(extra[6])
+    return c
 
 
 def cases(status=None, limit=200, assignee=None):
     where, params = [], []
+    order = "updated_at DESC"
     if status == "open":
         where.append("status IN ('open','investigating','contained')")
+    elif status == "certin":
+        # Reportable to CERT-In: the reports still owed first, soonest due first.
+        where.append("certin_type IS NOT NULL")
+        order = "certin_reported_at IS NOT NULL, certin_noticed_at, id"
     elif status:
         where.append("status=%s")
         params.append(status)
@@ -771,7 +993,7 @@ def cases(status=None, limit=200, assignee=None):
         where.append("assignee=%s")
         params.append(assignee[:60])
     sql = ("SELECT " + _CASE_COLS + " FROM soc_cases" + (" WHERE " + " AND ".join(where) if where else "") +  # nosec B608 -- fixed clauses
-           " ORDER BY updated_at DESC LIMIT %s")
+           " ORDER BY " + order + " LIMIT %s")
     with read_cursor("att_master") as cur:
         cur.execute(sql, params + [clamp_int(limit, 200, 1, 500)])
         return [_case(r) for r in cur.fetchall()]
@@ -867,11 +1089,11 @@ _cache_lock = threading.Lock()
 CACHE_SECONDS = 45
 
 
-def _cached(key, producer):
+def _cached(key, producer, ttl=None):
     now = time.monotonic()
     with _cache_lock:
         hit = _cache.get(key)
-        if hit and now - hit[0] < CACHE_SECONDS:
+        if hit and now - hit[0] < (CACHE_SECONDS if ttl is None else ttl):
             return hit[1]
     value = producer()
     with _cache_lock:
@@ -1016,6 +1238,151 @@ def risky_sessions():
 SESSIONS_LIMIT = 200
 
 
+# ── sign-in lockouts (utils/auth.py; each company's login_attempts) ──
+# A company account is locked for auth._LOGIN_LOCKOUT_MINUTES after
+# auth._LOGIN_MAX_ATTEMPTS wrong passwords. Only a successful sign-in resets the
+# count, so once the lock runs out the person's next wrong password locks them
+# again at once: they are listed until then too ("re-locks on the next wrong
+# password"), for LOCKED_RECENT_DAYS after their last attempt.
+LOCKED_LIMIT = 200
+LOCKED_RECENT_DAYS = 7
+SIGN_IN_PLACES = {"admin": "Website / admin app", "employee": "Employee app",
+                  "totp": "2FA codes"}
+
+
+def _lock_clock():
+    """The clock the lockout runs on. utils/auth.py writes locked_until from the
+    app's own datetime.now() and compares it with the same, so the console does
+    too: the database's NOW() may be in another timezone."""
+    import datetime
+    return datetime.datetime.now()
+
+
+def _place(attempt_type):
+    return SIGN_IN_PLACES.get(attempt_type or "admin", attempt_type)
+
+
+def _account_kinds(cur, names):
+    """{sign-in name: (kind, active)} for the names that are real accounts in this
+    company: an admin-side user (kind = its role: admin, hr, manager) or an
+    employee. An HR or manager employee has both; the admin side wins, as it does
+    at sign-in. Matched without regard to case: the lockout counts a name as
+    typed, so "Admin@x.com" from a phone keyboard is still admin@x.com's lock."""
+    if not names:
+        return {}
+    lowered = sorted({n.lower() for n in names})
+    found = {}
+    cur.execute("SELECT lower(employee_id), COALESCE(is_active, 1) FROM employees "
+                "WHERE lower(employee_id) = ANY(%s)", (lowered,))
+    for name, active in cur.fetchall():
+        found[name] = ("employee", bool(active))
+    cur.execute("SELECT lower(username), COALESCE(role, 'admin'), COALESCE(is_active, 1) FROM admin_users "
+                "WHERE lower(username) = ANY(%s)", (lowered,))
+    for name, role, active in cur.fetchall():
+        found[name] = (role, bool(active))
+    return {n: found[n.lower()] for n in names if n.lower() in found}
+
+
+def locked_accounts():
+    """Every company account the sign-in lockout is holding: locked now, or past
+    its lock but over the failure limit. One row per account per company; the
+    website and the employee app count failures separately, so `places` says
+    which. Your test companies and accounts are listed, marked `testing`.
+    Not cached, like risky_sessions(): an unlock in one worker must show at once."""
+    from utils.auth import _LOGIN_MAX_ATTEMPTS
+    now = _lock_clock()
+
+    def per_tenant(t, cur):
+        cur.execute(
+            "SELECT identifier, COALESCE(attempt_type, 'admin'), failed_count, last_attempt, locked_until "
+            "FROM login_attempts WHERE locked_until > %s "
+            "OR (failed_count >= %s AND last_attempt >= NOW() - (%s * INTERVAL '1 day')) "
+            "ORDER BY last_attempt DESC LIMIT %s",
+            (now, _LOGIN_MAX_ATTEMPTS, LOCKED_RECENT_DAYS, LOCKED_LIMIT))
+        rows = cur.fetchall()
+        if not rows:
+            return None
+        kinds = _account_kinds(cur, sorted({r[0] for r in rows}))
+        accounts = {}
+        for ident, typ, failed, last, until in rows:
+            locked = bool(until and until > now)
+            kind, active = kinds.get(ident, (None, None))
+            a = accounts.setdefault(ident, {
+                "tenant_id": t["id"], "company": t["company"], "slug": t["slug"], "identifier": ident,
+                "account": kind, "active": active,
+                "testing": soc_scope.is_test_company(t["slug"]) or soc_scope.is_test_account(ident),
+                "locked": False, "seconds_left": 0, "failed": 0, "last_attempt": None, "places": []})
+            a["places"].append({"type": typ, "label": _place(typ), "failed": failed, "locked": locked})
+            a["failed"] += failed or 0
+            if locked:
+                a["locked"] = True
+                a["seconds_left"] = max(a["seconds_left"], int((until - now).total_seconds()))
+            a["last_attempt"] = max(filter(None, (a["last_attempt"], iso(last))), default=None)
+        return list(accounts.values())
+
+    groups, errors = each_tenant(per_tenant)
+    flat = [a for g in groups for a in g]
+    # Locked right now first, then the most recently tried.
+    flat.sort(key=lambda a: a["last_attempt"] or "", reverse=True)
+    flat.sort(key=lambda a: not a["locked"])
+    return {"accounts": flat[:LOCKED_LIMIT], "total": len(flat), "locked_now": sum(1 for a in flat if a["locked"]),
+            "max_attempts": _LOGIN_MAX_ATTEMPTS, "recent_days": LOCKED_RECENT_DAYS, "errors": errors}
+
+
+def lockout_evidence(tenant_id, identifier, days=LOCKED_RECENT_DAYS):
+    """What an analyst checks before unlocking one account: its lockout state,
+    the failed sign-ins the event log recorded for it in this company -- grouped by
+    the address they came from -- and which of those addresses this account has
+    signed in from successfully before (known_login_ips).
+
+    The event log stores the sign-in name masked (auth._mask_identifier), so it
+    cannot tell this account from another name in the same company with the same
+    mask; `look_alikes` counts those names, so the page can say when the failures
+    below might include theirs. Raises ValueError for an unknown company."""
+    from utils.auth import _mask_identifier
+    tenant = next((t for t in list_tenants() if t["id"] == tenant_id), None)
+    if not tenant:
+        raise ValueError("Unknown tenant.")
+    days = clamp_int(days, LOCKED_RECENT_DAYS, 1, 90)
+    masked = _mask_identifier(identifier)
+    now = _lock_clock()
+    with read_cursor(tenant["schema"]) as cur:
+        cur.execute("SELECT COALESCE(attempt_type, 'admin'), failed_count, last_attempt, locked_until "
+                    "FROM login_attempts WHERE identifier=%s ORDER BY 1", (identifier,))
+        places = [{"type": typ, "label": _place(typ), "failed": failed, "last_attempt": iso(last),
+                   "locked": bool(until and until > now),
+                   "seconds_left": max(0, int((until - now).total_seconds())) if until else 0}
+                  for typ, failed, last, until in cur.fetchall()]
+        kind, active = _account_kinds(cur, [identifier]).get(identifier, (None, None))
+        cur.execute("SELECT ip_address, MIN(first_seen) FROM known_login_ips WHERE identifier=%s GROUP BY 1",
+                    (identifier,))
+        known = {ip: iso(first) for ip, first in cur.fetchall()}
+        cur.execute("SELECT username FROM admin_users UNION SELECT employee_id FROM employees "
+                    "UNION SELECT identifier FROM login_attempts")
+        look_alikes = sum(1 for (name,) in cur.fetchall() if name and name != identifier and _mask_identifier(name) == masked)
+    with read_cursor("public") as cur:
+        cur.execute("SELECT ip, created_at, extra_json FROM (" + soc_scope.SOURCE_SQL + ") src "  # nosec B608 -- constant SQL
+                    "WHERE identifier = %s AND event_type = 'auth.failure' AND " + TENANT_SQL + " = %s "
+                    "AND created_at >= NOW() - (%s * INTERVAL '1 day') ORDER BY id DESC LIMIT 1000",
+                    (masked, tenant["slug"].lower(), days))
+        events = cur.fetchall()
+    by_ip = {}
+    for ip, ts, extra in events:
+        row = by_ip.setdefault(ip or "", {"ip": ip, "failures": 0, "first": None, "last": iso(ts), "places": set(),
+                                          "known_since": known.get(ip), "scope": soc_scope.ip_reason(ip)})
+        row["failures"] += 1
+        row["first"] = iso(ts)                  # newest first, so the last one seen is the earliest
+        row["places"].add(_place(_extra(extra).get("attempt_type")))
+    addresses = sorted(by_ip.values(), key=lambda r: (-r["failures"], r["ip"] or ""))
+    for r in addresses:
+        r["places"] = sorted(p for p in r["places"] if p)
+    return {"tenant_id": tenant["id"], "company": tenant["company"], "slug": tenant["slug"],
+            "identifier": identifier, "masked": masked, "look_alikes": look_alikes,
+            "account": kind, "active": active, "places": places, "days": days,
+            "failures": len(events), "capped": len(events) >= 1000, "addresses": addresses,
+            "known_addresses": len(known)}
+
+
 # ── posture ──────────────────────────────────────────────────────────
 def _truthy(name, default=""):
     return os.environ.get(name, default).strip().lower() in ("1", "true", "yes", "on")
@@ -1114,14 +1481,61 @@ def posture():
             "Set LOKI_URL to query shipped logs from the console.")
     elif _loki_raw:
         add("loki", "Log pipeline (Loki)", "warn",
-            "LOKI_URL is set but does not start with http:// or https://, so the Logs view is disabled.",
+            "LOKI_URL is set but does not start with http:// or https://, so the Logs tab is hidden.",
             "Include the scheme, e.g. LOKI_URL=http://loki:3100.")
     else:
-        add("loki", "Log pipeline (Loki)", "info", "LOKI_URL is not set; the Logs view is disabled.",
+        add("loki", "Log pipeline (Loki)", "info", "LOKI_URL is not set; the Logs tab is hidden.",
             "Set LOKI_URL to query shipped logs from the console.")
+    _firewall_check(add)
+    _retention_check(add)
     order = {"fail": 0, "warn": 1, "info": 2, "pass": 3}
     checks.sort(key=lambda c: order[c["status"]])
     return {"checks": checks, "summary": {s: sum(1 for c in checks if c["status"] == s) for s in order}}
+
+
+def _retention_check(add):
+    """Is security_events retention on, and when did it last archive a month?
+    Read from the settings and the archive folder: no database privilege needed."""
+    from utils import event_retention as er
+    title = "Security event retention"
+    fix = ("Set SECURITY_EVENTS_RETENTION_DAYS (at least %d) and SECURITY_EVENTS_ARCHIVE_DIR on a backed-up "
+           "disk: old months are archived, checked and then removed (docs/SECURITY_HARDENING.md)." % er.MIN_RETENTION_DAYS)
+    cfg = er.config()
+    if not cfg["on"]:
+        add("retention", title, "warn", f"Off: {cfg['reason']}. The table only grows.", fix)
+        return
+    archives = er.list_archives(cfg["dir"])
+    last = archives[-1] if archives else None
+    add("retention", title, "pass",
+        f"Keeps {cfg['days']} days; " + (f"last archived {last['month']} ({last['rows']:,} rows) on {last['archived_at'][:10]}"
+                                         if last else "nothing old enough to archive yet") + ".", fix)
+
+
+def _firewall_check(add):
+    """Are the firewall layers outside the app reporting (docs/FIREWALL.md)?"""
+    from utils import firewall_events
+    title, fix = "Firewall layers reporting", "Install the firewall agent: docs/FIREWALL.md, Rollout step 5."
+    if not firewall_events.secret():
+        add("firewall", title, "warn",
+            "FIREWALL_AGENT_SECRET is not set (or shorter than 32 characters): the host firewall, ModSecurity, "
+            "fail2ban and the edge (Cloudflare or the AWS WAF) cannot report here or receive the ban list.", fix)
+        return
+    try:
+        with read_cursor("att_master") as cur:
+            cur.execute("SELECT source, last_seen < NOW() - make_interval(mins => %s) FROM firewall_sources "
+                        "WHERE source <> 'app'", (firewall_events.reporter_stale_minutes(),))
+            rows = cur.fetchall()
+    except Exception:
+        add("firewall", title, "warn", "The firewall reporters could not be read.", fix)
+        return
+    stale = sorted(s for s, old in rows if old)
+    if not rows:
+        add("firewall", title, "warn", "The agent channel is configured but no firewall agent has reported yet.", fix)
+    elif stale:
+        add("firewall", title, "warn", f"{len(stale)} of {len(rows)} firewall agent(s) stopped reporting: "
+            + ", ".join(stale) + ".", "On that host: systemctl status hrzest-fw-agent; journalctl -u hrzest-fw-agent.")
+    else:
+        add("firewall", title, "pass", f"{len(rows)} firewall agent(s) reporting.", fix)
 
 
 # ── Loki (optional) ──────────────────────────────────────────────────
@@ -1141,6 +1555,7 @@ def loki_query(query, minutes=60, limit=200):
     """Run a LogQL range query against the configured Loki. Read-only, bounded,
     and the target URL comes only from the LOKI_URL environment variable (never
     from the request), so it cannot be turned into an SSRF primitive."""
+    import urllib.error
     import urllib.parse
     import urllib.request
     base = _loki_base()
@@ -1155,12 +1570,29 @@ def loki_query(query, minutes=60, limit=200):
     params = urllib.parse.urlencode({"query": query, "limit": limit, "direction": "backward",
                                      "start": end - minutes * 60 * int(1e9), "end": end})
     req = urllib.request.Request(base + "/loki/api/v1/query_range?" + params, headers={"Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=10) as resp:       # nosec B310 -- scheme checked, URL from env only
-        body = json.loads(resp.read(8 * 1024 * 1024))
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:       # nosec B310 -- scheme checked, URL from env only
+            body = json.loads(resp.read(8 * 1024 * 1024))
+    except urllib.error.HTTPError as exc:
+        if exc.code != 400:
+            raise
+        # Loki says in plain text why it can't run a query ("parse error at line 1,
+        # col 12: syntax error: ..."). Without this the analyst saw only "HTTPError".
+        first = (exc.read(2000).decode("utf-8", "replace").strip().splitlines() or [""])[0]
+        reason = "".join(ch for ch in first if ch.isprintable())[:300]
+        raise ValueError("Loki could not run this query: " + (reason or "it was refused as invalid.")) from None
+    data = body.get("data") or {}
+    if data.get("resultType", "streams") != "streams":
+        # count_over_time(), rate() and friends answer with numbers per time step
+        # ("matrix"/"vector"), which used to be listed as log lines reading "1",
+        # dated 1970 (their timestamps are seconds, not nanoseconds).
+        raise ValueError('This view lists log lines, so use a log query such as {app="hrms"} |= "error". '
+                         "Metric queries (count_over_time, rate, ...) are not shown here.")
     lines = []
-    for stream in (body.get("data", {}).get("result") or []):
+    for stream in (data.get("result") or []):
         labels = stream.get("stream", {})
-        for ts, line in stream.get("values", []):
+        for entry in stream.get("values", []):
+            ts, line = entry[0], entry[1]       # a third item (structured metadata) may follow
             lines.append({"ts": int(ts), "labels": {k: str(v)[:80] for k, v in list(labels.items())[:8]}, "line": line[:2000]})
     lines.sort(key=lambda r: -r["ts"])
     return {"configured": True, "lines": lines[:limit], "minutes": minutes}

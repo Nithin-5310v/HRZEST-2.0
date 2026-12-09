@@ -88,7 +88,7 @@
         SOC.kpi('Lines', fmt.n(s.lines_read), fmt.n(s.records) + ' parsed', 'info'), SOC.kpi('Sources', fmt.n(s.unique_ips), 'unique IPs', 'info'),
         SOC.kpi('Findings', fmt.n(s.findings), s.critical + ' critical · ' + s.high + ' high', s.critical ? 'critical' : s.high ? 'high' : s.findings ? 'medium' : 'ok'),
         SOC.kpi('Block candidates', fmt.n(s.block_candidates), 'public addresses', s.block_candidates ? 'high' : 'ok'),
-        SOC.kpi('Time range', s.first ? s.first.slice(0, 10) : '–', s.last ? 'to ' + s.last.slice(0, 16) : '', 'info'),
+        SOC.kpi('Time range (UTC)', s.first ? s.first.slice(0, 10) : '–', s.last ? 'to ' + s.last.slice(0, 16).replace('T', ' ') : '', 'info'),
         SOC.kpi('Analysed in', s.elapsed_ms + ' ms', Object.keys(s.formats).join(', ') || 'no format', 'info')));
       const warn = [];
       if (lim.truncated_bytes) warn.push('input was cut at the size limit');
@@ -98,6 +98,9 @@
       if (lim.long_lines_clipped) warn.push(lim.long_lines_clipped + ' very long line(s) were clipped');
       if (s.unparsed) warn.push(s.unparsed + ' line(s) had no recognisable structure');
       if (warn.length) results.appendChild(SOC.callout('Partial result: ' + warn.join('; ') + '.', 'warn'));
+      // Unlike the rest of the console, a report is not in your time zone: lines are
+      // bucketed on the server, and a log line with no zone cannot be placed in one.
+      results.appendChild(h('p', { class: 'note' }, 'Times in this report are UTC; a log line without a time zone is taken as written.'));
 
       /* findings */
       results.appendChild(SOC.card('Findings', r.findings.length ? h('div', { class: 'stack' }, r.findings.map((f) =>
@@ -133,9 +136,9 @@
       /* charts */
       const tl = h('canvas', { role: 'img', 'aria-label': 'Requests over time' }), st = h('canvas', { role: 'img', 'aria-label': 'HTTP status classes' }), hr = h('canvas', { role: 'img', 'aria-label': 'Requests by hour of day' });
       results.appendChild(h('div', { class: 'grid cols-21' },
-        SOC.card('Traffic over time' + (r.timeline.bucket ? ' (per ' + r.timeline.bucket + ')' : ''), r.timeline.points.length ? h('div', { class: 'chart short' }, tl) : SOC.empty('No timestamps were found in this log.')),
+        SOC.card('Traffic over time' + (r.timeline.bucket ? ' (UTC, per ' + r.timeline.bucket + ')' : ' (UTC)'), r.timeline.points.length ? h('div', { class: 'chart short' }, tl) : SOC.empty('No timestamps were found in this log.')),
         SOC.card('Status classes', Object.keys(r.status).length ? h('div', { class: 'chart short' }, st) : SOC.empty('No HTTP statuses.'))));
-      results.appendChild(SOC.card('Requests by hour of day', h('div', { class: 'chart short' }, hr)));
+      results.appendChild(SOC.card('Requests by hour of day (UTC)', h('div', { class: 'chart short' }, hr)));
       if (r.timeline.points.length) {
         SOC.chart(tl, { type: 'line', data: { labels: r.timeline.points.map((p) => p.t.slice(r.timeline.bucket === 'day' ? 5 : 5, r.timeline.bucket === 'day' ? 10 : 16)), datasets: [
           { label: 'Requests', data: r.timeline.points.map((p) => p.requests), borderColor: SOC.cssVar('--accent'), backgroundColor: SOC.cssVar('--accent'), tension: 0, pointRadius: 0 },
@@ -177,7 +180,7 @@
             SOC.toast(okN + ' banned, ' + (res.results.length - okN) + ' skipped', okN ? 'good' : 'bad');
             SOC.refreshPulse();
             const skipped = res.results.filter((x) => !x.ok);
-            if (skipped.length) results.appendChild(SOC.card('Skipped', h('ul', { class: 'list' }, skipped.map((x) => h('li', null, h('span', { class: 'mono' }, x.ip), ' — ', x.message)))));
+            if (skipped.length) results.appendChild(SOC.card('Skipped', h('ul', { class: 'list' }, skipped.map((x) => h('li', null, h('span', { class: 'mono' }, x.ip), SOC.ipPlace(x.ip), ' — ', x.message)))));
           }).catch((e) => SOC.toast(e.message, 'bad'));
         } }, 'Ban all recommended (' + ips.length + ')') : null,
         SOC.can('analyst') ? h('button', { class: 'btn', type: 'button', onclick: () => SOC.drawer.open('New case', SOC.caseForm({

@@ -28,24 +28,47 @@ def _text(value):
     return value.strip() if isinstance(value, str) else ""
 
 
+def _canonical(ip):
+    """The one spelling the app compares a ban with (app_setup/security.py matches
+    banned_ips.ip as text against the request's address): lower-case compressed
+    IPv6, an IPv4-mapped address as plain IPv4. An address typed as
+    2001:DB8:0:0::1 or ::ffff:203.0.113.9 was stored as typed, listed as an
+    active ban and never enforced. -> str, or None when it is not an address."""
+    from utils.client_ip import parse_ip
+    addr = parse_ip(ip)
+    return str(addr) if addr is not None else None
+
+
 # ── IP bans ──────────────────────────────────────────────────────────
+# A ban made here is enforced by the app at once, and copied by the firewall
+# agent to the host firewall and the edge (Cloudflare or the AWS WAF) within seconds
+# (utils/firewall_events.blocklist, docs/FIREWALL.md).
 def ban_ip(ip, reason, minutes, actor, actor_ip):
+    """Ban one address, or a range given in CIDR form (203.0.113.0/24)."""
     ip = _text(ip)
     reason = _text(reason)
-    if not looks_like_ip(ip):
+    from utils import waf
+    if "/" in ip:
+        net, problem = waf.cidr_ban_problem(ip, actor_ip=actor_ip)
+        if problem:
+            return False, problem
+        ip = str(net)
+    elif not looks_like_ip(ip) or _canonical(ip) is None:
         return False, "That is not a valid IP address."
+    else:
+        ip = _canonical(ip)
     if not 3 <= len(reason) <= 240:
         return False, "Give a reason (3-240 characters)."
-    if ip == actor_ip:
+    # Compared as addresses, not text: "::ffff:<your IPv4>" is your own address too.
+    if ip == _canonical(actor_ip):
         return False, "You cannot ban the address you are connected from."
-    if _protected(ip):
+    if "/" not in ip and _protected(ip):
         return False, ("That address is private, shared or on the never-ban list; banning it would block every "
                        "visitor behind it.")
     if minutes in (None, "", 0, "0"):
         minutes = None
     else:
         minutes = clamp_int(minutes, 60, 1, MAX_BAN_MINUTES)
-    from utils import waf
     written = waf.ban_ip(ip, f"SOC: {reason}", banned_by=f"soc:{actor}", minutes=minutes)
     soc_auth.audit(actor, "ban_ip" if written else "ban_ip_failed", target=ip,
                    detail=f"{reason} | {'permanent' if minutes is None else str(minutes) + ' min'}", ip=actor_ip)
@@ -57,10 +80,15 @@ def ban_ip(ip, reason, minutes, actor, actor_ip):
 
 def unban_ip(ip, actor, actor_ip, tenant_id=None):
     """Lift a platform-wide ban, or with `tenant_id` one left in that company's
-    own banned_ips (older rows; see soc_queries.bans)."""
+    own banned_ips (older rows; see soc_queries.bans). A CIDR lifts a range ban."""
     ip = _text(ip)
-    if not looks_like_ip(ip):
+    if "/" in ip and tenant_id is None:
+        return _unban_cidr(ip, actor, actor_ip)
+    if not looks_like_ip(ip) or _canonical(ip) is None:
         return False, "That is not a valid IP address."
+    # Both spellings: the canonical one every ban is now stored in, and the one
+    # typed, for a row written before bans were stored canonically.
+    spellings = sorted({ip, _canonical(ip)})
     schema, where = "public", "platform"
     if tenant_id is not None:
         tenant = next((t for t in list_tenants() if t["id"] == tenant_id), None)
@@ -71,12 +99,36 @@ def unban_ip(ip, actor, actor_ip, tenant_id=None):
         cur.execute("SELECT to_regclass(%s)", (banned_ips_table(schema),))
         removed = 0
         if cur.fetchone()[0] is not None:       # a company schema may have no ban table of its own
-            cur.execute("DELETE FROM " + banned_ips_table(schema) + " WHERE ip=%s", (ip,))  # nosec B608 -- validated schema name
+            cur.execute("DELETE FROM " + banned_ips_table(schema) + " WHERE ip = ANY(%s)", (spellings,))  # nosec B608 -- validated schema name
             removed = cur.rowcount
     soc_auth.audit(actor, "unban_ip", target=ip if where == "platform" else f"{where}:{ip}",
                    detail="removed" if removed else "no ban found", ip=actor_ip)
     if not removed:
         return False, "That address is not banned."
+    if where == "platform":
+        # A ban that came from Ban review is no longer in force: its review must not
+        # keep saying "banned" (utils/soc_ban_review.py).
+        from utils import soc_ban_review
+        soc_ban_review.ban_lifted(spellings, actor)
+    _invalidate()
+    return True, "unbanned"
+
+
+def _unban_cidr(cidr, actor, actor_ip):
+    import ipaddress
+    try:
+        net = ipaddress.ip_network(cidr, strict=False)
+    except ValueError:
+        return False, "That is not a valid address range (CIDR)."
+    with write_cursor("public") as cur:
+        cur.execute("SELECT to_regclass('public.banned_cidrs')")
+        removed = 0
+        if cur.fetchone()[0] is not None:
+            cur.execute("DELETE FROM public.banned_cidrs WHERE cidr = %s::cidr", (str(net),))
+            removed = cur.rowcount
+    soc_auth.audit(actor, "unban_ip", target=str(net), detail="removed" if removed else "no ban found", ip=actor_ip)
+    if not removed:
+        return False, "That range is not banned."
     _invalidate()
     return True, "unbanned"
 
@@ -117,6 +169,150 @@ def revoke_session(tenant_id, sid, actor, actor_ip):
     return True, "revoked"
 
 
+def sign_out_everyone(actor, actor_ip):
+    """End every company session and API token issued up to now, in every
+    company (utils/session_cutoff.py). Console sessions are not affected."""
+    from utils import session_cutoff, session_registry
+    try:
+        session_cutoff.sign_out_everyone(actor)
+    except Exception as exc:
+        soc_auth.audit(actor, "sign_out_everyone", detail=f"failed: {type(exc).__name__}", ip=actor_ip)
+        return False, "Could not record the sign-out. Nobody was signed out."
+    soc_auth.audit(actor, "sign_out_everyone", detail="every company session and API token issued before now",
+                   ip=actor_ip)
+    session_registry.clear_count_cache()
+    _invalidate()
+    return True, "Everyone is signed out. People sign in again as usual."
+
+
+# ── sign-in lockouts ─────────────────────────────────────────────────
+def unlock_account(tenant_id, identifier, reason, actor, actor_ip):
+    """Lift a company account's sign-in lockout (utils/auth.py) once an analyst
+    has checked that the failed attempts were the person's own.
+
+    Clears the account's failure count on the website and in the app alike --
+    exactly what a successful sign-in does -- so the next wrong password starts
+    from zero instead of locking again at once. The password is not changed: if
+    someone else may know it, the company should reset it instead."""
+    identifier = _text(identifier)
+    reason = _text(reason)
+    if not identifier or len(identifier) > 150:
+        return False, "Say which account to unlock."
+    if not 3 <= len(reason) <= 240:
+        return False, "Say why it is safe to unlock (3-240 characters)."
+    tenant = next((t for t in list_tenants() if t["id"] == tenant_id), None)
+    if not tenant:
+        return False, "Unknown tenant."
+    from utils.soc_queries import _lock_clock, _place
+    now = _lock_clock()
+    with write_cursor(tenant["schema"]) as cur:
+        cur.execute("DELETE FROM login_attempts WHERE identifier=%s "
+                    "RETURNING COALESCE(attempt_type, 'admin'), failed_count, locked_until", (identifier,))
+        cleared = cur.fetchall()
+    target = f"{tenant['slug']}:{identifier}"
+    if not cleared:
+        soc_auth.audit(actor, "unlock_account", target=target, detail=f"{reason} | nothing on record", ip=actor_ip)
+        return False, "That account has no lockout or failed sign-ins on record."
+    was = "; ".join(f"{_place(typ)}: {failed} failed" + (", locked" if until and until > now else "")
+                    for typ, failed, until in sorted(cleared, key=lambda r: r[0]))
+    soc_auth.audit(actor, "unlock_account", target=target, detail=f"{reason} | {was}", ip=actor_ip)
+    return True, "Unlocked. They can sign in again now."
+
+
+# ── alert triage ─────────────────────────────────────────────────────
+TRIAGE_STATUSES = ("new", "acknowledged", "closed")
+MAX_TRIAGE_IDS = 200
+
+
+def triage_alerts(ids, status, note, actor, actor_ip):
+    """Set where alerts stand: new (undo), acknowledged (someone is on it) or
+    closed (handled). Only alerts can be triaged -- events matching the console's
+    alert rule. -> (ok, message, {"changed": n, "alerts_new": badge count})."""
+    from utils.soc_queries import ALERT_SQL, new_alert_count
+    if status not in TRIAGE_STATUSES:
+        return False, "Choose new, acknowledged or closed.", {}
+    if not isinstance(ids, list) or not ids or len(ids) > MAX_TRIAGE_IDS:
+        return False, f"Give 1-{MAX_TRIAGE_IDS} alert ids.", {}
+    if not all(isinstance(i, int) and not isinstance(i, bool) and 0 < i < 2 ** 62 for i in ids):
+        return False, "Alert ids must be whole numbers.", {}
+    clean = sorted(set(ids))
+    note = _text(note)[:240] or None
+    from utils.soc_db import read_cursor
+    with read_cursor("public") as cur:
+        cur.execute("SELECT id FROM public.security_events WHERE id = ANY(%s) AND " + ALERT_SQL, (clean,))  # nosec B608
+        alerts = [i for (i,) in cur.fetchall()]
+    if len(alerts) != len(clean):
+        return False, "Only alerts can be acknowledged or closed, and every id must exist.", {}
+    with write_cursor("att_master") as cur:
+        if status == "new":
+            cur.execute("DELETE FROM soc_alert_states WHERE event_id = ANY(%s)", (alerts,))
+        else:
+            # The first acknowledgement and the closing are kept for response times
+            # (utils/soc_response.py): closing an alert also acknowledges it, if
+            # nobody had; moving a closed alert back to acknowledged reopens it.
+            cur.execute(
+                "INSERT INTO soc_alert_states (event_id, status, actor, note, acknowledged_at, acknowledged_by, "
+                "closed_at, closed_by) SELECT unnest(%s::bigint[]), %s, %s, %s, CURRENT_TIMESTAMP, %s, "
+                "CASE WHEN %s = 'closed' THEN CURRENT_TIMESTAMP END, CASE WHEN %s = 'closed' THEN %s END "
+                "ON CONFLICT (event_id) DO UPDATE SET status=EXCLUDED.status, actor=EXCLUDED.actor, "
+                "note=COALESCE(EXCLUDED.note, soc_alert_states.note), updated_at=CURRENT_TIMESTAMP, "
+                "acknowledged_at=COALESCE(soc_alert_states.acknowledged_at, EXCLUDED.acknowledged_at), "
+                "acknowledged_by=COALESCE(soc_alert_states.acknowledged_by, EXCLUDED.acknowledged_by), "
+                "closed_at=CASE WHEN EXCLUDED.status = 'closed' "
+                "  THEN COALESCE(soc_alert_states.closed_at, EXCLUDED.closed_at) END, "
+                "closed_by=CASE WHEN EXCLUDED.status = 'closed' "
+                "  THEN COALESCE(soc_alert_states.closed_by, EXCLUDED.closed_by) END",
+                (alerts, status, actor[:60], note, actor[:60], status, status, actor[:60]))
+    action = {"new": "alert_reopened", "acknowledged": "alert_acknowledged", "closed": "alert_closed"}[status]
+    target = f"event:{alerts[0]}" if len(alerts) == 1 else f"{len(alerts)} alerts"
+    soc_auth.audit(actor, action, target=target,
+                   detail=((note + " | ") if note else "") + "ids " + ",".join(map(str, alerts[:40])), ip=actor_ip)
+    _invalidate()
+    return True, f"{len(alerts)} alert(s) {status if status != 'new' else 'reopened'}", \
+        {"changed": len(alerts), "alerts_new": new_alert_count()}
+
+
+# ERROR-level detections open a case; a rule that fires again while its case is
+# open adds a note there, at most once per AUTO_CASE_NOTE_MINUTES.
+AUTO_CASE_ACTOR = "system:detections"
+AUTO_CASE_NOTE_MINUTES = 10
+
+
+def cases_for_detections(findings):
+    """One open case per ERROR-level rule, so what pages on-call is also worked
+    and closed in Cases rather than only seen. -> number of cases opened."""
+    from utils import soc_taxonomy as tax
+    opened = 0
+    for f in findings or []:
+        if f.get("level") != "ERROR":
+            continue
+        label = tax.DETECTIONS.get(f["rule"], (f["rule"],))[0]
+        title = f"Detection: {label}"[:200]
+        detail = f"{f['description']} (key {f['key']})"[:5000]
+        with write_cursor("att_master") as cur:
+            # Workers run detections at the same time: one of them decides per rule.
+            cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("soc-auto-case:" + title,))
+            cur.execute("SELECT id, updated_at < NOW() - (%s * INTERVAL '1 minute') FROM soc_cases "
+                        "WHERE source_type='detection' AND created_by=%s AND title=%s "
+                        "AND status IN ('open','investigating','contained') ORDER BY id DESC LIMIT 1",
+                        (AUTO_CASE_NOTE_MINUTES, AUTO_CASE_ACTOR, title))
+            row = cur.fetchone()
+            if row:
+                if row[1]:
+                    cur.execute("INSERT INTO soc_case_notes (case_id, author, body) VALUES (%s,%s,%s)",
+                                (row[0], AUTO_CASE_ACTOR, "Fired again: " + detail))
+                    cur.execute("UPDATE soc_cases SET updated_at=NOW() WHERE id=%s", (row[0],))
+                continue
+            cur.execute("INSERT INTO soc_cases (title, severity, source_type, summary, created_by) "
+                        "VALUES (%s,'high','detection',%s,%s) RETURNING id", (title, detail, AUTO_CASE_ACTOR))
+            cid = cur.fetchone()[0]
+        opened += 1
+        soc_auth.audit(AUTO_CASE_ACTOR, "case_created", target=f"case:{cid}", detail=title)
+    if opened:
+        _invalidate()
+    return opened
+
+
 # ── cases ────────────────────────────────────────────────────────────
 def create_case(title, severity, source_type, source_event_id, summary, actor, actor_ip):
     title = _text(title)
@@ -135,8 +331,8 @@ def create_case(title, severity, source_type, source_event_id, summary, actor, a
             if existing:
                 return True, "A case is already open for this event.", existing[0]
         cur.execute(
-            "INSERT INTO soc_cases (title, severity, source_type, source_event_id, summary, created_by, assignee) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING id",
+            "INSERT INTO soc_cases (title, severity, source_type, source_event_id, summary, created_by, assignee, "
+            "first_response_at) VALUES (%s,%s,%s,%s,%s,%s,%s, NOW()) RETURNING id",
             (title, severity, source_type, event_id, _text(summary)[:5000] or None, actor, actor))
         cid = cur.fetchone()[0]
     soc_auth.audit(actor, "case_created", target=f"case:{cid}", detail=title[:200], ip=actor_ip)
@@ -144,7 +340,8 @@ def create_case(title, severity, source_type, source_event_id, summary, actor, a
 
 
 def update_case(case_id, actor, actor_ip, *, status=None, assignee=None, severity=None, resolution=None):
-    sets, params = ["updated_at=NOW()"], []
+    # Any change a person makes is the case's first response, if it had none.
+    sets, params = ["updated_at=NOW()", "first_response_at=COALESCE(first_response_at, NOW())"], []
     if status is not None:
         if status not in CASE_STATUSES:
             return False, "Unknown status."
@@ -193,7 +390,8 @@ def add_note(case_id, body, actor, actor_ip):
         if not cur.fetchone():
             return False, "No such case."
         cur.execute("INSERT INTO soc_case_notes (case_id, author, body) VALUES (%s,%s,%s)", (case_id, actor, body))
-        cur.execute("UPDATE soc_cases SET updated_at=NOW() WHERE id=%s", (case_id,))
+        cur.execute("UPDATE soc_cases SET updated_at=NOW(), first_response_at=COALESCE(first_response_at, NOW()) "
+                    "WHERE id=%s", (case_id,))
     soc_auth.audit(actor, "case_note", target=f"case:{case_id}", ip=actor_ip)
     return True, "added"
 

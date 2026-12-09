@@ -38,17 +38,6 @@
     };
 
     /* ── SET PIN MODAL ── */
-    function openSetPin(cid, cname, hasPin) {
-      document.getElementById('spn_cid').value = cid;
-      document.getElementById('spn_label').textContent = cname;
-      document.getElementById('spn_pin').value = '';
-      // Set toggle state based on whether PIN exists
-      var tog = document.getElementById('spn_toggle');
-      tog.checked = !!hasPin;
-      spnToggleChange(tog, true);
-      document.getElementById('setPinModal').style.display = 'flex';
-      if (hasPin) setTimeout(function(){ document.getElementById('spn_pin').focus(); }, 100);
-    }
     function closeSetPin() { document.getElementById('setPinModal').style.display = 'none'; }
     function spnToggleChange(cb, skipAnim) {
       var on = cb.checked;
@@ -59,26 +48,7 @@
       if (!on) document.getElementById('spn_pin').value = '';
     }
 
-    /* ── COMPANY INLINE EDIT ── */
-    function openEditCompany(id) {
-      document.getElementById('co-view-' + id).style.display = 'none';
-      document.getElementById('co-edit-' + id).style.display = 'block';
-    }
-    function closeEditCompany(id) {
-      document.getElementById('co-edit-' + id).style.display = 'none';
-      document.getElementById('co-view-' + id).style.display = 'block';
-    }
-
     /* ── Add Company modal: dynamic shift & break rows ── */
-    var _acDefaultShifts = [
-      {name:'General Shift', start:'09:00', half:'13:00', end:'18:00'},
-    ];
-    var _acDefaultBreaks = [
-      {name:'Coffee Break 1', time:'11:00', dur:10},
-      {name:'Lunch Break',    time:'13:00', dur:60},
-      {name:'Coffee Break 2', time:'16:00', dur:10},
-    ];
-
     function acMakeShiftRow(name, start, half, end) {
       var row = document.createElement('div');
       Object.assign(row.style, {display:'grid', gridTemplateColumns:'1fr 82px 82px 82px 28px', gap:'6px', alignItems:'center'});
@@ -109,45 +79,8 @@
       document.getElementById('acBreaksList').appendChild(acMakeBreakRow('','','15'));
     }
 
-    function acOpenModal() {
-      var sList = document.getElementById('acShiftsList');
-      sList.innerHTML = '';
-      _acDefaultShifts.forEach(function(s) { sList.appendChild(acMakeShiftRow(s.name, s.start, s.half, s.end)); });
-      var bList = document.getElementById('acBreaksList');
-      bList.innerHTML = '';
-      _acDefaultBreaks.forEach(function(b) { bList.appendChild(acMakeBreakRow(b.name, b.time, b.dur)); });
-      document.getElementById('addCompanyModal').classList.add('open');
-    }
     function acCloseModal() {
       document.getElementById('addCompanyModal').classList.remove('open');
-    }
-    function toggleCoAddShift(cid) {
-      var el = document.getElementById('co-as-' + cid);
-      if (!el) return;
-      var shown = el.style.display !== 'none';
-      el.style.display = shown ? 'none' : 'block';
-      if (!shown) el.querySelector('input[name="shift_name"]').focus();
-    }
-    function toggleCoEditShift(sid) {
-      var el = document.getElementById('co-es-' + sid);
-      if (!el) return;
-      var shown = el.style.display !== 'none';
-      el.style.display = shown ? 'none' : 'block';
-      if (!shown) el.querySelector('input[name="name"]').focus();
-    }
-    function toggleCoAddBreak(cid, sid) {
-      var el = document.getElementById('co-ab-' + cid + '-' + sid);
-      if (!el) return;
-      var shown = el.style.display !== 'none';
-      el.style.display = shown ? 'none' : 'block';
-      if (!shown) el.querySelector('input[name="break_name"]').focus();
-    }
-    function toggleCoEditBreak(bid) {
-      var el = document.getElementById('co-eb-' + bid);
-      if (!el) return;
-      var shown = el.style.display !== 'none';
-      el.style.display = shown ? 'none' : 'block';
-      if (!shown) el.querySelector('input[name="break_name"]').focus();
     }
     function styleCoWd(cb) {
       // Toggles the .on class (not inline styles) so dark mode's own
@@ -159,25 +92,6 @@
     document.getElementById('addCompanyModal').addEventListener('click', function(e) {
       if (e.target === this) this.classList.remove('open');
     });
-
-    function toggleEdit(key) {
-      var view = document.getElementById(key + '-view');
-      var edit = document.getElementById(key + '-edit');
-      var btn  = document.getElementById(key + '-editbtn');
-      if (!view || !edit) return;
-      var isEditing = edit.style.display !== 'none';
-      if (isEditing) {
-        edit.style.display = 'none';
-        view.style.display = '';
-        btn.innerHTML = '<i class="ti ti-pencil u-fs-13"></i> Edit';
-      } else {
-        view.style.display = 'none';
-        edit.style.display = '';
-        btn.innerHTML = '<i class="ti ti-x u-fs-13"></i> Cancel';
-        var inp = edit.querySelector('input[type=text]');
-        if (inp) inp.focus();
-      }
-    }
 
     function toggleDd(id) {
       var menu = document.getElementById(id);
@@ -273,17 +187,6 @@
       .catch(function() { alert('Network error saving setting.'); });
     }
 
-    /* ── WORKING DAYS PILL STYLING ── */
-    function styleWd(cb, day) {
-      var span = document.getElementById('wdspan_' + day);
-      if (!span) return;
-      if (cb.checked) {
-        span.style.borderColor = '#1e3a8a'; span.style.background = '#eff6ff'; span.style.color = '#1e3a8a';
-      } else {
-        span.style.borderColor = '#e2e8f0'; span.style.background = '#f8fafc'; span.style.color = '#64748b';
-      }
-    }
-
     /* ── SALARY EDIT INLINE OPEN ── */
     function openSalaryEdit(eid) {
       var form = document.getElementById('ef_' + eid);
@@ -309,30 +212,7 @@
       var th=document.getElementById('tl_half');  if(th)th.textContent=fh;
       var te=document.getElementById('tl_end');   if(te)te.textContent=fe;
     }
-    function updateHolidayPreview(v) {
-      var b = document.getElementById('preview_holiday_badge');
-      if (b) {
-        b.textContent = v === 'paid' ? '0% deducted' : '100% deducted';
-        b.style.background = v === 'paid' ? '#e0f2fe' : '#fee2e2';
-        b.style.color = v === 'paid' ? '#075985' : '#991b1b';
-      }
-      var pl = document.getElementById('hp_paid_lbl'), ul = document.getElementById('hp_unpaid_lbl');
-      if (pl) { pl.style.borderColor = v==='paid'?'#bae6fd':'#e2e8f0'; pl.style.background = v==='paid'?'#f0f9ff':'#fafafa'; }
-      if (ul) { ul.style.borderColor = v==='unpaid'?'#fca5a5':'#e2e8f0'; ul.style.background = v==='unpaid'?'#fff8f8':'#fafafa'; }
-    }
-    function updateLeavePreview(v) {
-      var b = document.getElementById('preview_leave_badge');
-      if (b) {
-        b.textContent = v === 'exclude' ? 'No deduction' : '100% deducted';
-        b.style.background = v === 'exclude' ? '#ede9fe' : '#fee2e2';
-        b.style.color = v === 'exclude' ? '#5b21b6' : '#991b1b';
-      }
-      var el = document.getElementById('lp_excl_lbl'), al = document.getElementById('lp_abs_lbl');
-      if (el) { el.style.borderColor = v==='exclude'?'#ddd6fe':'#e2e8f0'; el.style.background = v==='exclude'?'#f5f3ff':'#fafafa'; }
-      if (al) { al.style.borderColor = v==='absent'?'#fca5a5':'#e2e8f0'; al.style.background = v==='absent'?'#fff8f8':'#fafafa'; }
-    }
     document.addEventListener('DOMContentLoaded', updatePreviews);
-
 
     /* ── TEST EMAIL ── */
     function sendTestEmail() {
@@ -384,22 +264,20 @@
         fetch('/api/settings/2fa/lock', { method: 'POST' }).catch(function() {});
       };
 
+      // A first-time link asks for the code emailed to the account before
+      // the QR (static/js/totp-setup.js).
       window.initEmail2faGate = function() {
-        fetch('/api/settings/2fa/setup')
-          .then(function(r) { return r.json(); })
-          .then(function(d) {
-            if (!d.ok) return;
-            if (d.already_enabled) {
-              document.getElementById('email-2fa-verify').classList.remove('u-d-none');
-              document.getElementById('email-2fa-enroll').classList.add('u-d-none');
-            } else {
-              document.getElementById('email-2fa-qr').src = d.qr_code;
-              document.getElementById('email-2fa-secret').textContent = d.secret;
-              document.getElementById('email-2fa-enroll').classList.remove('u-d-none');
-              document.getElementById('email-2fa-verify').classList.add('u-d-none');
-            }
-          })
-          .catch(function() {});
+        hzTotpSetup('/api/settings/2fa/setup', document.getElementById('email-2fa-emailcode'), function(d) {
+          if (d.already_enabled) {
+            document.getElementById('email-2fa-verify').classList.remove('u-d-none');
+            document.getElementById('email-2fa-enroll').classList.add('u-d-none');
+          } else {
+            document.getElementById('email-2fa-qr').src = d.qr_code;
+            document.getElementById('email-2fa-secret').textContent = d.secret;
+            document.getElementById('email-2fa-enroll').classList.remove('u-d-none');
+            document.getElementById('email-2fa-verify').classList.add('u-d-none');
+          }
+        });
       };
 
       window.confirmEmail2faEnroll = function() {
@@ -570,43 +448,8 @@
       el.textContent = n + ' selected';
       el.style.display = n > 0 ? 'inline' : 'none';
     }
-    function confirmBulk() {
-      var n = document.querySelectorAll('.emp-check:checked').length;
-      if (!n) { alert('Select at least one employee.'); return false; }
-      return confirm('Assign shift to ' + n + ' employee(s)?');
-    }
-    function filterShiftRows(q) {
-      q = q.toLowerCase();
-      document.querySelectorAll('#shiftEmpTbody tr').forEach(function(r) {
-        r.style.display = (r.dataset.search || r.textContent).toLowerCase().includes(q) ? '' : 'none';
-      });
-    }
 
     /* ── SALARY CALC ── */
-    var WD = 26;
-    function r2(v) { return Math.round(v * 100) / 100; }
-    function setEl(id, val) { var el = document.getElementById(id); if (el) el.value = val > 0 ? val.toFixed(2) : ''; }
-    function updLPA(i) {
-      var y = parseFloat(document.getElementById('sal-yr-' + i).value) || 0;
-      var el = document.getElementById('sal-lpa-' + i);
-      if (el) el.textContent = y > 0 ? (parseFloat((y/100000).toFixed(2))) + ' LPA' : '';
-    }
-    function salFromDay(i) {
-      var d = parseFloat(document.getElementById('sal-day-' + i).value) || 0;
-      setEl('sal-mon-' + i, r2(d * WD)); setEl('sal-yr-' + i, r2(d * WD * 12)); updLPA(i);
-    }
-    function salFromMon(i) {
-      var m = parseFloat(document.getElementById('sal-mon-' + i).value) || 0;
-      setEl('sal-day-' + i, r2(m / WD)); setEl('sal-yr-' + i, r2(m * 12)); updLPA(i);
-    }
-    function salFromYr(i) {
-      var y = parseFloat(document.getElementById('sal-yr-' + i).value) || 0;
-      setEl('sal-mon-' + i, r2(y / 12)); setEl('sal-day-' + i, r2(y / (WD * 12))); updLPA(i);
-    }
-    function prepSalSubmit(i) {
-      var d = parseFloat(document.getElementById('sal-day-' + i).value) || 0;
-      document.getElementById('sal-hidden-' + i).value = d.toFixed(2);
-    }
     function startSalEdit(i) {
       document.getElementById('sal-disp-' + i).style.display = 'none';
       document.getElementById('sal-form-' + i).classList.add('open');
@@ -624,38 +467,6 @@
     document.querySelectorAll('#salTbody .btn-cancel-sm').forEach(function(btn) {
       btn.addEventListener('click', function() { cancelSalEdit(btn.dataset.idx); });
     });
-    function filterSalTable(q) {
-      q = q.toLowerCase();
-      document.querySelectorAll('#salTbody tr').forEach(function(r) {
-        r.style.display = (r.dataset.search || r.textContent).toLowerCase().includes(q) ? '' : 'none';
-      });
-    }
-
-    function showCodeChangeWarning(input) {
-      var original = (input.getAttribute('data-original') || '').toUpperCase();
-      var current  = input.value.toUpperCase();
-      var warning  = document.getElementById('codeChangeWarning');
-      var preview  = document.getElementById('newCodePreview');
-      if (!warning) return;
-      if (original && current && current !== original) {
-        if (preview) preview.textContent = current;
-        warning.style.display = 'block';
-      } else {
-        warning.style.display = 'none';
-      }
-    }
-
-    function confirmCodeChange(form) {
-      var input    = document.getElementById('companyCodeInput');
-      var original = (input.getAttribute('data-original') || '').toUpperCase();
-      var current  = input.value.toUpperCase();
-      if (original && current && current !== original) {
-        return confirm(
-          'Warning: Changing the company code from "' + original + '" to "' + current + '" will restart employee ID numbering from 001.\n\nExisting employees keep their old IDs.\n\nAre you sure you want to change it?'
-        );
-      }
-      return true;
-    }
 
     // ── Settings page company modals ──
 
@@ -672,13 +483,3 @@
       document.body.appendChild(form);
       form.submit();
     }
-
-    function toggleFingerprint(on) { toggleAuthMethod('fingerprint', on); }
-
-    function stepDed(id, delta) {
-      const inp = document.getElementById(id);
-      let v = parseFloat(inp.value) || 0;
-      v = Math.min(100, Math.max(0, v + delta));
-      inp.value = v;
-    }
-  

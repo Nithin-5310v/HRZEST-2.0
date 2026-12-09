@@ -75,7 +75,7 @@ def _run_billing_check():
     conn.close()
 
     for row in rows:
-        (tenant_id, company_name, subdomain, db_name, payment_option,
+        (tenant_id, company_name, subdomain, db_name, _payment_option,
          billing_state, grace_ends_at, created_at, anchor_date) = row
         try:
             _check_one_tenant(tenant_id, company_name, db_name, billing_state,
@@ -249,7 +249,7 @@ def create_overdue_order():
         cur.close()
         conn.close()
         return jsonify({"ok": False, "msg": "Tenant not found."}), 404
-    tenant_id, company_name, anchor_date, created_at, subscription_status = row
+    _tenant_id, company_name, anchor_date, created_at, subscription_status = row
 
     employee_count = get_tenant_employee_count(tenant_db)
     amount_paise = calculate_price(employee_count)

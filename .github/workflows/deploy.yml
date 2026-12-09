@@ -162,7 +162,6 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: 1
-          trivyignores: .trivyignore
 
   sast:
     name: Static analysis (Bandit + Semgrep)
@@ -209,7 +208,7 @@ jobs:
 
       - name: Upload Semgrep SARIF
         if: always()
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
           sarif_file: semgrep.sarif
         continue-on-error: true
@@ -245,7 +244,7 @@ jobs:
         # extra_args, so including it here duplicates the flag; v3.95.9's
         # parser rejects that outright ("flag 'fail' cannot be repeated"),
         # which is what was actually failing this job, not a real secret.
-        uses: trufflesecurity/trufflehog@3bd2b5887eb0efb8fa18bfd1d296032924e4ffdc # v3.99.9
+        uses: trufflesecurity/trufflehog@4ef51f69ca6347aaa76a5e64a87eac9c0c909f71 # v3.100.1
         with:
           extra_args: --only-verified --exclude-paths=.github/trufflehog-exclude.txt
 
@@ -429,8 +428,9 @@ jobs:
 
       - name: Run the SOC console tests as the restricted runtime role
         # The SOC console as a hardened production host runs it: sign-in, passwords,
-        # bans across company schemas, the audit trail and the daily summary all
-        # under the runtime role, which cannot alter schema or rewrite audit rows.
+        # passkeys, bans across company schemas, the audit trail and the daily
+        # summary all under the runtime role, which cannot alter schema or rewrite
+        # audit rows.
         env:
           DB_USER: hrzest_app
           DB_PASS: app_ci_pass
@@ -441,8 +441,9 @@ jobs:
         run: >-
           python -m pytest -v --tb=short
           tests/test_soc_console.py tests/test_soc_ban_review.py tests/test_soc_password.py
-          tests/test_soc_digest.py tests/test_soc_posture_alerts.py tests/test_platform_admin_soc.py
-          tests/test_soc_loganalysis.py tests/test_soc_taxonomy.py
+          tests/test_soc_passkeys.py tests/test_soc_digest.py tests/test_soc_posture_alerts.py tests/test_platform_admin_soc.py
+          tests/test_soc_loganalysis.py tests/test_soc_taxonomy.py tests/test_http_telemetry.py
+          tests/test_health_telemetry.py tests/test_soc_live_feed.py
 
   e2e-soc:
     # The SOC console in a real browser:
@@ -450,7 +451,9 @@ jobs:
     #   sign in again with it (a break locks every analyst out);
     # - tests_e2e/test_soc_console_views.py: every view at desktop and phone
     #   width, failing on a JS error, a failed /socperson call or a page wider
-    #   than the screen (none of which the API tests can see).
+    #   than the screen (none of which the API tests can see). It also adds a
+    #   passkey with Chromium's virtual authenticator and signs in with it, so
+    #   soc-passkeys.js, soc-login.js and py_webauthn's checks run together.
     # The rest of tests_e2e/ stays a manual check (see its README).
     name: Browser tests (SOC console)
     runs-on: ubuntu-latest
@@ -579,7 +582,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Build and push by digest
         id: build

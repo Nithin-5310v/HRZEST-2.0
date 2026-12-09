@@ -7,13 +7,20 @@ before_request hooks in registration order (after_request in reverse).
 """
 import datetime
 import os
+import re
 import secrets
 import utils.config as cfg
+import utils.csp as _csp
 from database import get_db_connection, get_master_db
 from extensions import app, app_log
 from flask import g as _g, session
+from jinja2.ext import Extension
 from utils.auth import HR_ROLE, MANAGER_ROLE
-from utils.helpers import coerce_datetime, get_companies_list, get_company_settings, get_overdue_onboarding_count, static_url as _static_url, tpath as _tpath
+from utils.helpers import (
+    PHOTO_MIN_PX, PHOTO_RULES_HINT, _MAX_PHOTO_SIZE_MB,
+    coerce_datetime, csp_nonce, get_companies_list, get_company_settings, get_overdue_onboarding_count,
+    static_url as _static_url, tpath as _tpath,
+)
 
 
 @app.context_processor
@@ -170,6 +177,63 @@ app.jinja_env.globals["timedelta"] = datetime.timedelta
 
 app.jinja_env.globals["tpath"] = _tpath
 app.jinja_env.globals["static_url"] = _static_url
+# The photo rules the server enforces (utils/helpers/uploads.py), so every
+# photo picker states them the same way.
+app.jinja_env.globals["photo_max_mb"] = _MAX_PHOTO_SIZE_MB
+app.jinja_env.globals["photo_min_px"] = PHOTO_MIN_PX
+app.jinja_env.globals["photo_rules_hint"] = PHOTO_RULES_HINT
+# The address every public "email us" link sends to (utils/email_utils.py):
+# pages show contact@hrzest.com, the mailto: goes here. Also used by the
+# email templates, which render on this same environment.
+from utils.email_utils import public_contact_mailto as _public_contact_mailto  # noqa: E402
+app.jinja_env.globals["contact_mailto"] = _public_contact_mailto
+
+
+def _is_administrator():
+    """True for a session role_required("admin") lets in: the company's
+    Administrator (or a custom role built on it) and the platform operator.
+    Pages HR and other roles also open use it to leave out buttons to
+    Administrator-only pages -- a button that only says "access denied" also
+    raised an ERROR security alert and counted against the user's session
+    risk (HR opening Payroll Settings from the salary report, 2026-12-02)."""
+    return (session.get("admin_role") in ("admin", "superadmin")
+            or session.get("admin_base_type") == "admin")
+
+
+app.jinja_env.globals["is_administrator"] = _is_administrator
+
+
+# A <script>/<style> tag in a template's own source, not yet carrying a nonce.
+_SOURCE_NONCE_TAG_RE = re.compile(r"<(script|style)(?![^>]*\bnonce\b)(?=[\s>])", re.IGNORECASE)
+
+
+class CspNonceExtension(Extension):
+    """Gives every <script>/<style> tag written in a template's source this
+    request's CSP nonce. preprocess() runs on the template SOURCE, before
+    compilation, so only markup we wrote gets one: anything that reaches the
+    page through a variable at render time (a DB value, a |safe string) is
+    never source and can't pick up a nonce, which is what makes the CSP a
+    real second line of defence against HTML injection. This replaced an
+    after_request pass that stamped the nonce onto every tag in the finished
+    response, injected ones included.
+
+    HTML built in Python rather than Jinja adds it itself with
+    utils.helpers.csp_nonce_attr()."""
+
+    def preprocess(self, source, name, filename=None):
+        # name is None for render_template_string(); otherwise HTML templates only.
+        if name is not None and not name.endswith((".html", ".htm")):
+            return source
+        return _SOURCE_NONCE_TAG_RE.sub(r'<\1 nonce="{{ csp_nonce() }}"', source)
+
+
+app.jinja_env.add_extension(CspNonceExtension)
+app.jinja_env.globals["csp_nonce"] = csp_nonce
+# style="" attributes written in template source are allowed by hash while the
+# template renders; markup that arrives through a variable is not (utils/csp.py;
+# security review 2026-11-20 -- the response used to hash every style="" in it).
+app.jinja_env.filters["csp_style_attr"] = _csp.csp_style_attr_filter
+app.jinja_env.add_extension(_csp.CspStyleAttrExtension)
 
 
 @app.context_processor
@@ -193,6 +257,19 @@ def inject_companies_context():
         }
     except Exception:
         return {"all_companies": [], "active_company": None}
+
+
+@app.context_processor
+def inject_pending_overtime():
+    """Badge count for the OT & Comp-off menu item (templates/admin_base.html),
+    through get_pending_overtime_count()'s short cache."""
+    if not session.get("admin_logged_in"):
+        return {}
+    from utils.helpers import get_pending_overtime_count
+    try:
+        return {"pending_overtime": get_pending_overtime_count()}
+    except Exception:
+        return {"pending_overtime": 0}
 
 
 @app.context_processor

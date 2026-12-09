@@ -39,11 +39,13 @@ class TestMandatoryMfaGate:
         assert resp.status_code == 200
         assert b"Two-Factor Authentication Required" in resp.data
 
-    def test_setup_and_enable_endpoints_stay_reachable_before_enrollment(self, client, seed_admin, mandatory_mfa_enabled):
+    def test_setup_and_enable_endpoints_stay_reachable_before_enrollment(self, client, seed_admin, mandatory_mfa_enabled,
+                                                                         totp_setup):
         _admin_session(client, seed_admin["username"])
         resp = client.get("/api/settings/2fa/setup")
         assert resp.status_code == 200
-        assert resp.get_json()["ok"] is True
+        assert resp.get_json()["email_code_required"] is True
+        assert totp_setup(client)["qr_code"]  # the send and code POSTs are open too
         # reset_admin_totp_secret() (not a raw UPDATE) so this also
         # invalidates app.py's is_totp_enabled_cached() cache -- a raw SQL
         # write here would leave a stale cached "enabled" entry for
@@ -52,9 +54,9 @@ class TestMandatoryMfaGate:
         # the database actually says.
         reset_admin_totp_secret(seed_admin["username"])
 
-    def test_after_enrollment_admin_route_succeeds(self, client, seed_admin, mandatory_mfa_enabled):
+    def test_after_enrollment_admin_route_succeeds(self, client, seed_admin, mandatory_mfa_enabled, totp_setup):
         _admin_session(client, seed_admin["username"])
-        setup = client.get("/api/settings/2fa/setup").get_json()
+        setup = totp_setup(client)
         code = pyotp.TOTP(setup["secret"]).now()
         enable_resp = client.post("/api/settings/2fa/enable", json={"code": code})
         assert enable_resp.get_json()["ok"] is True

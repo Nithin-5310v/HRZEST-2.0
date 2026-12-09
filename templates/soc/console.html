@@ -26,6 +26,7 @@
         <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
         <button type="submit" class="btn ghost small" id="logoutBtn">Sign out</button>
       </form>
+      <button type="button" class="btn ghost small" id="passkeysBtn" title="Sign in with this device instead of the emailed code and password">Passkeys</button>
       <form method="post" action="/socperson/logout/everywhere">
         <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
         <button type="submit" class="btn ghost small" id="logoutAllBtn" title="Also ends this account's sessions in every other browser">Sign out everywhere</button>
@@ -40,6 +41,9 @@
       </button>
       <h1 id="title">Overview</h1>
       <div class="threat" id="threat" role="status" aria-live="polite"></div>
+      <a class="threat engine" id="engineTag" href="#/detections" role="status" aria-live="polite"></a>
+      <a class="threat engine" id="slaTag" href="#/responsetimes" role="status" aria-live="polite"></a>
+      <a class="threat engine" id="certinTag" href="#/cases?status=certin" role="status" aria-live="polite"></a>
       <div class="spacer"></div>
       <span class="live" id="liveTag" role="status" aria-live="off"><span class="dot" aria-hidden="true"></span><span id="liveText">Connecting…</span></span>
       <label class="sr" for="windowSel">Time window</label>
@@ -71,5 +75,13 @@
   <script src="/socperson/assets/soc-views.js"></script>
   <script src="/socperson/assets/soc-analysis.js"></script>
   <script src="/socperson/assets/soc-banreview.js"></script>
+  <script src="/socperson/assets/soc-traffic.js"></script>
+  <script src="/socperson/assets/soc-health.js"></script>
+  <script src="/socperson/assets/soc-firewall.js"></script>
+  <script src="/socperson/assets/soc-watchlist.js"></script>
+  <script src="/socperson/assets/soc-suppressions.js"></script>
+  <script src="/socperson/assets/soc-response.js"></script>
+  <script src="/socperson/assets/soc-certin.js"></script>
+  <script src="/socperson/assets/soc-passkeys.js"></script>
 </body>
 </html>

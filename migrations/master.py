@@ -200,6 +200,12 @@ def _init_master_db_impl():
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
+        # Moved by scripts/seed_platform_admin.py --reset. Each console
+        # session remembers the value it signed in under, and
+        # _platform_admin_required ends it once this moves, so a reset
+        # also signs out whoever held the old password. NULL until the
+        # first reset, which matches sessions made before this column.
+        cur.execute("ALTER TABLE platform_admins ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMP DEFAULT NULL")
         # Internal messaging between the platform operator and a company's
         # own admin/HR staff (blueprints/platform_admin.py's per-tenant chat
         # panel, and admin_base.html's company-side widget). Lives here, not
@@ -515,7 +521,7 @@ def _init_master_db_impl():
         # auto-debit charge -- written by the Razorpay webhook
         # (subscription.charged / payment.failed) in real mode, or by the
         # simulated monthly cron in demo mode. Visible to the tenant
-        # (templates/seat_checkout.html billing history) and to the
+        # (Settings -> Billing history, templates/settings/_fin_billing.html) and to the
         # Platform Admin dashboard (recurring-billing feed).
         cur.execute("""
             CREATE TABLE IF NOT EXISTS monthly_invoices (
@@ -769,7 +775,10 @@ def _init_master_auth_hardening():
       (utils/login_otp.py), purged of expired rows on every boot.
     - tenant_applications.pending_subscription_id: the one Razorpay
       subscription a trial applicant's confirm step may complete
-      (blueprints/org.py)."""
+      (blueprints/org.py).
+    - login_attempts: the platform console's failed sign-ins and lockouts
+      (blueprints/platform_admin/auth.py), the same table every company
+      schema has for its own."""
     from utils.login_otp import CREATE_TABLE_SQL, CREATE_INDEX_SQL, PURGE_EXPIRED_SQL
     try:
         db = get_master_db()
@@ -780,6 +789,17 @@ def _init_master_auth_hardening():
         cur.execute(
             "ALTER TABLE tenant_applications ADD COLUMN IF NOT EXISTS pending_subscription_id VARCHAR(64) DEFAULT NULL"
         )
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS login_attempts (
+                id SERIAL PRIMARY KEY,
+                identifier VARCHAR(150) NOT NULL,
+                attempt_type VARCHAR(20) DEFAULT 'admin',
+                failed_count INT DEFAULT 0,
+                last_attempt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                locked_until TIMESTAMP DEFAULT NULL,
+                UNIQUE (identifier, attempt_type)
+            )
+        """)
         db.commit()
         cur.close()
         db.close()
@@ -802,3 +822,19 @@ def _init_master_soc_tables():
         db.close()
     except Exception as _e:
         app_log.warning("init_master_db SOC tables failed: %s", _e, exc_info=True)
+    _init_master_telemetry_tables()
+
+
+def _init_master_telemetry_tables():
+    """Request telemetry tables (migrations/telemetry_tables.py), in their own
+    try block: the app must still boot without them."""
+    from migrations.telemetry_tables import ensure_telemetry_tables
+    try:
+        db = get_master_db()
+        cur = db.cursor()
+        ensure_telemetry_tables(cur)
+        db.commit()
+        cur.close()
+        db.close()
+    except Exception as _e:
+        app_log.warning("init_master_db telemetry tables failed: %s", _e, exc_info=True)

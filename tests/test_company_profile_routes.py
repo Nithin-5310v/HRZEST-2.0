@@ -25,6 +25,13 @@ from utils.helpers import invalidate_settings_cache
 TENANT_SCHEMA = os.environ["DB_NAME"]  # the suite's default tenant schema (see conftest)
 
 
+def _photo_png():
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (240, 240), (200, 180, 160)).save(buf, "PNG")
+    return buf.getvalue()
+
+
 def _admin_session(client, username, role="admin"):
     with client.session_transaction() as sess:
         sess["admin_logged_in"] = True
@@ -400,6 +407,9 @@ class TestOrganizationProfileForm:
     PNG = base64.b64decode(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
     )
+    # The admin's own photo: a real 240 x 240 image (photos of people must be
+    # at least 200 x 200 pixels; logos may be tiny like PNG above).
+    PHOTO = _photo_png()
 
     @pytest.fixture
     def org_admin(self, client, db_engine):
@@ -410,9 +420,10 @@ class TestOrganizationProfileForm:
         cur.execute("SELECT logo_url, company_code, address FROM company_settings")
         before, before_code, before_address = cur.fetchone()
         cur.execute(
-            "INSERT INTO admin_users (username, password, role, display_name) "
-            "VALUES ('org_admin', 'x', 'admin', NULL) "
-            "ON CONFLICT (username) DO UPDATE SET role='admin', display_name=NULL"
+            # Already the form's email: changing it needs a password (own tests below).
+            "INSERT INTO admin_users (username, password, role, display_name, email) "
+            "VALUES ('org_admin', 'x', 'admin', NULL, 'asha@example.com') "
+            "ON CONFLICT (username) DO UPDATE SET role='admin', display_name=NULL, email='asha@example.com'"
         )
         cur.execute("UPDATE company_settings SET logo_url=NULL, company_code='OLD'")
         db_engine.commit()
@@ -438,7 +449,7 @@ class TestOrganizationProfileForm:
         if logo:
             data["logo"] = (io.BytesIO(self.PNG), "logo.png")
         if photo:
-            data["photo"] = (io.BytesIO(self.PNG), "me.png")
+            data["photo"] = (io.BytesIO(self.PHOTO), "me.png")
         return client.post("/profile/details", data=data, content_type="multipart/form-data")
 
     def _state(self, cur):
@@ -446,6 +457,29 @@ class TestOrganizationProfileForm:
         name = cur.fetchone()[0]
         cur.execute("SELECT logo_url FROM company_settings")
         return name, cur.fetchone()[0]
+
+    def test_changing_your_work_email_needs_your_password_and_tells_the_old_address(self, client, org_admin,
+                                                                                    monkeypatch):
+        """The work email is where sign-in codes and password resets go
+        (utils/account_email.py): the Organization form changes it only with the
+        password, and nothing else on the form is saved without it."""
+        from utils import email_utils
+        from utils.auth import generate_password_hash
+        sent = []
+        monkeypatch.setattr(email_utils, "get_email_config", lambda: {"host": "smtp.test"})
+        monkeypatch.setattr(email_utils, "send_email_async", lambda to, subject, body, cfg: sent.append(to))
+        org_admin.execute("UPDATE admin_users SET password=%s WHERE username='org_admin'",
+                          (generate_password_hash("Org#Pass2026x"),))
+        self._post(client, email="someone.else@evil.example")
+        org_admin.execute("SELECT email, display_name FROM admin_users WHERE username='org_admin'")
+        assert org_admin.fetchone() == ("asha@example.com", None)            # nothing saved
+        self._post(client, email="someone.else@evil.example", current_password="wrong-password")
+        org_admin.execute("SELECT email FROM admin_users WHERE username='org_admin'")
+        assert org_admin.fetchone()[0] == "asha@example.com" and sent == []
+        self._post(client, email="asha.new@example.com", current_password="Org#Pass2026x")
+        org_admin.execute("SELECT email, display_name FROM admin_users WHERE username='org_admin'")
+        assert org_admin.fetchone() == ("asha.new@example.com", "Asha Rao")
+        assert sent == ["asha@example.com"]
 
     def test_saves_all_three_and_shows_them(self, client, org_admin):
         self._post(client, name="  Asha   Rao ")
@@ -516,6 +550,7 @@ class TestOrganizationProfileForm:
 
 class TestNewCompanyGate:
     PNG = TestOrganizationProfileForm.PNG
+    PHOTO = TestOrganizationProfileForm.PHOTO
 
     @pytest.fixture
     def pending_admin(self, client, db_engine, monkeypatch):
@@ -526,9 +561,10 @@ class TestNewCompanyGate:
         cur.execute("SELECT logo_url, company_code, address FROM company_settings")
         before = cur.fetchone()
         cur.execute(
-            "INSERT INTO admin_users (username, password, role, display_name) "
-            "VALUES ('gate_admin', 'x', 'admin', NULL) "
-            "ON CONFLICT (username) DO UPDATE SET role='admin', display_name=NULL"
+            # Already the form's email: changing it needs a password (own tests below).
+            "INSERT INTO admin_users (username, password, role, display_name, email) "
+            "VALUES ('gate_admin', 'x', 'admin', NULL, 'asha@example.com') "
+            "ON CONFLICT (username) DO UPDATE SET role='admin', display_name=NULL, email='asha@example.com'"
         )
         cur.execute("UPDATE company_settings SET org_profile_pending=1, logo_url=NULL")
         db_engine.commit()
@@ -549,7 +585,7 @@ class TestNewCompanyGate:
     def _save(self, client):
         return client.post("/profile/details", data={
             **FORM_FIELDS, "company_code": "GATE1", "display_name": "Asha Rao",
-            "logo": (io.BytesIO(self.PNG), "logo.png"), "photo": (io.BytesIO(self.PNG), "me.png"),
+            "logo": (io.BytesIO(self.PNG), "logo.png"), "photo": (io.BytesIO(self.PHOTO), "me.png"),
         }, content_type="multipart/form-data")
 
     def test_dashboard_pages_go_to_the_organization_page(self, client, pending_admin):

@@ -64,12 +64,31 @@ foreach ($log in 'server.out.log', 'server.err.log') {
   if (Test-Path "$logs\$log") { Move-Item "$logs\$log" "$logs\$log.previous" -Force }
 }
 
-# Started through WMI, not Start-Process: the server must outlive the
+# Started by Task Scheduler, not Start-Process: the server must outlive the
 # Jenkins build that deploys it (Jenkins kills what a build leaves behind)
 # and must not inherit the build's output handles, which would keep the
-# build's log stream open. A WMI-created process is fully independent.
-$command = "cmd.exe /d /c `"set PYTHONUTF8=1&& `"$python`" run_dev.py 1>`"$logs\server.out.log`" 2>`"$logs\server.err.log`"`""
-$result = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $command; CurrentDirectory = $app }
-if ($result.ReturnValue -ne 0) { throw "Could not start the development copy (Win32_Process.Create returned $($result.ReturnValue))." }
-Set-Content $pidFile $result.ProcessId -NoNewline
-Write-Host "Started the development copy on port $port (PID $($result.ProcessId)); logs in $logs"
+# build's log stream open. A task's process belongs to neither.
+# It used to be started through WMI (Win32_Process.Create), but on this PC
+# a WMI-started server was killed silently 5-240 s after starting, from
+# 2026-12-03 on (log ending in "^C" or nothing; the same command by hand or
+# as a task stays up; the antivirus is the likely cause).
+# conhost --headless gives cmd.exe a console without a window. No time
+# limit: the copy runs until the next deploy stops it.
+$taskName = 'HRZEST development copy'
+Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+$cmdArgs = "/d /c `"set PYTHONUTF8=1&& `"$python`" run_dev.py 1>`"$logs\server.out.log`" 2>`"$logs\server.err.log`"`""
+$action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\conhost.exe" -Argument "--headless cmd.exe $cmdArgs" -WorkingDirectory $app
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
+Register-ScheduledTask -TaskName $taskName -Action $action -Settings $settings -Description 'Runs the HRZEST development copy (ci/jenkins/start_dev_server.ps1).' -Force | Out-Null
+Start-ScheduledTask -TaskName $taskName
+# The pid file names the cmd.exe, as before: stopping its tree stops the server.
+$wrapper = $null
+for ($i = 0; $i -lt 40 -and -not $wrapper; $i++) {
+  Start-Sleep -Milliseconds 250
+  $wrapper = Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" |
+    Where-Object { $_.CommandLine -like '*run_dev.py*' -and $_.CommandLine -like "*$logs\server.out.log*" } |
+    Sort-Object CreationDate -Descending | Select-Object -First 1
+}
+if (-not $wrapper) { throw "Could not start the development copy (the scheduled task '$taskName' started no server)." }
+Set-Content $pidFile $wrapper.ProcessId -NoNewline
+Write-Host "Started the development copy on port $port (PID $($wrapper.ProcessId)); logs in $logs"

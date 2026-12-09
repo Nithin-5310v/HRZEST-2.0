@@ -37,6 +37,7 @@ import SaasFilterSheet from "../../components/common/SaasFilterSheet";
 import { localISODate } from "../../utils/dates";
 import { reportError } from "../../utils/crashReporting";
 
+import { checkPickedPhoto } from "../../utils/photoRules";
 export default function EmployeesScreen({ navigation }) {
   const { colors } = useTheme();
   const styles = React.useMemo(() => makeStyles(colors), [colors]);
@@ -151,9 +152,15 @@ export default function EmployeesScreen({ navigation }) {
         quality: 0.8,
       });
       if (!result.canceled && result.assets && result.assets.length > 0) {
+        // Too large or too small: say so now, with its size, not after uploading.
+        const problem = checkPickedPhoto(result.assets[0]);
+        if (problem) {
+          Alert.alert(problem.title, problem.message);
+          return;
+        }
         setNewEmpPhoto(result.assets[0].uri);
       }
-    } catch (e) {
+    } catch {
       Alert.alert("Error", "Could not pick photo.");
     }
   };
@@ -175,9 +182,15 @@ export default function EmployeesScreen({ navigation }) {
         quality: 0.8,
       });
       if (!result.canceled && result.assets && result.assets.length > 0) {
+        // Too large or too small: say so now, with its size, not after uploading.
+        const problem = checkPickedPhoto(result.assets[0]);
+        if (problem) {
+          Alert.alert(problem.title, problem.message);
+          return;
+        }
         setNewEmpPhoto(result.assets[0].uri);
       }
-    } catch (e) {
+    } catch {
       Alert.alert("Error", "Could not capture photo.");
     }
   };
@@ -215,7 +228,7 @@ export default function EmployeesScreen({ navigation }) {
       // The server's list is the only source: a phone-side copy kept
       // employees deleted on the website and miscounted the staff.
       setEmployees(formattedList);
-    } catch (e) {
+    } catch {
       // Offline or a server error: keep the list already on screen.
     } finally {
       setLoading(false);
@@ -227,7 +240,7 @@ export default function EmployeesScreen({ navigation }) {
     try {
       const res = await fetchBillingStatus();
       if (res?.data?.ok) setBillingStatus(res.data);
-    } catch (e) {
+    } catch {
       // Non-critical -- the banner just doesn't render without it.
     }
   };
@@ -308,7 +321,10 @@ export default function EmployeesScreen({ navigation }) {
           type: "image/jpeg",
         });
         const up = await uploadPhotoForEmployee(empIdTrim, formData).catch((e) => e?.response || null);
-        if (!up?.data?.ok) photoFailed = up?.data?.msg || "The photo couldn't be uploaded.";
+        if (!up?.data?.ok) {
+          photoFailed = up?.data?.msg ||
+            "Photo not uploaded: couldn't reach the server. Check your connection and try again.";
+        }
       } catch (e) {
         photoFailed = "The photo couldn't be uploaded.";
         reportError(e, { where: "EmployeesScreen.addPhoto" });
@@ -990,7 +1006,7 @@ export default function EmployeesScreen({ navigation }) {
                 <Text style={{ fontSize: 11, fontWeight: "700", color: "#475467", marginTop: 10 }}>INITIAL PASSWORD</Text>
                 <TextInput
                   style={{ backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: 10, marginTop: 4 }}
-                  placeholder="At least 8 characters"
+                  placeholder="At least 12 characters"
                   placeholderTextColor={colors.textLight}
                   value={newEmpPassword}
                   onChangeText={setNewEmpPassword}

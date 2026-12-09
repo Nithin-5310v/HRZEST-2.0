@@ -19,8 +19,8 @@ import { useTheme } from "../../store/ThemeContext";
 import { fetchBillingStatus, getWebSessionLink } from "../../api/client";
 
 // Same data/limits the web app shows on templates/employees.html (the
-// seat-usage banner) and templates/seat_checkout.html (Seats & Billing
-// page) -- this screen is the mobile read of the same
+// seat-usage banner) and templates/settings/_fin_billing.html (Settings
+// -> Billing) -- this screen is the mobile read of the same
 // company_settings.paid_employee_slots / auto_debit_mandates /
 // monthly_invoices rows, via GET /api/billing_status. Buying seats or
 // enabling auto-debit needs Razorpay Checkout, which isn't embedded
@@ -42,7 +42,7 @@ export default function SeatsBillingScreen() {
       if (res?.data?.ok) {
         setStatus(res.data);
       }
-    } catch (e) {
+    } catch {
       // Fail quiet -- same posture as other admin screens' background
       // refreshes; the last-known state (or the empty state) stays visible.
     } finally {
@@ -69,7 +69,7 @@ export default function SeatsBillingScreen() {
       } else {
         Alert.alert("Could not open", res?.data?.msg || "Please try again.");
       }
-    } catch (e) {
+    } catch {
       Alert.alert("Network error", "Could not reach the server. Please try again.");
     } finally {
       setWebviewLoading(false);
@@ -244,7 +244,7 @@ export default function SeatsBillingScreen() {
             </TouchableOpacity>
           </View>
           {webviewSource && (
-            <WebView source={webviewSource} startInLoadingState renderLoading={() => (
+            <WebView source={webviewSource} incognito startInLoadingState renderLoading={() => (
               <View style={styles.centerFill}>
                 <ActivityIndicator size="large" color={colors.primary} />
               </View>

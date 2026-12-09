@@ -7,6 +7,8 @@ from flask import flash, jsonify, redirect, render_template, request, session
 from utils.attendance_utils import _td_to_time
 from utils.auth import HR_ROLE, admin_required, api_required, require_access
 from utils.dlp import has_pii_clearance, mask_tail
+from utils.data_cache import data_cache
+from utils.document_expiry import expiry_status
 from utils.helpers import (
     _db,
     amount,
@@ -14,6 +16,7 @@ from utils.helpers import (
     decrypt_pii_date,
     get_company_settings,
     get_pending_counts,
+    company_today,
     hr_scope_denied as _hr_scope_denied,
     tpath,
 )
@@ -89,7 +92,7 @@ def view_employees():
     resigned_set = {r[0] for r in cursor.fetchall()}
     cursor.execute(
         "SELECT DISTINCT employee_id FROM leave_requests "
-        "WHERE status='Approved' AND leave_date=CURRENT_DATE"
+        "WHERE status='Approved' AND leave_date=%s", (company_today(),)
     )
     on_leave_set = {r[0] for r in cursor.fetchall()}
 
@@ -194,10 +197,10 @@ def view_employees():
         cursor.execute(f"""
             SELECT
               SUM(CASE WHEN status != 'Completed' THEN 1 ELSE 0 END),
-              SUM(CASE WHEN status != 'Completed' AND due_date < CURRENT_DATE THEN 1 ELSE 0 END)
+              SUM(CASE WHEN status != 'Completed' AND due_date < %s THEN 1 ELSE 0 END)
             FROM employee_onboarding
             WHERE 1=1 {_ob_filter}
-        """, _ob_params)  # nosec B608 -- _ob_filter is a hardcoded literal chosen by is_hr_scoped, never user input
+        """, (company_today(), *_ob_params))  # nosec B608 -- _ob_filter is a hardcoded literal chosen by is_hr_scoped, never user input
         _ob = cursor.fetchone()
         ob_active = int(_ob[0] or 0)
         ob_overdue = int(_ob[1] or 0)
@@ -243,9 +246,10 @@ def view_employees():
 
 @employees_bp.route("/api/departments", methods=["GET"])
 @api_required
+@data_cache("employees")
 def api_departments():
     """API endpoint to fetch real departments and headcounts from database."""
-    with _db() as (cursor, conn):
+    with _db() as (cursor, _conn):
         cursor.execute("""
             SELECT department, COUNT(*) AS count
             FROM employees
@@ -265,6 +269,7 @@ def api_departments():
 
 @employees_bp.route("/employee_detail/<emp_id>")
 @admin_required
+@require_access("employees")
 def employee_detail(emp_id):
     if _hr_scope_denied(emp_id):
         return "Employee not found", 404
@@ -348,7 +353,7 @@ def employee_detail(emp_id):
     cursor.execute("SELECT COUNT(*) FROM resignation_requests WHERE employee_id=%s AND status='Accepted'", (emp_id,))
     is_resigned = cursor.fetchone()[0] > 0
     cursor.execute(
-        "SELECT COUNT(*) FROM leave_requests WHERE employee_id=%s AND status='Approved' AND leave_date=CURRENT_DATE", (emp_id,))
+        "SELECT COUNT(*) FROM leave_requests WHERE employee_id=%s AND status='Approved' AND leave_date=%s", (emp_id, company_today()))
     is_on_leave = cursor.fetchone()[0] > 0
 
     if is_resigned:
@@ -405,11 +410,12 @@ def employee_detail(emp_id):
     # which are the separate verification-document workflow below (kept
     # out of this general list so the same row never shows twice).
     cursor.execute(
-        "SELECT id, doc_type, original_name, uploaded_by, uploaded_at FROM employee_documents "
+        "SELECT id, doc_type, original_name, uploaded_by, uploaded_at, expiry_date FROM employee_documents "
         "WHERE employee_id=%s AND doc_kind IS NULL ORDER BY uploaded_at DESC",
         (emp_id,)
     )
-    emp_docs = cursor.fetchall()
+    # + (expiry status, days left) for the list's badge (utils/document_expiry.py)
+    emp_docs = [(*row, *expiry_status(row[5])) for row in cursor.fetchall()]
 
     # Employee verification documents (Company Onboarding -> Trial ->
     # Document Verification -> Subscription Activation, blueprints/

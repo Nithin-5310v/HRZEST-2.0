@@ -47,19 +47,21 @@
         display: inline-block; background: var(--bg-secondary); color: var(--text-main);
         padding: 3px 9px; border-radius: 6px; font-size: 13px; margin-bottom: 18px; border: 1px solid var(--border-color);
       }
-      input#mfa-code {
+      input.mfa-code {
         width: 100%; padding: 12px; text-align: center; letter-spacing: 5px;
         font-size: 20px; font-weight: 700; background: var(--bg-secondary); border: 1px solid var(--border-color);
         border-radius: var(--radius-sm); color: var(--text-main); outline: none; margin-bottom: 16px; transition: var(--transition-fast);
       }
-      input#mfa-code:focus { border-color: var(--accent-cyan); background: var(--bg-card); box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.12); }
-      button#mfa-submit {
+      input.mfa-code:focus { border-color: var(--accent-cyan); background: var(--bg-card); box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.12); }
+      button.mfa-submit {
         width: 100%; padding: 14px; border: none; border-radius: var(--radius-sm);
         background: var(--gradient-brand); color: #fff; font-size: 16px; font-weight: 700; cursor: pointer;
         transition: var(--transition-fast); box-shadow: var(--shadow-md);
       }
-      button#mfa-submit:hover { box-shadow: var(--shadow-lg); transform: translateY(-1px); }
+      button.mfa-submit:hover { box-shadow: var(--shadow-lg); transform: translateY(-1px); }
       #mfa-err { margin-top: 12px; font-size: 14px; color: var(--accent-rose); display: none; }
+      .mfa-step-err { margin-top: 12px; font-size: 14px; color: var(--accent-rose); }
+      .mfa-resend { display: inline-block; margin-top: 14px; font-size: 12px; color: var(--text-subtle); }
       .logout-form { margin: 18px 0 0; }
       .logout-link { display: inline-block; font-size: 12px; color: var(--text-subtle); text-decoration: none;
                      background: none; border: none; padding: 0; font-family: inherit; cursor: pointer; }
@@ -76,40 +78,57 @@
     <div class="card">
       <div class="icon"><i class="ti ti-shield-lock"></i></div>
       <h1>Two-Factor Authentication Required</h1>
-      <p>Administrative accounts must enroll an authenticator app before continuing.
-         Scan the code below, then enter the 6-digit code it shows.</p>
-      <img id="mfa-qr" alt="2FA QR code" />
-      <div>Can't scan? Enter manually: <code id="mfa-secret"></code></div>
-      <input type="text" id="mfa-code" inputmode="numeric" pattern="[0-9]*" maxlength="6"
-             placeholder="000000" autocomplete="one-time-code" />
-      <button id="mfa-submit" type="button">Confirm &amp; Continue</button>
-      <div id="mfa-err">Invalid code — please try again.</div>
+      <p>Administrative accounts must enroll an authenticator app before continuing.</p>
+      {# Step 1: the code emailed to the account (static/js/totp-setup.js) --
+         the QR is only shown to someone who can read the account's mailbox. #}
+      <div id="mfa-emailcode" hidden>
+        <div data-totp-email="before" hidden>
+          <p>To start, we'll email a 6-digit code to <b data-totp-email="sent-to"></b>.</p>
+          <button class="mfa-submit" type="button" data-totp-email="send">Email me a code</button>
+        </div>
+        <div data-totp-email="after" hidden>
+          <p>First, enter the 6-digit code we emailed to <b data-totp-email="sent-to"></b>.</p>
+          <input type="text" class="mfa-code" data-totp-email="code" inputmode="numeric" pattern="[0-9]*" maxlength="6"
+                 placeholder="000000" autocomplete="one-time-code" />
+          <button class="mfa-submit" type="button" data-totp-email="submit">Continue</button>
+          <a href="#" class="mfa-resend" data-totp-email="resend">Send a new code</a>
+        </div>
+        <div class="mfa-step-err" data-totp-email="err" hidden></div>
+      </div>
+      {# Step 2: scan the QR and confirm with a code from the app #}
+      <div id="mfa-qr-step" hidden>
+        <p>Scan the code below, then enter the 6-digit code it shows.</p>
+        <img id="mfa-qr" alt="2FA QR code" />
+        <div>Can't scan? Enter manually: <code id="mfa-secret"></code></div>
+        <input type="text" id="mfa-code" class="mfa-code" inputmode="numeric" pattern="[0-9]*" maxlength="6"
+               placeholder="000000" autocomplete="one-time-code" />
+        <button id="mfa-submit" class="mfa-submit" type="button">Confirm &amp; Continue</button>
+        <div id="mfa-err">Invalid code — please try again.</div>
+      </div>
       <form action="{{ tpath('/logout') }}" method="POST" class="logout-form">
         <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}" />
         <button type="submit" class="logout-link">Log out instead</button>
       </form>
     </div>
 
+    <script src="{{ static_url('js/totp-setup.js') }}"></script>
     <script>
       var qrEl     = document.getElementById('mfa-qr');
       var secretEl = document.getElementById('mfa-secret');
       var codeEl   = document.getElementById('mfa-code');
       var errEl    = document.getElementById('mfa-err');
 
-      fetch('/api/settings/2fa/setup')
-        .then(function(r) { return r.json(); })
-        .then(function(d) {
-          if (d.ok && d.already_enabled) {
-            // Enrolled in another tab/session already — nothing left to do here.
-            window.location.href = '/admin';
-            return;
-          }
-          if (d.ok) {
-            qrEl.src = d.qr_code;
-            secretEl.textContent = d.secret;
-          }
-        })
-        .catch(function() {});
+      hzTotpSetup('/api/settings/2fa/setup', document.getElementById('mfa-emailcode'), function(d) {
+        if (d.already_enabled) {
+          // Enrolled in another tab/session already — nothing left to do here.
+          window.location.href = '/admin';
+          return;
+        }
+        qrEl.src = d.qr_code;
+        secretEl.textContent = d.secret;
+        document.getElementById('mfa-qr-step').hidden = false;
+        codeEl.focus();
+      }, { send: true });  // this page is only for linking one, so the code goes at once
 
       window.mfaSubmit = function() {
         var code = codeEl.value.trim();

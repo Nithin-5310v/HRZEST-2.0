@@ -13,7 +13,6 @@ see the "Register blueprints" section below for the full list. app.py now
 holds only shared setup: init_db, error handlers, before/after_request
 hooks, and template filters.
 """
-import os
 import sys
 
 # ── Encoding fix for Windows ──────────────────────────────────────────────────
@@ -116,7 +115,7 @@ def _scheduled_job(job_id, fn):
 try:
     from apscheduler.schedulers.background import BackgroundScheduler
 except ImportError:
-    app_log.warning("APScheduler not installed -- all 7 nightly scheduled jobs disabled. Run: pip install apscheduler")
+    app_log.warning("APScheduler not installed -- all scheduled jobs disabled. Run: pip install apscheduler")
 else:
     try:
         from blueprints.daily_report import generate_and_send_daily_report
@@ -125,10 +124,15 @@ else:
         from blueprints.disbursement import prepare_pending_disbursements
         from blueprints.trial_billing import check_trial_expirations, check_trial_ending_soon
         from utils.billing_notices import send_renewal_reminders
-        from utils.detections import run_detections
+        from utils.detections import interval_minutes as detections_interval, run_detections
         from utils.privacy_jobs import run_retention_purge
+        from utils.workday import run_auto_logout
         from utils.audit_jobs import emit_anchors, run_full_verification
+        from utils.event_retention import run_scheduled as run_security_events_retention
+        from utils.firewall_events import purge_old_events as purge_firewall_events
         from utils.soc_digest import JOB_ID as _SOC_DIGEST_JOB, digest_hour, send_daily_digest
+        from utils.http_telemetry import purge_old as purge_http_telemetry
+        from utils.health_telemetry import purge_old as purge_health_snapshots, take_snapshot as take_health_snapshot
     except ImportError as _job_import_err:
         # Deliberately NOT the same except block as "apscheduler missing"
         # above -- that used to be one try/except ImportError covering
@@ -216,8 +220,19 @@ else:
             _scheduler.add_job(
                 func=_scheduled_job("security_detections", run_detections),
                 trigger="cron",
-                minute=f"*/{int(_os.environ.get('DETECTIONS_INTERVAL_MINUTES', '5'))}",
+                minute=f"*/{detections_interval()}",
                 id="security_detections",
+                replace_existing=True,
+                max_instances=1,
+                coalesce=True,
+            )
+            # Automatic check-out 15 minutes after an employee's working day
+            # (or approved overtime) ends, saving that end (utils/workday.py).
+            _scheduler.add_job(
+                func=_scheduled_job("auto_logout", run_auto_logout),
+                trigger="cron",
+                minute=f"*/{int(_os.environ.get('AUTO_LOGOUT_INTERVAL_MINUTES', '5'))}",
+                id="auto_logout",
                 replace_existing=True,
                 max_instances=1,
                 coalesce=True,
@@ -231,6 +246,16 @@ else:
                 replace_existing=True,
                 max_instances=1,
                 coalesce=True,
+            )
+            # Old security_events months: archived, checked, then removed
+            # (utils/event_retention.py). Off until SECURITY_EVENTS_RETENTION_DAYS and
+            # SECURITY_EVENTS_ARCHIVE_DIR are set; before the 03:45 chain verification.
+            _scheduler.add_job(
+                func=_scheduled_job("security_events_retention", run_security_events_retention),
+                trigger="cron",
+                hour=3, minute=15,
+                id="security_events_retention",
+                replace_existing=True,
             )
             _scheduler.add_job(
                 func=_scheduled_job("audit_chain_verify", run_full_verification),
@@ -246,6 +271,41 @@ else:
                 trigger="cron",
                 hour=3, minute=30,
                 id="privacy_retention_purge",
+                replace_existing=True,
+            )
+            # Request telemetry older than HTTP_TELEMETRY_RETENTION_DAYS (utils/http_telemetry.py).
+            _scheduler.add_job(
+                func=_scheduled_job("http_telemetry_purge", purge_http_telemetry),
+                trigger="cron",
+                hour=3, minute=40,
+                id="http_telemetry_purge",
+                replace_existing=True,
+            )
+            # Server / database / app-service readings for the SOC console's Health
+            # view (utils/health_telemetry.py): every minute, one worker per minute.
+            _scheduler.add_job(
+                func=_scheduled_job("health_snapshot", take_health_snapshot),
+                trigger="cron",
+                minute="*",
+                id="health_snapshot",
+                replace_existing=True,
+                max_instances=1,
+                coalesce=True,
+            )
+            _scheduler.add_job(
+                func=_scheduled_job("health_snapshot_purge", purge_health_snapshots),
+                trigger="cron",
+                hour=3, minute=50,
+                id="health_snapshot_purge",
+                replace_existing=True,
+            )
+            # Firewall decisions older than FIREWALL_EVENT_RETENTION_DAYS (90)
+            # from att_master.firewall_events (utils/firewall_events.py).
+            _scheduler.add_job(
+                func=_scheduled_job("firewall_events_purge", purge_firewall_events),
+                trigger="cron",
+                hour=3, minute=55,
+                id="firewall_events_purge",
                 replace_existing=True,
             )
             # SOC daily summary email to SOC_LOGIN_EMAILS (utils/soc_digest.py);

@@ -3,115 +3,32 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Verify Your Identity</title>
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Verify your sign-in code</title>
     <link rel="icon" type="image/svg+xml" href="{{ static_url('favicon.svg') }}" />
     <link rel="stylesheet" href="{{ static_url('tabler-icons.min.css') }}" />
     <link rel="stylesheet" href="{{ static_url('shared.min.css') }}" />
     <link rel="stylesheet" href="{{ static_url('landing_v2.css') }}" />
     <link rel="stylesheet" href="{{ static_url('auth_split.css') }}" />
-    <style>
-      /* Same design system as templates/admin_login.html -- see that file's
-         comment. Locked to light theme. */
-      * { margin: 0; padding: 0; box-sizing: border-box; font-family: var(--font-body); }
-      html, body { min-height: 100vh; color: var(--text-main); }
-      body {
-        background: linear-gradient(160deg, #FDF3E3 0%, #F7ECF7 28%, #EAF0FC 56%, var(--bg-secondary) 100%);
-        background-attachment: fixed;
-        display: flex; align-items: center; justify-content: center;
-        padding: 24px;
-      }
-      .card {
-        width: 100%; max-width: 420px;
-        background: var(--bg-card);
-        border: 1px solid var(--border-color); border-radius: var(--radius-lg);
-        padding: 40px 36px 32px;
-        box-shadow: var(--shadow-lg);
-        position: relative; overflow: hidden;
-      }
-      .card::before {
-        content: ''; position: absolute; top: 0; left: 0; right: 0; height: 4px;
-        background: var(--gradient-brand);
-      }
-      /* block: landing_v2.css makes .logo a flex row (its nav logo) */
-      .logo { display: block; text-align: center; margin-bottom: 20px; }
-      .logo-icon {
-        width: 60px; height: 60px; margin: 0 auto 16px;
-        background: var(--gradient-brand);
-        border-radius: var(--radius-md);
-        display: flex; align-items: center; justify-content: center;
-        font-size: 26px; color: #fff;
-        box-shadow: 0 8px 24px rgba(79, 70, 229, 0.35);
-      }
-      .logo h1 { font-family: var(--font-heading); font-size: 21px; font-weight: 800; letter-spacing: -0.4px; color: var(--text-main); margin-bottom: 6px; }
-      .logo p { font-size: 13px; color: var(--text-muted); }
-
-      .badge {
-        display: inline-block; background: rgba(79, 70, 229, 0.08); border: 1px solid var(--border-color-glow);
-        color: var(--accent-cyan); padding: 4px 12px; border-radius: var(--radius-full); font-size: 13px;
-        font-weight: 700; text-transform: uppercase; margin-bottom: 16px;
-      }
-      .otp-hint { font-size: 15px; color: var(--text-muted); margin: 6px 0 18px; }
-
-      .field-input {
-        width: 100%; padding: 14px 16px;
-        background: var(--bg-secondary); border: 1px solid var(--border-color);
-        border-radius: var(--radius-sm); color: var(--text-main); font-size: 22px; outline: none; transition: var(--transition-fast); margin-bottom: 18px;
-        text-align: center; letter-spacing: 6px; font-weight: 800;
-      }
-      .field-input:focus { border-color: var(--accent-cyan); background: var(--bg-card); box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.12); }
-
-      .btn-submit {
-        width: 100%; padding: 15px; border: none; border-radius: var(--radius-sm);
-        background: var(--gradient-brand); color: #fff; font-size: 16.5px; font-weight: 700;
-        cursor: pointer; transition: var(--transition-fast); box-shadow: var(--shadow-md);
-        display: flex; align-items: center; justify-content: center; gap: 8px;
-      }
-      .btn-submit:hover { box-shadow: var(--shadow-lg); transform: translateY(-1px); }
-
-      .alert { padding: 13px 15px; border-radius: var(--radius-sm); font-size: 15px; font-weight: 600; margin-bottom: 20px; display: flex; align-items: center; gap: 10px; }
-      .alert-error { background: rgba(225, 29, 72, 0.08); border: 1px solid rgba(225, 29, 72, 0.25); color: var(--accent-rose); }
-
-      .links { margin-top: 22px; text-align: center; font-size: 14.5px; }
-      .links a { color: var(--text-subtle); text-decoration: none; }
-      .links a:hover { color: var(--text-muted); }
-      @media (max-width: 480px) { .card { padding: 32px 24px 28px; } }
-    </style>
     {# Shared Zoho-style public theme (blue, clean light canvas), loaded last #}
-  <link rel="stylesheet" href="{{ static_url('public-theme.css') }}" />
-  {# 3D motion & depth layer (static/ui-motion.*): loaded in <head>, no defer #}
-  <link rel="stylesheet" href="{{ static_url('ui-motion.css') }}" />
-  <script src="{{ static_url('ui-motion.js') }}"></script>
-</head>
-  <body>
+    <link rel="stylesheet" href="{{ static_url('public-theme.css') }}" />
+    {# 3D motion & depth layer (static/ui-motion.*): loaded in <head>, no defer #}
+    <link rel="stylesheet" href="{{ static_url('ui-motion.css') }}" />
+    <script src="{{ static_url('ui-motion.js') }}"></script>
+    {# The glass code card (templates/_glass_otp.html) #}
+    <link rel="stylesheet" href="{{ static_url('glass-otp.css') }}" />
+    <script src="{{ static_url('glass-otp.js') }}" defer></script>
+  </head>
+  <body class="gotp-page">
     <main class="auth-split">
-    {% include "_auth_promo.html" %}
-    <div class="card">
-      <div class="logo">
-        <div class="logo-icon"><i class="ti ti-mail-check"></i></div>
-        <h1>Check Your Email</h1>
-        {% if username %}<p>Signed in as <strong>{{ username }}</strong></p>{% endif %}
-      </div>
-
-      {% if error %}
-      <div class="alert alert-error"><i class="ti ti-alert-circle"></i> {{ error }}</div>
-      {% endif %}
-
-      {% if username %}
-      <div style="text-align: center;">
-        <span class="badge">Verification code</span>
-        <p class="otp-hint">We emailed a 6-digit code to the address on file for this account. Enter it below — it expires in 5 minutes.</p>
-      </div>
-
-      <form action="{{ tpath('/mfa_verify') }}" method="POST">
-        <input class="field-input" type="text" name="otp_code" placeholder="000000" required autofocus maxlength="6" inputmode="numeric" pattern="[0-9]{6}" />
-        <button type="submit" class="btn-submit"><span>Verify &amp; Continue</span> <i class="ti ti-arrow-right"></i></button>
-      </form>
-      {% endif %}
-
-      <div class="links">
-        <a href="{{ tpath('/login') }}">← Start over</a>
-      </div>
-    </div>
+      {% include "_auth_promo.html" %}
+      {% set gotp_action = tpath('/mfa_verify') %}
+      {% set gotp_resend = tpath('/mfa_resend') %}
+      {% set gotp_restart = tpath('/login') %}
+      {% set gotp_user = username %}
+      {% set gotp_wait = resend_wait | default(0) %}
+      {% set gotp_go = "Verify & Proceed" %}
+      {% include "_glass_otp.html" %}
     </main>
   </body>
 </html>

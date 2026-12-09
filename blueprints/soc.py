@@ -222,6 +222,41 @@ def login():
     return redirect("/socperson/login", 303)
 
 
+# ── passkey sign-in (utils/soc_passkeys.py) ──────────────────────────
+# The sign-in page's "Sign in with a passkey": a challenge, then the browser's
+# signed answer. Same network guard and rate limit as the form; a passkey sign-in
+# is a whole sign-in (it replaces the emailed code and the password).
+_PASSKEY_REFUSED = "That passkey could not sign you in."
+
+
+@soc_bp.route("/socperson/login/passkey/options", methods=["POST"])
+@limiter.limit("20 per 15 minutes")
+def login_passkey_options():
+    blocked = _guard_network()
+    if blocked:
+        return blocked
+    from utils import soc_passkeys
+    ok, msg, options = soc_passkeys.login_options()
+    return _ok(options=options) if ok else _err(msg, 503)
+
+
+@soc_bp.route("/socperson/login/passkey", methods=["POST"])
+@limiter.limit("20 per 15 minutes")
+def login_passkey():
+    blocked = _guard_network()
+    if blocked:
+        return blocked
+    from utils import soc_passkeys
+    user, status = soc_passkeys.login(_body().get("credential"), _ip())
+    if status == "ok":
+        return _ok(redirect="/socperson")
+    if status == "locked":
+        return _err(_LOCKED_MSG, 429)
+    if status == "expired":
+        return _err("The passkey request expired. Try again.", 401)
+    return _err(_PASSKEY_REFUSED, 401)
+
+
 @soc_bp.route("/socperson/logout", methods=["POST"])
 def logout():
     blocked = _guard_network()
@@ -247,11 +282,15 @@ def logout_everywhere():
 # ── assets ───────────────────────────────────────────────────────────
 # The console's own JS/CSS live in soc_ui/ (not static/) and are served only to a
 # signed-in session, so the page code -- which documents every API route -- is
-# not downloadable by anonymous visitors. Only the login page's own stylesheet is
-# public (the sign-in page itself runs no script).
+# not downloadable by anonymous visitors. Only the sign-in page's own files are
+# public: its stylesheet, and soc-login.js, the optional "Sign in with a passkey"
+# button on the email step (it calls only the two /socperson/login/passkey routes).
 _ASSET_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "soc_ui")
-_PUBLIC_ASSETS = frozenset({"login.css"})
-_PRIVATE_ASSETS = frozenset({"soc.css", "soc-core.js", "soc-views.js", "soc-analysis.js", "soc-banreview.js"})
+_PUBLIC_ASSETS = frozenset({"login.css", "soc-login.js"})
+_PRIVATE_ASSETS = frozenset({"soc.css", "soc-core.js", "soc-views.js", "soc-analysis.js", "soc-banreview.js",
+                             "soc-traffic.js", "soc-health.js",
+                             "soc-firewall.js", "soc-watchlist.js", "soc-suppressions.js", "soc-response.js",
+                             "soc-certin.js", "soc-passkeys.js"})
 
 
 @soc_bp.route("/socperson/assets/<name>")
@@ -285,7 +324,37 @@ def api_me():
 @soc_bp.route("/socperson/api/pulse")
 @soc_required("viewer")
 def api_pulse():
-    return _ok(**soc_queries.pulse())
+    from utils import live_feed
+    return _ok(**soc_queries.pulse(), kpis=live_feed.kpis())
+
+
+@soc_bp.route("/socperson/api/stream")
+@soc_required("viewer")
+def api_stream():
+    """The live feed (utils/live_feed.py): one short Server-Sent Events response;
+    the browser reconnects after `retry` and sends Last-Event-ID."""
+    from utils import live_feed
+    last = live_feed.parse_last_id(request.headers.get("Last-Event-ID") or request.args.get("since"))
+    resp = make_response(live_feed.stream_body(last))
+    resp.mimetype = "text/event-stream"
+    resp.headers["X-Accel-Buffering"] = "no"
+    return resp
+
+
+@soc_bp.route("/socperson/api/traffic")
+@soc_required("viewer")
+def api_traffic():
+    """Request counts, status codes and response times (utils/http_telemetry.py)."""
+    from utils import http_telemetry
+    return _ok(**http_telemetry.traffic(request.args.get("hours")))
+
+
+@soc_bp.route("/socperson/api/health")
+@soc_required("viewer")
+def api_system_health():
+    """Server, database and app-service readings (utils/health_telemetry.py)."""
+    from utils import health_telemetry
+    return _ok(**health_telemetry.health(request.args.get("hours")))
 
 
 @soc_bp.route("/socperson/api/overview")
@@ -299,7 +368,7 @@ def _event_filters():
     return dict(q=a.get("q") or None, levels=[x for x in (a.get("level") or "").split(",") if x] or None,
                 family=a.get("family") or None, event_type=a.get("event_type") or None, ip=a.get("ip") or None,
                 identifier=a.get("identifier") or None, tenant=a.get("tenant") or None,
-                alerts_only=a.get("alerts") == "1", hours=a.get("hours"))
+                alerts_only=a.get("alerts") == "1", hours=a.get("hours"), triage=a.get("triage") or None)
 
 
 @soc_bp.route("/socperson/api/events")
@@ -334,7 +403,7 @@ def api_events_csv():
     soc_auth.audit(_actor(), "export_events", detail=f"{min(len(rows), 5000)} rows", ip=_ip())
     resp = make_response(csv_text)
     resp.headers["Content-Type"] = "text/csv; charset=utf-8"
-    resp.headers["Content-Disposition"] = "attachment; filename=soc-events-%s.csv" % datetime.datetime.utcnow().strftime("%Y%m%d-%H%M")
+    resp.headers["Content-Disposition"] = "attachment; filename=soc-events-%s.csv" % datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M")
     return resp
 
 
@@ -344,13 +413,37 @@ def api_detections():
     return _ok(**soc_queries.detections(request.args.get("hours")))
 
 
+@soc_bp.route("/socperson/api/response-times")
+@soc_required("viewer")
+def api_response_times():
+    """Time to acknowledge and resolve alerts and cases against their targets,
+    and what is overdue now (utils/soc_response.py)."""
+    from utils import soc_response
+    return _ok(**soc_response.report(request.args.get("days")))
+
+
 @soc_bp.route("/socperson/api/entity/ip/<path:ip>")
 @soc_required("viewer")
 def api_entity_ip(ip):
+    from utils import ip_geo
     from utils.soc_util import looks_like_ip
     if not looks_like_ip(ip):
         return _err("That is not a valid IP address.")
-    return _ok(entity=soc_queries.entity_ip(ip, request.args.get("days")))
+    from utils import soc_watchlist
+    return _ok(entity=soc_queries.entity_ip(ip, request.args.get("days")),
+               geo=ip_geo.lookup(ip), geo_status=ip_geo.status(), watch=soc_watchlist.watching(ip))
+
+
+@soc_bp.route("/socperson/api/geo")
+@soc_required("viewer")
+def api_geo():
+    """Approximate locations for up to 100 addresses (?ips=a,b,c), read from the
+    GeoIP files on this server (utils/ip_geo.py); nothing is looked up outside."""
+    from utils import ip_geo
+    ips = [p.strip() for p in (request.args.get("ips") or "").split(",") if p.strip()]
+    st = ip_geo.status()
+    return _ok(available=st["available"], attribution=st["attribution"],
+               results=ip_geo.lookup_many(ips) if st["available"] else {})
 
 
 @soc_bp.route("/socperson/api/brief")
@@ -371,7 +464,9 @@ def api_entity_identifier():
     value = (request.args.get("value") or "").strip()
     if not value or len(value) > 150:
         return _err("Give an account identifier.")
-    return _ok(entity=soc_queries.entity_identifier(value, request.args.get("days")))
+    from utils import soc_watchlist
+    return _ok(entity=soc_queries.entity_identifier(value, request.args.get("days")),
+               watch=soc_watchlist.watching(value))
 
 
 @soc_bp.route("/socperson/api/bans")
@@ -520,11 +615,121 @@ def api_ban_bulk():
     return _ok(results=soc_actions.bulk_ban(ips, d.get("reason"), d.get("minutes"), _actor(), _ip()))
 
 
+@soc_bp.route("/socperson/api/signed_in")
+@soc_required("viewer")
+def api_signed_in():
+    """Every signed-in session across companies (utils/session_registry.py),
+    and when everyone was last signed out. Raw session ids only for the role
+    that can revoke them."""
+    from utils import session_cutoff, session_registry
+    from utils.soc_util import iso
+    analyst = soc_auth.ROLE_RANK[soc_auth.current_user()["role"]] >= soc_auth.ROLE_RANK["analyst"]
+    last = session_cutoff.last_cutoff()
+    return _ok(**session_registry.signed_in_everywhere(include_sid=analyst),
+               signed_out_everyone=({"at": iso(last["at"]), "by": last["by"]} if last else None))
+
+
 @soc_bp.route("/socperson/api/sessions/revoke", methods=["POST"])
 @soc_required("analyst")
 def api_revoke_session():
     d = _body()
     ok, msg = soc_actions.revoke_session(clamp_int(d.get("tenant_id"), 0, 0, 2 ** 31 - 1), d.get("sid"), _actor(), _ip())
+    return _ok(message=msg) if ok else _err(msg)
+
+
+@soc_bp.route("/socperson/api/lockouts")
+@soc_required("viewer")
+def api_lockouts():
+    """Company accounts the sign-in lockout is holding, across companies."""
+    return _ok(**soc_queries.locked_accounts())
+
+
+@soc_bp.route("/socperson/api/lockouts/evidence")
+@soc_required("viewer")
+def api_lockout_evidence():
+    """One account's failed sign-ins by source address, for the analyst to check
+    before unlocking it."""
+    identifier = (request.args.get("identifier") or "").strip()
+    if not identifier or len(identifier) > 150:
+        return _err("Say which account.")
+    try:
+        return _ok(evidence=soc_queries.lockout_evidence(clamp_int(request.args.get("tenant_id"), 0, 0, 2 ** 31 - 1),
+                                                         identifier, request.args.get("days")))
+    except ValueError as exc:
+        return _err(str(exc))
+
+
+@soc_bp.route("/socperson/api/lockouts/unlock", methods=["POST"])
+@soc_required("analyst")
+def api_unlock_account():
+    d = _body()
+    ok, msg = soc_actions.unlock_account(clamp_int(d.get("tenant_id"), 0, 0, 2 ** 31 - 1), d.get("identifier"),
+                                         d.get("reason"), _actor(), _ip())
+    return _ok(message=msg) if ok else _err(msg)
+
+
+@soc_bp.route("/socperson/api/sessions/sign_out_everyone", methods=["POST"])
+@soc_required("admin")
+def api_sign_out_everyone():
+    """Every company session and API token issued up to now is refused on its
+    next request (utils/session_cutoff.py). Admin only: it signs out every
+    person in every company at once."""
+    ok, msg = soc_actions.sign_out_everyone(_actor(), _ip())
+    return _ok(message=msg) if ok else _err(msg, 500)
+
+
+# ── API: watchlist (utils/soc_watchlist.py; view: soc_ui/soc-watchlist.js) ──
+@soc_bp.route("/socperson/api/watchlist")
+@soc_required("viewer")
+def api_watchlist():
+    from utils import soc_watchlist
+    return _ok(**soc_watchlist.entries())
+
+
+@soc_bp.route("/socperson/api/watchlist", methods=["POST"])
+@soc_required("analyst")
+def api_watchlist_add():
+    """Watch an address, range or account: {target, reason, days, level, company}."""
+    from utils import soc_watchlist
+    d = _body()
+    ok, msg, entry_id = soc_watchlist.add(d.get("target"), d.get("reason"), d.get("days"), d.get("level"),
+                                          _actor(), _ip(), company=d.get("company"))
+    return _ok(message=msg, id=entry_id) if ok else _err(msg)
+
+
+@soc_bp.route("/socperson/api/watchlist/<int:entry_id>/remove", methods=["POST"])
+@soc_required("analyst")
+def api_watchlist_remove(entry_id):
+    from utils import soc_watchlist
+    ok, msg = soc_watchlist.remove(entry_id, _actor(), _ip())
+    return _ok(message=msg) if ok else _err(msg)
+
+
+# ── API: rule suppressions (utils/soc_suppressions.py; view: soc_ui/soc-suppressions.js) ──
+@soc_bp.route("/socperson/api/suppressions")
+@soc_required("viewer")
+def api_suppressions():
+    from utils import soc_suppressions
+    return _ok(**soc_suppressions.entries())
+
+
+@soc_bp.route("/socperson/api/suppressions", methods=["POST"])
+@soc_required("analyst")
+def api_suppression_add():
+    """Silence one rule for {target} (address, range, account) or for one
+    finding {key, label} (an alert's detection_key): {rule, reason, days}."""
+    from utils import soc_suppressions
+    d = _body()
+    ok, msg, sid = soc_suppressions.add(d.get("rule"), d.get("reason"), d.get("days"), _actor(), _ip(),
+                                        target=d.get("target"), key=d.get("key"), label=d.get("label"))
+    return _ok(message=msg, id=sid) if ok else _err(msg)
+
+
+@soc_bp.route("/socperson/api/suppressions/<int:sid>/remove", methods=["POST"])
+@soc_required("analyst")
+def api_suppression_remove(sid):
+    from utils import soc_suppressions
+    ok, msg = soc_suppressions.remove(sid, _actor(), _ip())
     return _ok(message=msg) if ok else _err(msg)
 
 
@@ -545,8 +750,9 @@ def api_assignees():
 @soc_bp.route("/socperson/api/cases/<int:case_id>")
 @soc_required("viewer")
 def api_case(case_id):
+    from utils import soc_certin
     c = soc_queries.case_detail(case_id)
-    return _ok(case=c) if c else _err("No such case.", 404)
+    return _ok(case=c, certin=soc_certin.meta()) if c else _err("No such case.", 404)
 
 
 @soc_bp.route("/socperson/api/cases", methods=["POST"])
@@ -574,11 +780,89 @@ def api_case_note(case_id):
     return _ok(message=msg) if ok else _err(msg)
 
 
+# ── API: CERT-In 6-hour reporting on a case (utils/soc_certin.py) ─────
+@soc_bp.route("/socperson/api/cases/<int:case_id>/certin", methods=["POST"])
+@soc_required("analyst")
+def api_case_certin(case_id):
+    from utils import soc_certin
+    d = _body()
+    ok, msg = soc_certin.mark(case_id, d.get("type"), d.get("noticed_ago_s"), d.get("personal_data"), _actor(), _ip())
+    return _ok(message=msg) if ok else _err(msg)
+
+
+@soc_bp.route("/socperson/api/cases/<int:case_id>/certin/clear", methods=["POST"])
+@soc_required("analyst")
+def api_case_certin_clear(case_id):
+    from utils import soc_certin
+    ok, msg = soc_certin.unmark(case_id, _body().get("reason"), _actor(), _ip())
+    return _ok(message=msg) if ok else _err(msg)
+
+
+@soc_bp.route("/socperson/api/cases/<int:case_id>/certin/reported", methods=["POST"])
+@soc_required("analyst")
+def api_case_certin_reported(case_id):
+    from utils import soc_certin
+    d = _body()
+    ok, msg = soc_certin.record_report(case_id, d.get("reported_ago_s"), d.get("channel"), d.get("reference"),
+                                       _actor(), _ip())
+    return _ok(message=msg) if ok else _err(msg)
+
+
+@soc_bp.route("/socperson/api/cases/<int:case_id>/certin/report")
+@soc_required("analyst")
+def api_case_certin_report(case_id):
+    """The details to send CERT-In, as text (audited: it carries case evidence)."""
+    from utils import soc_certin
+    ok, msg, rep = soc_certin.report(case_id, _actor(), _ip())
+    if ok:
+        return _ok(**rep)
+    return _err(msg, 404 if msg == "No such case." else 400)
+
+
+# ── API: your passkeys (utils/soc_passkeys.py) ───────────────────────
+@soc_bp.route("/socperson/api/passkeys")
+@soc_required("viewer")
+def api_passkeys():
+    from utils import soc_passkeys
+    me = soc_auth.current_user()
+    return _ok(passkeys=soc_passkeys.mine(me["id"]), available=soc_passkeys.available(),
+               fresh_seconds_left=soc_passkeys.fresh_seconds_left())
+
+
+@soc_bp.route("/socperson/api/passkeys/options", methods=["POST"])
+@soc_required("viewer")
+def api_passkey_options():
+    from utils import soc_passkeys
+    ok, msg, options = soc_passkeys.registration_options(soc_auth.current_user())
+    return _ok(options=options) if ok else _err(msg)
+
+
+@soc_bp.route("/socperson/api/passkeys", methods=["POST"])
+@soc_required("viewer")
+def api_passkey_add():
+    from utils import soc_passkeys
+    d = _body()
+    ok, msg = soc_passkeys.register(soc_auth.current_user(), d.get("credential"), d.get("name"), _ip())
+    return _ok(message=msg) if ok else _err(msg)
+
+
+@soc_bp.route("/socperson/api/passkeys/<int:passkey_id>/remove", methods=["POST"])
+@soc_required("viewer")
+def api_passkey_remove(passkey_id):
+    from utils import soc_passkeys
+    ok, msg = soc_passkeys.remove(passkey_id, soc_auth.current_user(), _ip())
+    return _ok(message=msg) if ok else _err(msg)
+
+
 # ── API: administration ──────────────────────────────────────────────
 @soc_bp.route("/socperson/api/users")
 @soc_required("admin")
 def api_users():
-    return _ok(users=soc_auth.list_users())
+    from utils import soc_passkeys
+    users, counts = soc_auth.list_users(), soc_passkeys.counts()
+    for u in users:
+        u["passkeys"] = counts.get(u["id"], 0)
+    return _ok(users=users)
 
 
 # Who may sign in, and with which role, is SOC_LOGIN_EMAILS on the server -- not
@@ -614,6 +898,10 @@ def api_user_update(uid):
         soc_auth.reset_password(uid)
         soc_auth.audit(me["username"], "user_password_reset", target=target["username"],
                        detail="all sessions ended", ip=_ip())
+    elif action == "remove_passkeys":
+        # A lost or stolen device: none of the person's passkeys signs in any more.
+        from utils import soc_passkeys
+        soc_passkeys.remove_all(target, me, _ip())
     else:
         return _err("Unknown action.")
     return _ok()
@@ -635,6 +923,15 @@ def api_audit():
 
 # ── ban review: automated detections waiting for an analyst ──────────
 # (utils/soc_ban_review.py; the console view is soc_ui/soc-banreview.js)
+@soc_bp.route("/socperson/api/alerts/triage", methods=["POST"])
+@soc_required("analyst")
+def api_alert_triage():
+    """Acknowledge, close or reopen alerts: {ids: [event id, ...], status, note}."""
+    d = _body()
+    ok, msg, data = soc_actions.triage_alerts(d.get("ids"), d.get("status"), d.get("note"), _actor(), _ip())
+    return _ok(message=msg, **data) if ok else _err(msg)
+
+
 @soc_bp.route("/socperson/api/ban-reviews")
 @soc_required("viewer")
 def api_ban_reviews():
@@ -650,3 +947,31 @@ def api_ban_review_decide():
     ok, msg = soc_ban_review.decide(d.get("ip"), d.get("action"), _actor(), _ip(),
                                     minutes=d.get("minutes"), days=d.get("days"), note=d.get("note"))
     return _ok(message=msg) if ok else _err(msg)
+
+
+# ── firewall layers (utils/firewall_events.py; view: soc_ui/soc-firewall.js) ──
+_FIREWALL_HOURS = (1, 24, 168, 720)
+
+
+def _firewall_hours():
+    hours = clamp_int(request.args.get("hours"), 24, 1, 720)
+    return hours if hours in _FIREWALL_HOURS else 24
+
+
+@soc_bp.route("/socperson/api/firewall")
+@soc_required("viewer")
+def api_firewall():
+    from utils import firewall_events
+    return _ok(**firewall_events.overview(_firewall_hours()))
+
+
+@soc_bp.route("/socperson/api/firewall/events")
+@soc_required("viewer")
+def api_firewall_events():
+    from utils import firewall_events
+    before = request.args.get("before")
+    rows = firewall_events.events(
+        _firewall_hours(), layer=request.args.get("layer") or None, action=request.args.get("action") or None,
+        ip=(request.args.get("ip") or "").strip() or None,
+        before_id=clamp_int(before, 0, 1, 2 ** 62) if before else None)
+    return _ok(events=rows)

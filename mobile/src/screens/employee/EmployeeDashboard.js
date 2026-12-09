@@ -11,19 +11,14 @@ import {
 
 import { LinearGradient } from "expo-linear-gradient";
 import { useFocusEffect } from "@react-navigation/native";
-import { DrawerActions } from "@react-navigation/native";
-import * as Location from "expo-location";
 import {
   fetchEmployeePortal,
-  employeeCheckin,
-  employeeLogout,
   getPhotoUrl,
   fetchEmployeeAttendance,
   fetchEmployeeLeaves,
 } from "../../api/client";
-import { queuePunch, getPendingPunches } from "../../utils/offlineQueue";
+import { getPendingPunches } from "../../utils/offlineQueue";
 import { sendPendingPunches, describeSync } from "../../utils/useOfflineSync";
-import { getDeviceId } from "../../utils/deviceId";
 
 import { useAuth } from "../../store/AuthContext";
 import { useTheme } from "../../store/ThemeContext";
@@ -42,24 +37,21 @@ import EmployeeRecentAttendance from "../../components/employee/EmployeeRecentAt
 import EmployeeAnnouncementCard from "../../components/employee/EmployeeAnnouncementCard";
 import EmployeeUpcomingEvents from "../../components/employee/EmployeeUpcomingEvents";
 import AiHelpdeskModal from "../../components/common/AiHelpdeskModal";
-import DigitalIdCardModal from "../../components/employee/DigitalIdCardModal";
 
 export default function EmployeeDashboard({ navigation }) {
 
-  const { user, signOut, updateUser } = useAuth();
+  const { user, updateUser } = useAuth();
   const { colors } = useTheme();
   const styles = React.useMemo(() => makeStyles(colors), [colors]);
 
   const [loading, setLoading]         = useState(true);
   const [refreshing, setRefreshing]   = useState(false);
-  const [checking, setChecking]       = useState(false);
   const [data, setData]               = useState(null);
   const [metrics, setMetrics]         = useState({ hours: "0h 00m", attendance: "0%", leaveBalance: "0", attendanceGrade: "N/A" });
   const [showScanner, setShowScanner] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
   const [syncing, setSyncing]         = useState(false);
   const [showAiModal, setShowAiModal] = useState(false);
-  const [showIdCardModal, setShowIdCardModal] = useState(false);
 
   const loadDashboard = async () => {
     try {
@@ -180,85 +172,6 @@ export default function EmployeeDashboard({ navigation }) {
     }, [])
   );
 
-  const handleCheckIn = async () => {
-    setChecking(true);
-    let lat = null;
-    let lon = null;
-    let mocked = false;
-    try {
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status === "granted") {
-        const loc = await Promise.race([
-          Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }),
-          new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 8000)),
-        ]);
-        lat = loc.coords.latitude;
-        lon = loc.coords.longitude;
-        mocked = !!loc.mocked;
-      }
-    } catch (_) {}
-
-    try {
-      const res = await employeeCheckin(lat, lon, { mocked, device_id: await getDeviceId() });
-      if (res.data.ok) {
-        const timeStr = res.data.time || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        Alert.alert(
-          res.data.action === "login" ? "Checked In 📍" : "Checked Out ⏱",
-          `${res.data.msg || res.data.status || 'Attendance recorded'}\n${timeStr}`
-        );
-        setData((prev) => ({
-          ...prev,
-          today_attendance: {
-            status: res.data.action === "login" ? "Checked In" : "Checked Out",
-            check_in: timeStr,
-          },
-        }));
-        await loadDashboard();
-      } else {
-        Alert.alert("Notice", res.data.msg || "Check-in notice");
-      }
-    } catch (e) {
-      if (e.response?.status === 401) {
-        Alert.alert(
-          "Session Expired",
-          "Your login session has expired. Please sign in again to continue.",
-          [{ text: "Sign In", onPress: () => signOut() }]
-        );
-      } else if (e.response) {
-        // The server answered and refused (mock location, outside the geofence, ...):
-        // do not park it in the offline queue to be retried later.
-        Alert.alert("Notice", e.response?.data?.msg || "Could not mark attendance.");
-      } else {
-        await queuePunch(lat, lon, { mocked });
-        const q = await getPendingPunches();
-        setPendingCount(q.length);
-        const timeNow = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        const wasCheckedIn = data?.today_attendance?.login_time && !data?.today_attendance?.logout_time;
-        setData((prev) => ({
-          ...prev,
-          today_attendance: {
-            ...prev?.today_attendance,
-            status: wasCheckedIn ? "Checked Out" : "Checked In",
-            check_in: wasCheckedIn ? prev?.today_attendance?.check_in : timeNow,
-            check_out: wasCheckedIn ? timeNow : prev?.today_attendance?.check_out,
-          },
-        }));
-        Alert.alert(
-          wasCheckedIn ? "Check-Out Recorded 📍" : "Check-In Recorded 📍",
-          `Punch recorded at ${timeNow}. Saved locally and will sync to server.`
-        );
-      }
-    }
-    setChecking(false);
-  };
-
-  const handleLogout = async () => {
-    try {
-      await employeeLogout();
-    } catch {}
-    signOut();
-  };
-
   const attendance = data?.today_attendance;
   const photoUrl   = data?.employee_id ? getPhotoUrl(data.employee_id) : null;
 
@@ -344,20 +257,13 @@ export default function EmployeeDashboard({ navigation }) {
           employeeName={data?.name || user?.name}
           designation={data?.role || data?.designation || user?.role}
           employeeId={data?.employee_id || user?.employeeId}
-          date={data?.today}
           attendance={attendance}
-          checking={checking}
           onCheckIn={() => setShowScanner(true)}
-          onLogout={handleLogout}
           photoUrl={photoUrl}
-          onScanQR={() => setShowScanner(true)}
-          onMenu={() => navigation.dispatch(DrawerActions.openDrawer())}
-          companyName={data?.company_name || user?.company}
         />
 
         <EmployeeAttendanceCard
           attendance={attendance}
-          checking={checking}
           onCheckIn={() => setShowScanner(true)}
         />
 
@@ -414,7 +320,6 @@ export default function EmployeeDashboard({ navigation }) {
       </TouchableOpacity>
 
       <AiHelpdeskModal visible={showAiModal} onClose={() => setShowAiModal(false)} />
-      <DigitalIdCardModal visible={showIdCardModal} employee={data} onClose={() => setShowIdCardModal(false)} />
     </LinearGradient>
   );
 }

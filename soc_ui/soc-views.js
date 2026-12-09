@@ -20,12 +20,67 @@
     return s;
   };
   const field = (label, control, id) => h('div', { class: 'field' }, h('label', { for: id }, label), control);
-  const when = (ts) => ts ? h('span', { class: 'when', title: ts }, fmt.time(ts), h('div', { class: 'note' }, fmt.ago(ts))) : null;
+  const when = (ts) => ts ? h('span', { class: 'when', title: fmt.full(ts) }, fmt.time(ts), h('div', { class: 'note' }, fmt.ago(ts))) : null;
   // For the Overview's half-width cards: "10m ago", exact time on hover, so the
   // row's Ban button fits instead of sitting past the card's edge.
-  const whenShort = (ts) => ts ? h('span', { class: 'when', title: fmt.time(ts) }, fmt.ago(ts)) : null;
+  const whenShort = (ts) => ts ? h('span', { class: 'when', title: fmt.full(ts) }, fmt.ago(ts)) : null;
   const act = (p, ok) => p.then((r) => { if (ok) SOC.toast(ok, 'good'); return r; }).catch((e) => { SOC.toast(e.message, 'bad'); throw e; });
   const needs = (role) => SOC.can(role);
+
+  // Alert triage: new (nobody has it) -> acknowledged (someone is on it) -> closed.
+  const TRIAGE = { new: ['new', 'bad'], acknowledged: ['acknowledged', 'sev-medium'], closed: ['closed', 'ok'] };
+  SOC.triage = (ids, status, note, done) => api.post('/socperson/api/alerts/triage', { ids, status, note })
+    .then((r) => { SOC.toast(r.message, 'good'); SOC.refreshPulse(); if (done) done(r); })
+    .catch((e) => SOC.toast(e.message, 'bad'));
+  // In a list: the status and the one next step (Acknowledge -> Close -> Reopen), so a
+  // row stays two lines. In the event drawer (all=true): every step, and who and when.
+  const NEXT = { new: ['Acknowledge', 'acknowledged'], acknowledged: ['Close', 'closed'], closed: ['Reopen', 'new'] };
+  const triageCell = (e, done, all) => {
+    const t = e.triage || { status: 'new' };
+    const [text, cls] = TRIAGE[t.status] || TRIAGE.new;
+    const box = h('div', { class: 'row' }, SOC.chip(text, cls));
+    if (t.by) box.appendChild(h('span', { class: 'note', title: (t.note ? t.note + ' · ' : '') + fmt.full(t.at) }, all ? t.by + ' · ' + fmt.ago(t.at) : t.by));
+    if (needs('analyst')) {
+      const btn = (label, status) => h('button', { class: 'btn ghost small', type: 'button',
+        onclick: () => SOC.triage([e.id], status, null, done) }, label);
+      if (!all) box.appendChild(btn(...(NEXT[t.status] || NEXT.new)));
+      else {
+        if (t.status === 'new') box.appendChild(btn('Acknowledge', 'acknowledged'));
+        box.appendChild(t.status === 'closed' ? btn('Reopen', 'new') : btn('Close', 'closed'));
+      }
+    }
+    return box;
+  };
+
+  // A ban count missing some companies says so: those lists could not be read
+  // (timeout, busy database), so the real number may be higher.
+  const unread = (n) => 'at least: ' + n + (n === 1 ? ' company list' : ' company lists') + ' could not be read';
+
+  // "Right now" on the Overview: fixed 1 h / 24 h numbers from the live feed
+  // (utils/live_feed.py), redrawn in place every few seconds.
+  function liveStrip(box, p) {
+    const k = p && p.kpis;
+    box.textContent = '';
+    box.appendChild(h('p', { class: 'note' }, h('strong', null, 'Right now'),
+      SOC.streaming ? ' · updates every 5 seconds' : ' · updates every 30 seconds'));
+    if (!k) { box.appendChild(SOC.skeleton()); return; }
+    const d = k.denied_1h;
+    const denied = d.source === 'never' ? ['–', 'No telemetry recorded yet']
+      : d.source === 'offline' ? [fmt.n(d.s401) + ' / ' + fmt.n(d.s403), 'Source offline since ' + fmt.time(d.last_write)]
+        : [fmt.n(d.s401) + ' / ' + fmt.n(d.s403), 'not signed in / forbidden'];
+    box.appendChild(h('div', { class: 'grid kpis' },
+      SOC.kpi('Failed sign-ins (1 h)', fmt.n(k.failed_logins_1h), fmt.n(k.failed_logins_24h) + ' in 24 h · ' + fmt.n(k.lockouts_24h) + ' lockouts',
+        k.failed_logins_1h > 20 ? 'medium' : 'info', SOC.explainHref('kpi', 'failed_logins'), 'lock'),
+      SOC.kpi('Alerts (1 h)', fmt.n(k.alerts_1h), fmt.n(k.alerts_24h) + ' in 24 h', k.alerts_1h ? 'high' : 'ok', '#/alerts', 'alerts'),
+      SOC.kpi('401 / 403 (1 h)', denied[0], denied[1], d.source !== 'ok' ? 'info' : d.s401 + d.s403 > 100 ? 'medium' : 'ok', '#/traffic', 'traffic'),
+      SOC.kpi('Blocked IPs', fmt.n(k.blocked_ips), k.blocked_ips_unread ? unread(k.blocked_ips_unread)
+        : k.blocked_ips_testing ? '+' + fmt.n(k.blocked_ips_testing) + ' on your test addresses' : 'banned now',
+        k.blocked_ips_unread ? 'medium' : 'info', '#/response', 'ban'),
+      SOC.kpi('Open cases', fmt.n(p.open_cases), 'open, investigating or contained', p.open_cases ? 'medium' : 'ok', '#/cases', 'cases'),
+      SOC.kpi('Signed in', k.signed_in ? fmt.n(k.signed_in.count) : '–',
+        k.signed_in && k.signed_in.errors ? k.signed_in.errors + ' compan' + (k.signed_in.errors === 1 ? 'y' : 'ies') + ' could not be read' : 'company sessions now',
+        'info', '#/response?tab=signedin', 'admin')));
+  }
 
   /* ============ shared: event detail drawer, ban form, case form ============ */
   SOC.banForm = function (ip, done) {
@@ -37,7 +92,7 @@
       act(api.post('/socperson/api/bans', { ip, reason: reason.value, minutes: Number(dur.value) }), ip + ' banned')
         .then(() => { SOC.drawer.close(); SOC.refreshPulse(); if (done) done(); }).catch(() => {});
     } },
-      h('p', null, 'Ban ', h('strong', { class: 'mono' }, ip), ' at the application layer. Private, shared and never-ban addresses are refused.'),
+      h('p', null, 'Ban ', h('strong', { class: 'mono' }, ip), SOC.ipPlace(ip), ' at the application layer. Private, shared and never-ban addresses are refused.'),
       field('Reason', reason, 'banReason'), field('Duration', dur, 'banDur'),
       h('button', { class: 'btn danger', type: 'submit' }, 'Ban address'));
     return form;
@@ -59,11 +114,14 @@
   const eventRowLite = (e) => h('li', null,
     h('div', { class: 'row' }, SOC.level(e.level), h('a', { href: '#', onclick: (ev) => { ev.preventDefault(); SOC.openEvent(e.id); } }, e.label),
       h('span', { class: 'spacer' }), h('span', { class: 'note' }, fmt.time(e.created_at))),
-    e.path ? h('div', { class: 'mono note wrap' }, (e.method || '') + ' ' + e.path) : null);
+    // Two lines at most: one 400-character traversal path used to fill the Overview.
+    // The whole request is in the tooltip and in the event's drawer.
+    e.path ? h('div', { class: 'mono note wrap clamp2', title: (e.method || '') + ' ' + e.path }, (e.method || '') + ' ' + e.path) : null);
 
   SOC.openEvent = function (id) {
-    SOC.drawer.open('Event #' + id, SOC.skeleton());
+    const token = SOC.drawer.open('Event #' + id, SOC.skeleton());
     api.get('/socperson/api/events/' + id).then(({ event: e }) => {
+      if (!SOC.drawer.showing(token)) return;      // closed or left while it loaded
       const box = h('div', { class: 'stack' });
       box.appendChild(h('div', { class: 'row' }, SOC.level(e.level), SOC.chip(e.family_label || e.family, 'plain'), SOC.mitre(e.mitre)));
       box.appendChild(h('p', null, e.message));
@@ -74,6 +132,7 @@
         ['Account', SOC.idLink(e.identifier)],
         ['Request', e.path ? h('span', { class: 'mono' }, (e.method || '') + ' ' + e.path) : null],
         ['Company', e.tenant],
+        ['Status', e.alert && e.triage ? triageCell(e, () => SOC.openEvent(e.id), true) : null],
         ['Chain hash', e.chain && e.chain.row_hash ? h('span', { class: 'mono', title: e.chain.row_hash }, e.chain.row_hash.slice(0, 16) + '…') : null]
       ]));
       if (e.mitre_detail && e.mitre_detail.length) {
@@ -92,6 +151,9 @@
       }
       if (e.identifier && e.identifier !== 'None') actions.appendChild(h('a', { class: 'btn ghost small', href: '#/events?identifier=' + encodeURIComponent(e.identifier) }, 'Events for account'));
       actions.appendChild(h('a', { class: 'btn ghost small', href: SOC.explainHref('event_type', e.event_type) }, 'What does this mean?'));
+      if (needs('analyst') && SOC.silenceAlert && e.event_type.startsWith('detection.') && e.event_type !== 'detection.watchlist_hit') {
+        actions.appendChild(h('button', { class: 'btn ghost small', type: 'button', onclick: () => SOC.silenceAlert(e) }, 'Silence…'));
+      }
       if (needs('analyst')) {
         const existing = (e.cases || [])[0];
         actions.appendChild(existing
@@ -103,16 +165,20 @@
         if (list && list.length) box.appendChild(SOC.card(t, h('ul', { class: 'list' }, list.map(eventRowLite))));
       });
       SOC.drawer.open('Event #' + id, box);
-    }).catch((err) => SOC.drawer.open('Event #' + id, SOC.callout(err.message, 'bad')));
+    }).catch((err) => SOC.drawer.showing(token) && SOC.drawer.open('Event #' + id, SOC.callout(err.message, 'bad')));
   };
 
   /* ============ overview ============ */
   SOC.register({
     id: 'overview', label: 'Overview', title: 'Overview',
     async render(root, ctl) {
+      const strip = h('section', { class: 'live-strip', 'aria-live': 'off' });
+      liveStrip(strip, SOC.pulse);
+      ctl.onPulse((p) => liveStrip(strip, p));
       const draw = async (initial) => {
         const d = await api.get('/socperson/api/overview', { hours: SOC.hours }, !initial);
         const k = d.kpi, frag = h('div'), ex = SOC.explainHref;
+        frag.appendChild(strip);
         // Same tone as the header badge: orange for high, red only for critical.
         const tone = { normal: 'good', elevated: 'warn', high: 'high', critical: 'bad' }[d.threat.level] || 'warn';
         frag.appendChild(h('div', { class: 'callout banner ' + tone },
@@ -138,7 +204,8 @@
           SOC.kpi('WAF blocks', fmt.n(k.waf_blocks), '', k.waf_blocks ? 'medium' : 'ok', ex('kpi', 'waf_blocks'), 'response'),
           SOC.kpi('Honeypot hits', fmt.n(k.honeypot_hits), '', k.honeypot_hits ? 'medium' : 'ok', ex('kpi', 'honeypot_hits'), 'target'),
           SOC.kpi('Unique IPs', fmt.n(k.unique_ips), 'internet sources', 'info', ex('kpi', 'unique_ips'), 'globe'),
-          SOC.kpi('Active bans', fmt.n(d.active_bans), d.active_bans_testing ? '+' + fmt.n(d.active_bans_testing) + ' on your test addresses' : '', 'info', '#/response', 'ban'),
+          SOC.kpi('Active bans', fmt.n(d.active_bans), d.active_bans_unread ? unread(d.active_bans_unread)
+            : d.active_bans_testing ? '+' + fmt.n(d.active_bans_testing) + ' on your test addresses' : '', d.active_bans_unread ? 'medium' : 'info', '#/response', 'ban'),
           SOC.kpi('Open cases', fmt.n(d.cases.open), '', d.cases.open ? 'medium' : 'ok', '#/cases', 'cases')));
 
         const canvas = h('canvas', { role: 'img', 'aria-label': 'Events over time by severity' });
@@ -195,7 +262,11 @@
         });
       };
       await draw(true);
-      ctl.poll(() => { if (!SOC.drawer.isOpen()) draw(false).catch(() => {}); }, 15000);
+      // The 15 s poll and new events (the feed delivers a batch every few seconds)
+      // share one refresh, never two at once.
+      const refresh = SOC.serial(() => draw(false));
+      ctl.poll(() => { if (!SOC.drawer.isOpen()) refresh(); }, 15000);
+      ctl.onEvents(() => { if (!SOC.drawer.isOpen()) refresh(); });
     }
   });
 
@@ -206,10 +277,15 @@
       async render(root, ctl) {
         const p = ctl.params;
         const state = { q: p.q || '', level: p.level || '', family: p.family || '', ip: p.ip || '', identifier: p.identifier || '', tenant: p.tenant || '', event_type: p.event_type || '' };
+        // Alerts open on the ones nobody has closed; Events have no triage.
+        if (alertsOnly) state.triage = ['new', 'open', 'acknowledged', 'closed', 'all'].includes(p.triage) ? p.triage : 'open';
+        let loaded = [];
+        const bulkBox = h('div', { class: 'row' });
         const out = h('div'), tableBox = h('div'), more = h('div', { class: 'row' }), newBar = h('div');
         let cursor = null, shown = 0, topId = 0;
 
-        const query = (extra) => Object.assign({}, state, { hours: SOC.hours, alerts: alertsOnly ? '1' : '' }, extra || {});
+        const query = (extra) => Object.assign({}, state, { hours: SOC.hours, alerts: alertsOnly ? '1' : '',
+          triage: alertsOnly && state.triage !== 'all' ? state.triage : '' }, extra || {});
         const csvLink = needs('analyst') ? h('a', { class: 'btn ghost', href: '/socperson/api/events.csv' + api.qs(query()), download: '' }, 'Export CSV') : null;
         const sync = () => {
           history.replaceState(null, '', '#/' + id + api.qs(state));
@@ -218,7 +294,9 @@
         const load = async (reset) => {
           if (reset) { cursor = null; shown = 0; newBar.textContent = ''; tableBox.textContent = ''; tableBox.appendChild(SOC.skeleton()); }
           const d = await api.get('/socperson/api/events', query({ cursor }));
-          if (reset) { tableBox.textContent = ''; topId = d.events.length ? d.events[0].id : 0; }
+          if (reset) { tableBox.textContent = ''; topId = d.events.length ? d.events[0].id : 0; loaded = []; }
+          loaded = loaded.concat(d.events);
+          drawBulk();
           if (reset && !d.events.length) { tableBox.appendChild(SOC.empty('No events match these filters in the selected window.')); more.textContent = ''; return; }
           if (reset || !tableBox.firstChild) tableBox.appendChild(table(d.events));
           else tableBox.querySelector('tbody').append(...rows(d.events));
@@ -237,12 +315,23 @@
           { label: 'ATT&CK', render: (e) => SOC.mitre(e.mitre.slice(0, 2)) },
           { label: 'Case', render: (e) => e.case ? h('a', { href: '#/cases?open=' + e.case.id }, '#' + e.case.id) : null }
         ];
+        if (alertsOnly) cols.splice(1, 0, { label: 'Status', render: (e) => triageCell(e, () => load(true)) });
+        // Acknowledge every new alert on screen at once (after a burst, one at a time is no use).
+        const drawBulk = () => {
+          bulkBox.textContent = '';
+          const fresh = loaded.filter((e) => e.triage && e.triage.status === 'new').map((e) => e.id);
+          if (!alertsOnly || !needs('analyst') || !fresh.length) return;
+          bulkBox.appendChild(h('button', { class: 'btn small', type: 'button', onclick: () => SOC.triage(fresh.slice(0, 200), 'acknowledged', null, () => load(true)) },
+            'Acknowledge the ' + fmt.n(Math.min(fresh.length, 200)) + ' new alert' + (fresh.length === 1 ? '' : 's') + ' shown'));
+        };
         const table = (events) => SOC.table({ columns: cols, rows: events, onRow: (e) => SOC.openEvent(e.id) });
         const rows = (events) => Array.from(table(events).querySelectorAll('tbody tr'));
 
         const qBox = h('input', { class: 'input', type: 'search', 'aria-label': 'Search events', placeholder: 'Search message, account, path, type, fields, or an exact IP…', value: state.q });
-        const fam = select([['', 'All areas']].concat(FAMILIES), state.family, { 'aria-label': 'Area' });
-        const lvl = select([['', 'All levels']].concat(LEVELS.map((l) => [l, l[0] + l.slice(1).toLowerCase()])), state.level, { 'aria-label': 'Level' });
+        // The dropdowns apply as soon as they change (they used to wait for Search, so
+        // picking a level looked like it did nothing); the text boxes still wait for Enter.
+        const fam = select([['', 'All areas']].concat(FAMILIES), state.family, { 'aria-label': 'Area', onchange: () => apply() });
+        const lvl = select([['', 'All levels']].concat(LEVELS.map((l) => [l, l[0] + l.slice(1).toLowerCase()])), state.level, { 'aria-label': 'Level', onchange: () => apply() });
         const ipBox = h('input', { class: 'input', 'aria-label': 'Source IP', placeholder: 'Source IP', value: state.ip });
         const idBox = h('input', { class: 'input', 'aria-label': 'Account', placeholder: 'Account', value: state.identifier });
         const tnBox = h('input', { class: 'input', 'aria-label': 'Tenant slug', placeholder: 'Tenant', value: state.tenant });
@@ -264,13 +353,18 @@
           qBox, fam, lvl, ipBox, idBox, tnBox, typeChip, h('button', { class: 'btn', type: 'submit' }, 'Search'),
           h('button', { class: 'btn ghost', type: 'button', onclick: () => { [qBox, ipBox, idBox, tnBox].forEach((i) => { i.value = ''; }); fam.value = ''; lvl.value = ''; state.event_type = ''; drawType(); apply(); } }, 'Clear'),
           csvLink);
-        out.append(alertsOnly ? SOC.callout('Alerts are correlation detections plus anything logged at ERROR or CRITICAL (the same bar that pages on-call).') : '',
-          filters, newBar, tableBox, more);
+        const triageSeg = alertsOnly ? SOC.seg([['open', 'Not closed'], ['new', 'New'], ['acknowledged', 'Acknowledged'], ['closed', 'Closed'], ['all', 'All']]
+          .map(([value, label]) => ({ value, label })), state.triage, (v) => { state.triage = v; sync(); load(true).catch((e) => SOC.toast(e.message, 'bad')); }) : '';
+        out.append(alertsOnly ? SOC.callout('Alerts are correlation detections plus anything logged at ERROR or CRITICAL (the same bar that pages on-call). '
+          + 'Acknowledge an alert when you take it and close it when it is handled; the badge counts the new ones from the last 7 days. '
+          + 'An ERROR-level detection also opens a case.') : '',
+          alertsOnly ? h('div', { class: 'row' }, triageSeg, bulkBox) : '', filters, newBar, tableBox, more);
         root.textContent = ''; root.appendChild(out);
         await load(true);
-        // Live list: every 30 s, count what arrived after the newest row on screen and
-        // offer to show it -- never reshuffle the list under an analyst who is reading it.
-        ctl.poll(() => {
+        // Live list: when the live feed brings new events (and every 30 s as a fallback),
+        // count what arrived after the newest row on screen that matches these filters
+        // and offer to show it -- never reshuffle the list under an analyst who is reading it.
+        const checkNew = () => {
           if (SOC.drawer.isOpen()) return;
           api.get('/socperson/api/events', query({ since: topId, limit: 200 }), true).then((d) => {
             const n = d.events.length;
@@ -281,7 +375,9 @@
               h('button', { class: 'btn small', type: 'button', onclick: () => load(true).catch((e) => SOC.toast(e.message, 'bad')) }, 'Show them')],
               alertsOnly ? 'bad' : 'warn'));
           }).catch(() => { /* transient; next tick retries */ });
-        }, 30000);
+        };
+        ctl.poll(checkNew, 30000);
+        ctl.onEvents(checkNew);
       }
     });
   }
@@ -345,6 +441,35 @@
     }
   });
 
+  // The IP lookup's Location card: an estimate from the GeoIP files on the
+  // server (utils/ip_geo.py), with which database said so and how old it is.
+  function locationCard(g, st) {
+    st = st || { available: false, databases: [], attribution: [] };
+    if (!st.available) {
+      return SOC.card('Location', h('p', { class: 'muted' },
+        'No GeoIP database is installed on the server, so no locations are shown. scripts/update_geoip.sh installs one (docs/SOC.md, "IP locations").'));
+    }
+    let body;
+    if (!g) body = SOC.empty('No location for this address.');
+    else if (g.scope !== 'public') body = h('p', null, 'Not a public internet address (' + SOC.geoText(g) + '), so it has no location.');
+    else if (!g.country && !g.city && !g.asn && !g.org) body = h('p', null, 'The GeoIP database has no entry for this address.');
+    else {
+      body = SOC.kv([
+        ['Place', [g.city, g.region, g.country].filter(Boolean).join(', ') || 'Not in the database'],
+        ['Coordinates', g.latitude != null && g.longitude != null
+          ? h('span', { class: 'mono' }, g.latitude.toFixed(3) + ', ' + g.longitude.toFixed(3) + (g.accuracy_km ? '  (within ' + g.accuracy_km + ' km)' : '')) : null],
+        ['Network', g.asn || g.org ? [g.asn ? 'AS' + g.asn : '', g.org || ''].filter(Boolean).join(' ') : null],
+        ['Address block', g.network ? h('span', { class: 'mono' }, g.network) : null]
+      ]);
+    }
+    const stale = st.databases.filter((db) => db.stale);
+    return SOC.card('Location', h('div', { class: 'stack' }, body,
+      stale.length ? SOC.callout('The GeoIP data is ' + Math.max(...stale.map((db) => db.age_days)) + ' days old; scripts/update_geoip.sh refreshes it.', 'warn') : null,
+      h('p', { class: 'note' }, 'Approximate. Mobile, VPN and cloud addresses show where the network is registered, not where the person is. From ',
+        st.databases.map((db, i) => [i ? ', ' : '', db.type + ' (built ' + db.built + ')']), '. ',
+        st.attribution.map((a, i) => [i ? ' · ' : '', h('a', { href: a.url, target: '_blank', rel: 'noopener noreferrer' }, a.text)]))));
+  }
+
   /* ============ entity lookup ============ */
   SOC.register({
     id: 'entity', label: 'Lookup', title: 'IP & account lookup', icon: 'entity',
@@ -352,30 +477,47 @@
       const p = ctl.params;
       const kind = p.identifier ? 'identifier' : 'ip';
       const value = p.identifier || p.ip || '';
-      const kindSel = select([['ip', 'IP address'], ['identifier', 'Account']], kind, { 'aria-label': 'Lookup type' });
-      const box = h('input', { class: 'input', 'aria-label': 'Value', placeholder: 'IP address, or account (email, username, ID)', value });
-      const days = select([['7', '7 days'], ['30', '30 days'], ['90', '90 days']], p.days || '30', { 'aria-label': 'Look-back' });
-      const go = () => { if (box.value.trim()) SOC.go('entity', { [kindSel.value]: box.value.trim(), days: days.value }); };
+      // Empty "Look up" now says what is missing (required), and the dropdowns re-run the
+      // lookup when there is something to look up; both used to do nothing.
+      const kindSel = select([['ip', 'IP address'], ['identifier', 'Account']], kind, { 'aria-label': 'Lookup type', onchange: () => box.value.trim() && go() });
+      const box = h('input', { class: 'input', 'aria-label': 'Value', placeholder: 'IP address, or account (email, username, ID)', value, required: true });
+      const days = select([['7', '7 days'], ['30', '30 days'], ['90', '90 days']], p.days || '30', { 'aria-label': 'Look-back', onchange: () => box.value.trim() && go() });
+      // An email or user name looked up as "IP address" (the default) went to the IP
+      // endpoint and came back "Request failed (400)": look up what was typed as an account.
+      const isIp = (v) => /^\d{1,3}(\.\d{1,3}){3}$/.test(v) || (v.includes(':') && /^[0-9a-f:.]+$/i.test(v));
+      const go = () => {
+        const v = box.value.trim();
+        if (!v) { box.reportValidity(); return; }
+        if (kindSel.value === 'ip' && !isIp(v)) kindSel.value = 'identifier';
+        SOC.go('entity', { [kindSel.value]: v, days: days.value });
+      };
       const bar = h('form', { class: 'filters', onsubmit: (e) => { e.preventDefault(); go(); } }, kindSel, box, days, h('button', { class: 'btn', type: 'submit' }, 'Look up'));
       root.textContent = ''; root.appendChild(bar);
       if (!value) { root.appendChild(SOC.empty('Enter an IP address or an account identifier to see everything the platform recorded about it.')); return; }
-      const d = (await api.get(kind === 'ip' ? '/socperson/api/entity/ip/' + encodeURIComponent(value) : '/socperson/api/entity/identifier',
-        kind === 'ip' ? { days: days.value } : { value, days: days.value })).entity;
+      const res = await api.get(kind === 'ip' ? '/socperson/api/entity/ip/' + encodeURIComponent(value) : '/socperson/api/entity/identifier',
+        kind === 'ip' ? { days: days.value } : { value, days: days.value });
+      const d = res.entity;
       const out = h('div', { class: 'stack' });
       const title = h('div', { class: 'row' }, h('h2', { class: 'mono' }, d.value),
-        d.ban ? SOC.chip('banned', 'bad') : null, d.protected ? SOC.chip('shared / private', 'plain') : null);
+        kind === 'ip' && res.geo ? h('span', { class: 'muted', title: SOC.geoTitle(res.geo) }, SOC.geoText(res.geo)) : null,
+        d.ban ? SOC.chip('banned', 'bad') : null, d.protected ? SOC.chip('shared / private', 'plain') : null,
+        (res.watch || []).length ? h('a', { href: '#/watchlist', class: 'chip sev-medium', title: res.watch.map((w) => w.value + ': ' + w.reason).join(' · ') }, 'watched') : null);
       const acts = h('div', { class: 'row' });
       if (kind === 'ip' && needs('analyst')) {
         if (d.ban) acts.appendChild(h('button', { class: 'btn ghost small', type: 'button', onclick: () => {
-          SOC.confirm('Lift the ban on ' + d.value + (d.ban.company ? ' in ' + d.ban.company + '\'s list' : '') + '?', { danger: false }).then((ok) => ok && act(api.post('/socperson/api/bans/remove', { ip: d.value, tenant_id: d.ban.tenant_id }), 'Ban lifted').then(() => SOC.reload()).catch(() => {}));
+          // Inside a range ban the range is what is lifted: lifting the address alone did nothing.
+          const target = d.ban.range || d.value;
+          SOC.confirm('Lift the ban on ' + target + (d.ban.range ? ' (every address in that range)' : '') + (d.ban.company ? ' in ' + d.ban.company + '\'s list' : '') + '?', { danger: false }).then((ok) => ok && act(api.post('/socperson/api/bans/remove', { ip: target, tenant_id: d.ban.tenant_id }), 'Ban lifted').then(() => SOC.reload()).catch(() => {}));
         } }, 'Lift ban'));
         else if (!d.protected) acts.appendChild(h('button', { class: 'btn danger small', type: 'button', onclick: () => SOC.drawer.open('Ban ' + d.value, SOC.banForm(d.value, () => SOC.reload())) }, 'Ban IP'));
       }
+      if (needs('analyst') && SOC.watchForm && !(res.watch || []).some((w) => w.value === d.value)) acts.appendChild(h('button', { class: 'btn ghost small', type: 'button', onclick: () => SOC.drawer.open('Watch ' + d.value, SOC.watchForm(d.value, () => SOC.reload())) }, 'Watch'));
       if (needs('analyst')) acts.appendChild(h('button', { class: 'btn small', type: 'button', onclick: () => SOC.drawer.open('New case', SOC.caseForm({ title: 'Investigate ' + d.value, severity: d.high_severity ? 'high' : 'medium', summary: d.events + ' events in ' + d.days + ' days', source_type: kind === 'ip' ? 'ip' : 'manual' })) }, 'Open case'));
       acts.appendChild(h('a', { class: 'btn ghost small', href: '#/events?' + (kind === 'ip' ? 'ip=' : 'identifier=') + encodeURIComponent(d.value) }, 'All events'));
       out.append(title, acts);
+      if (kind === 'ip') out.appendChild(locationCard(res.geo, res.geo_status));
       if (d.excluded) out.appendChild(SOC.callout(d.excluded, 'warn'));
-      if (d.ban) out.appendChild(SOC.callout((d.ban.company ? 'Banned in ' + d.ban.company + '\'s own list' + (d.ban.other_companies ? ' (and ' + d.ban.other_companies + ' other compan' + (d.ban.other_companies === 1 ? 'y' : 'ies') + ')' : '') + ' by ' : 'Banned by ') + (d.ban.by || 'unknown') + ' on ' + fmt.time(d.ban.at) + ' — ' + (d.ban.reason || 'no reason recorded') + (d.ban.expires ? ' (until ' + fmt.time(d.ban.expires) + ')' : ' (until lifted)'), 'bad'));
+      if (d.ban) out.appendChild(SOC.callout((d.ban.range ? 'Banned as part of the range ' + d.ban.range + ' by ' : d.ban.company ? 'Banned in ' + d.ban.company + '\'s own list' + (d.ban.other_companies ? ' (and ' + d.ban.other_companies + ' other compan' + (d.ban.other_companies === 1 ? 'y' : 'ies') + ')' : '') + ' by ' : 'Banned by ') + (d.ban.by || 'unknown') + ' on ' + fmt.time(d.ban.at) + ' — ' + (d.ban.reason || 'no reason recorded') + (d.ban.expires ? ' (until ' + fmt.time(d.ban.expires) + ')' : ' (until lifted)'), 'bad'));
       out.appendChild(h('div', { class: 'grid kpis' },
         SOC.kpi('Events', fmt.n(d.events), 'last ' + d.days + ' days', 'info'), SOC.kpi('High severity', fmt.n(d.high_severity), '', d.high_severity ? 'high' : 'ok'),
         SOC.kpi('Kinds of event', fmt.n(d.event_types), '', 'info'), SOC.kpi('First seen', d.first_seen ? fmt.time(d.first_seen).slice(5, 16) : '–', fmt.ago(d.first_seen), 'info'),
@@ -400,8 +542,9 @@
 
   /* ============ cases ============ */
   function openCase(id) {
-    SOC.drawer.open('Case #' + id, SOC.skeleton());
-    Promise.all([api.get('/socperson/api/cases/' + id), api.get('/socperson/api/assignees')]).then(([{ case: c }, { assignees }]) => {
+    const token = SOC.drawer.open('Case #' + id, SOC.skeleton());
+    Promise.all([api.get('/socperson/api/cases/' + id), api.get('/socperson/api/assignees')]).then(([{ case: c, certin }, { assignees }]) => {
+      if (!SOC.drawer.showing(token)) return;      // closed or left while it loaded
       const box = h('div', { class: 'stack' });
       const status = select([['open', 'Open'], ['investigating', 'Investigating'], ['contained', 'Contained'], ['resolved', 'Resolved'], ['false_positive', 'False positive']], c.status, { id: 'cStatus' });
       const sev = select(['critical', 'high', 'medium', 'low', 'info'].map((s) => [s, s]), c.severity, { id: 'cSev2' });
@@ -424,7 +567,11 @@
           .then(() => { SOC.refreshPulse(); openCase(id); }).catch(() => {});
       } }, field('Status', status, 'cStatus'), field('Severity', sev, 'cSev2'), field('Assignee', who, 'cWho'), field('Resolution / findings', res, 'cRes'),
         editable ? h('button', { class: 'btn', type: 'submit' }, 'Save changes') : null);
+      // CERT-In (soc-certin.js): a running 6-hour clock goes above the form, where it is seen first.
+      const certCard = SOC.certinCard(c, certin, () => openCase(id));
+      if (c.certin) box.appendChild(certCard);
       box.appendChild(form);
+      if (!c.certin) box.appendChild(certCard);
       const note = h('textarea', { class: 'textarea', id: 'cNote', maxlength: '5000', placeholder: 'Add an investigation note…' });
       box.appendChild(SOC.card('Timeline', h('div', { class: 'stack' },
         c.notes.length ? h('ul', { class: 'list' }, c.notes.map((n) => h('li', null, h('div', { class: 'note' }, n.author + ' · ' + fmt.time(n.created_at)), h('div', null, n.body)))) : SOC.empty('No notes yet.'),
@@ -433,7 +580,7 @@
           act(api.post('/socperson/api/cases/' + id + '/notes', { body: note.value }), 'Note added').then(() => openCase(id)).catch(() => {});
         } }, note, h('button', { class: 'btn small', type: 'submit' }, 'Add note')) : null)));
       SOC.drawer.open('Case #' + id, box);
-    }).catch((err) => SOC.drawer.open('Case #' + id, SOC.callout(err.message, 'bad')));
+    }).catch((err) => SOC.drawer.showing(token) && SOC.drawer.open('Case #' + id, SOC.callout(err.message, 'bad')));
   }
   SOC.register({
     id: 'cases', label: 'Cases', title: 'Cases',
@@ -441,28 +588,137 @@
       const mode = ctl.params.status || 'open';
       const d = await api.get('/socperson/api/cases', mode === 'mine' ? { status: 'open', assignee: SOC.user } : { status: mode === 'all' ? '' : mode });
       const top = h('div', { class: 'row' },
-        SOC.seg([{ value: 'mine', label: 'My open cases' }, { value: 'open', label: 'Open' }, { value: 'resolved', label: 'Resolved' }, { value: 'false_positive', label: 'False positive' }, { value: 'all', label: 'All' }], mode, (v) => SOC.go('cases', { status: v })),
+        SOC.seg([{ value: 'mine', label: 'My open cases' }, { value: 'open', label: 'Open' }, { value: 'certin', label: 'CERT-In' }, { value: 'resolved', label: 'Resolved' }, { value: 'false_positive', label: 'False positive' }, { value: 'all', label: 'All' }], mode, (v) => SOC.go('cases', { status: v })),
         h('span', { class: 'spacer' }),
         needs('analyst') ? h('button', { class: 'btn', type: 'button', onclick: () => SOC.drawer.open('New case', SOC.caseForm({}, (cid) => openCase(cid))) }, 'New case') : null);
       root.textContent = '';
       root.append(top, h('div', { class: 'stack' }), SOC.table({
-        empty: mode === 'mine' ? 'No open cases are assigned to you.' : 'No cases here. Open one from an alert, event or lookup.', rows: d.cases, onRow: (c) => openCase(c.id),
+        empty: mode === 'mine' ? 'No open cases are assigned to you.' : mode === 'certin' ? 'No case is marked reportable to CERT-In. Mark one from its drawer.' : 'No cases here. Open one from an alert, event or lookup.', rows: d.cases, onRow: (c) => openCase(c.id),
         columns: [{ label: '#', key: 'id' }, { label: 'Title', cls: 'clip', key: 'title' }, { label: 'Severity', render: (c) => SOC.sev(c.severity) },
-          { label: 'Status', render: (c) => SOC.chip(c.status.replace('_', ' '), 'plain') }, { label: 'Assignee', key: 'assignee' },
+          { label: 'Status', render: (c) => [SOC.chip(c.status.replace('_', ' '), 'plain'), c.certin ? [' ', SOC.certinChip(c)] : null] }, { label: 'Assignee', key: 'assignee' },
           { label: 'Updated', render: (c) => when(c.updated_at) }, { label: 'Source', render: (c) => c.source_type + (c.source_event_id ? ' #' + c.source_event_id : '') }]
       }));
       if (ctl.params.open) openCase(Number(ctl.params.open));
     }
   });
 
-  /* ============ response: bans + risky sessions ============ */
+  /* ============ locked accounts: investigate, then unlock ============ */
+  const KINDS = { admin: 'Admin', hr: 'HR', manager: 'Manager', employee: 'Employee' };
+  const accountKind = (a) => !a.account ? SOC.chip('no such account', 'warn')
+    : [KINDS[a.account] || a.account, a.active === false ? [' ', SOC.chip('deactivated', 'plain')] : null];
+  const minsLeft = (s) => Math.max(1, Math.ceil(s / 60)) + ' min left';
+  const lockState = (a) => a.locked ? SOC.chip('locked · ' + minsLeft(a.seconds_left), 'bad')
+    : h('span', { title: 'The lock has run out, but the failures are still counted: the next wrong password locks it again.' }, SOC.chip('re-locks on next wrong password', 'warn'));
+
+  // The unlock form: the reason is required and goes into the audit trail.
+  function unlockForm(a, done) {
+    const reason = h('input', { class: 'input', id: 'unlockReason', maxlength: '240', required: true,
+      placeholder: 'Why is it safe? e.g. confirmed with the person by phone; failures from their usual address' });
+    return h('form', { class: 'stack', onsubmit: async (e) => {
+      e.preventDefault();
+      if (!(await SOC.confirm('Unlock ' + a.identifier + ' at ' + a.company + '? Their failed sign-ins are cleared on the website and in the app. ' +
+        'The password does not change.', { okText: 'Unlock', danger: false }))) return;
+      act(api.post('/socperson/api/lockouts/unlock', { tenant_id: a.tenant_id, identifier: a.identifier, reason: reason.value }), a.identifier + ' unlocked')
+        .then(() => { SOC.drawer.close(); if (done) done(); }).catch(() => {});
+    } },
+      field('Reason for unlocking (kept in the audit trail)', reason, 'unlockReason'),
+      h('div', { class: 'row' }, h('button', { class: 'btn', type: 'submit' }, 'Unlock account')),
+      h('p', { class: 'note' }, 'If someone else may know the password, do not just unlock: ask the company to reset it, or ban the addresses instead.'));
+  }
+
+  // What to check before unlocking: where the failed sign-ins came from, and
+  // whether the account has signed in from those addresses before.
+  function openLockout(a, done) {
+    const token = SOC.drawer.open('Locked account · ' + a.identifier, SOC.skeleton());
+    api.get('/socperson/api/lockouts/evidence', { tenant_id: a.tenant_id, identifier: a.identifier }).then(({ evidence: e }) => {
+      if (!SOC.drawer.showing(token)) return;      // closed or left while it loaded
+      const box = h('div', { class: 'stack' });
+      box.appendChild(SOC.kv([['Company', e.company], ['Account', h('span', { class: 'mono' }, e.identifier)], ['Kind', accountKind(e)]].concat(
+        e.places.length ? e.places.map((p) => [p.label, fmt.n(p.failed) + ' failed in a row · ' + (p.locked ? 'locked, ' + minsLeft(p.seconds_left) : 'lock run out, re-locks on next wrong password')])
+          : [['State', 'No lockout or failed sign-ins on record now (signed in since, or already unlocked).']])));
+      if (!e.account) box.appendChild(SOC.callout('No account here signs in with this name. Someone typed a name that does not exist; there is nobody to unlock.', 'warn'));
+      box.appendChild(h('h3', null, 'Failed sign-ins in the last ' + e.days + ' days, by address'));
+      if (e.look_alikes) {
+        box.appendChild(SOC.callout('The event log keeps sign-in names masked (' + e.masked + '). ' + e.look_alikes + ' other name' + (e.look_alikes === 1 ? '' : 's') +
+          ' in this company ' + (e.look_alikes === 1 ? 'masks' : 'mask') + ' the same way, so some of these failures may be theirs.', 'warn'));
+      }
+      box.appendChild(SOC.table({
+        empty: 'The event log has no failed sign-ins for this account in that time.', rows: e.addresses,
+        columns: [{ label: 'From', render: (r) => [SOC.ipLink(r.ip), r.scope ? [' ', SOC.chip(r.scope === 'test' ? 'your testing' : 'internal', 'plain')] : null] },
+          { label: 'Failures', num: true, key: 'failures' },
+          { label: 'Signed in from here before?', render: (r) => r.known_since ? h('span', { title: 'First signed in from here ' + fmt.time(r.known_since) }, SOC.chip('yes', 'ok'))
+            : SOC.chip('never', 'bad') },
+          // Only worth a column when the account has failures in both places.
+          e.places.length > 1 ? { label: 'Where', render: (r) => r.places.join(', ') } : null,
+          { label: 'Last failure', render: (r) => when(r.last) }].filter(Boolean)
+      }));
+      box.appendChild(h('p', { class: 'note' }, fmt.n(e.failures) + (e.capped ? '+' : '') + ' failed sign-ins recorded. The account has signed in successfully from ' +
+        fmt.n(e.known_addresses) + ' address' + (e.known_addresses === 1 ? '' : 'es') + ' before. Failures from an address it has used before point to the person themselves; ' +
+        'many failures from new addresses point to someone guessing.'));
+      if (needs('analyst') && e.places.length) box.appendChild(unlockForm(a, done));
+      SOC.drawer.open('Locked account · ' + a.identifier, box);
+    }).catch((err) => { if (SOC.drawer.showing(token)) SOC.drawer.open('Locked account', SOC.callout(err.message, 'bad')); });
+  }
+
+  async function renderLockouts(root) {
+    const d = await api.get('/socperson/api/lockouts');
+    root.appendChild(SOC.callout('Company accounts locked by wrong passwords: ' + d.max_attempts + ' in a row locks one for 15 minutes. Only a successful sign-in resets ' +
+      'the count, so once the lock runs out the next wrong password locks it again; those stay listed for ' + d.recent_days + ' days. Open an account to see where ' +
+      'its failed sign-ins came from, then unlock it if they were the person’s own. Unlocking clears its failures on the website and in the app; the password does not change.'));
+    root.appendChild(h('p', { class: 'note' }, fmt.n(d.locked_now) + ' locked now, ' + fmt.n(d.total - d.locked_now) + ' waiting to re-lock' +
+      (d.total > d.accounts.length ? '; showing ' + fmt.n(d.accounts.length) : '') + '.'));
+    root.appendChild(SOC.table({
+      empty: 'No account is locked out.', rows: d.accounts, onRow: (a) => openLockout(a, SOC.reload),
+      columns: [{ label: 'Tenant', key: 'company' },
+        { label: 'Account', render: (a) => [h('span', { class: 'mono' }, a.identifier), a.testing ? [' ', SOC.chip('your testing', 'plain')] : null] },
+        { label: 'Kind', render: accountKind }, { label: 'Where', render: (a) => a.places.map((p) => p.label).join(', ') },
+        { label: 'Failed', num: true, key: 'failed' }, { label: 'State', render: lockState }, { label: 'Last attempt', render: (a) => when(a.last_attempt) },
+        { label: '', render: (a) => h('button', { class: 'btn ghost small', type: 'button', onclick: () => openLockout(a, SOC.reload) },
+          needs('analyst') ? 'Investigate & unlock' : 'Investigate') }]
+    }));
+    if (d.errors && d.errors.length) root.appendChild(h('p', { class: 'note' }, d.errors.length + ' tenant(s) could not be read.'));
+  }
+
+  /* ============ response: bans + risky sessions + locked accounts ============ */
   SOC.register({
     id: 'response', label: 'Response', title: 'Response actions',
     async render(root, ctl) {
       const tab = ctl.params.tab || 'bans';
-      const tabs = h('div', { class: 'tabs', role: 'tablist' }, [['bans', 'IP bans'], ['sessions', 'Risky sessions']].map(([k, l]) =>
+      const tabs = h('div', { class: 'tabs', role: 'tablist' }, [['bans', 'IP bans'], ['locked', 'Locked accounts'], ['signedin', 'Signed in'], ['sessions', 'Risky sessions']].map(([k, l]) =>
         h('button', { role: 'tab', 'aria-selected': String(tab === k), onclick: () => SOC.go('response', { tab: k }) }, l)));
       root.textContent = ''; root.appendChild(tabs);
+      if (tab === 'locked') {
+        await renderLockouts(root);
+        return;
+      }
+      if (tab === 'signedin') {
+        const d = await api.get('/socperson/api/signed_in');
+        const dur = (s) => (s < 90 ? 'just now' : s < 3600 ? Math.round(s / 60) + ' min ago' : Math.floor(s / 3600) + ' h ' + Math.round((s % 3600) / 60) + ' min ago');
+        root.appendChild(SOC.callout('Every signed-in company session right now, across tenants: not logged out, within the 8-hour limit and used ' +
+          'within the company\'s idle timeout. Revoking ends it on its very next request. Your test accounts and companies are left out.'));
+        if (needs('admin')) {
+          root.appendChild(h('div', { class: 'row' }, h('button', { class: 'btn danger', type: 'button', onclick: async () => {
+            if (!(await SOC.confirm('Sign out everyone in every company? Every browser session and app sign-in made before now ends on its next request, ' +
+              'and people have to sign in again. Your console session is not affected.', { okText: 'Sign out everyone' }))) return;
+            act(api.post('/socperson/api/sessions/sign_out_everyone', {}), 'Everyone is signed out').then(() => SOC.reload()).catch(() => {});
+          } }, 'Sign out everyone')));
+        }
+        if (d.signed_out_everyone) {
+          root.appendChild(h('p', { class: 'note' }, 'Everyone was last signed out ' + fmt.time(d.signed_out_everyone.at) + ' (' + fmt.ago(d.signed_out_everyone.at) + ') by ' + (d.signed_out_everyone.by || 'unknown') + '.'));
+        }
+        root.appendChild(h('p', { class: 'note' }, fmt.n(d.total) + ' signed in' + (d.total > d.sessions.length ? '; showing the ' + fmt.n(d.sessions.length) + ' most recently active' : '') + '.'));
+        root.appendChild(SOC.table({
+          empty: 'Nobody is signed in right now.', rows: d.sessions,
+          columns: [{ label: 'Tenant', key: 'company' }, { label: 'Account', render: (s) => SOC.idLink(s.identifier) }, { label: 'Type', key: 'type' },
+            { label: 'Browser', key: 'browser' }, { label: 'Network', render: (s) => h('span', { class: 'mono' }, s.network || '') },
+            { label: 'Signed in', render: (s) => dur(s.started_seconds_ago) }, { label: 'Last active', render: (s) => dur(s.active_seconds_ago) },
+            { label: '', render: (s) => needs('analyst') && s.sid ? h('button', { class: 'btn danger small', type: 'button', onclick: () => {
+              SOC.confirm('Revoke this session for ' + s.identifier + '?').then((ok) => ok && act(api.post('/socperson/api/sessions/revoke', { tenant_id: s.tenant_id, sid: s.sid }), 'Session revoked').then(() => SOC.reload()).catch(() => {}));
+            } }, 'Revoke') : null }]
+        }));
+        if (d.errors && d.errors.length) root.appendChild(h('p', { class: 'note' }, d.errors.length + ' tenant(s) could not be read.'));
+        return;
+      }
       if (tab === 'sessions') {
         const d = await api.get('/socperson/api/sessions');
         root.appendChild(SOC.callout('Sessions the risk engine has scored or flagged, across tenants. Revoking marks a session compromised; the app refuses it on its very next request.'));
@@ -481,7 +737,7 @@
       }
       const d = await api.get('/socperson/api/bans');
       if (needs('analyst')) {
-        const ip = h('input', { class: 'input', id: 'nbIp', placeholder: 'IP address', required: true, 'aria-label': 'IP address' });
+        const ip = h('input', { class: 'input', id: 'nbIp', placeholder: 'IP address or range (203.0.113.0/24)', required: true, 'aria-label': 'IP address or CIDR range' });
         const why = h('input', { class: 'input', id: 'nbWhy', placeholder: 'Reason', required: true, maxlength: '240', 'aria-label': 'Reason' });
         const dur = select(DURATIONS, '1440', { 'aria-label': 'Duration' });
         root.appendChild(h('form', { class: 'filters', onsubmit: async (e) => {
@@ -548,15 +804,60 @@
   });
 
   /* ============ detections ============ */
+  // Is the engine running, and every rule in it? "No detections" means nothing
+  // only if the rules ran (utils/soc_queries.engine_status).
+  const ENGINE_STATES = { ok: ['Running', 'ok'], failing: ['Rules failing', 'warn'], stalled: ['Stopped', 'bad'],
+    never: ['No run recorded', 'warn'], unknown: ['Unknown', 'plain'] };
+  const ago = (s) => s == null ? '' : s < 60 ? s + 's ago' : s < 3600 ? Math.floor(s / 60) + ' min ago'
+    : s < 86400 ? Math.floor(s / 3600) + ' h ago' : Math.floor(s / 86400) + ' d ago';
+  const ms = (n) => n >= 1000 ? (n / 1000).toFixed(1) + ' s' : fmt.n(n) + ' ms';
+  const places = (list) => list.length <= 3 ? list.join(', ') : list.slice(0, 3).join(', ') + ' and ' + (list.length - 3) + ' more';
+  const span = (m) => m >= 1440 && m % 1440 === 0 ? (m / 1440) + (m === 1440 ? ' day' : ' days')
+    : m >= 120 && m % 60 === 0 ? (m / 60) + ' h' : m + ' min';
+  function engineCard(e) {
+    e = e || { state: 'unknown' };
+    const [label, tone] = ENGINE_STATES[e.state] || ENGINE_STATES.unknown;
+    const body = h('div', { class: 'stack' });
+    body.appendChild(h('div', { class: 'row' }, SOC.chip(label, tone),
+      e.last_run ? h('span', null, 'Last run ' + ago(e.age_seconds) + ', took ' + ms(e.duration_ms) + ': ' + fmt.n(e.rules_run) +
+        ' rule checks in ' + fmt.n(e.scopes) + ' place' + (e.scopes === 1 ? '' : 's') + ', ' + fmt.n(e.findings) + ' finding' + (e.findings === 1 ? '' : 's') + '.') : null));
+    if (e.day) {
+      const missed = Math.max(0, e.day.expected_runs - e.day.runs);
+      body.appendChild(h('div', { class: 'note' }, 'Last 24 h: ' + fmt.n(e.day.runs) + ' runs (every ' + e.interval_minutes + ' min' +
+        (missed > 1 ? ', about ' + fmt.n(missed) + ' missed' : '') + '), ' + fmt.n(e.day.failed_runs) + ' with failures, slowest ' + ms(e.day.slowest_ms) + ', ' + fmt.n(e.day.findings) + ' findings.'));
+    }
+    if (e.state === 'stalled') {
+      body.appendChild(SOC.callout('No run for ' + ago(e.age_seconds).replace(' ago', '') + '; it should run every ' + e.interval_minutes +
+        ' minutes. Nothing is being detected: the scheduler, or the app worker running it, has stopped. Check the app service and its log for "security_detections".', 'bad'));
+    } else if (e.state === 'never') {
+      body.appendChild(SOC.callout('No run recorded. After a deploy the first run comes within ' + e.interval_minutes +
+        ' minutes; if this stays, the scheduler is not running and nothing is being detected.', 'warn'));
+    }
+    if (e.failures && e.failures.length) {
+      body.appendChild(SOC.callout('These rules could not run in the latest run, so the patterns they look for are not being watched. The other rules ran.', 'warn'));
+      body.appendChild(SOC.table({ rows: e.failures, columns: [
+        { label: 'Rule', render: (f) => h('strong', null, f.label) },
+        { label: 'Where', render: (f) => places(f.scopes || []) },
+        { label: 'Error', cls: 'clip', render: (f) => h('span', { class: 'mono' }, f.error || '') }] }));
+    }
+    return SOC.card('Detection engine', body);
+  }
+
   SOC.register({
     id: 'detections', label: 'Detections', title: 'Detection rules',
     async render(root) {
-      const d = await api.get('/socperson/api/detections', { hours: Math.max(SOC.hours, 24) });
+      const [d, s] = await Promise.all([api.get('/socperson/api/detections', { hours: Math.max(SOC.hours, 24) }),
+        api.get('/socperson/api/suppressions')]);
       root.textContent = '';
-      root.append(SOC.card('Rule catalogue', SOC.table({
+      const silenced = {};
+      s.suppressions.forEach((x) => { if (x.status === 'active') silenced[x.rule] = (silenced[x.rule] || 0) + 1; });
+      root.append(engineCard(d.engine), h('div', { class: 'stack' }),
+        SOC.suppressionsCard ? SOC.suppressionsCard(s, () => SOC.reload()) : null, h('div', { class: 'stack' }),
+        SOC.card('Rule catalogue', SOC.table({
         rows: d.rules,
-        columns: [{ label: 'Rule', render: (r) => [h('strong', null, r.label), h('div', { class: 'note' }, r.meaning)] }, { label: 'Level', render: (r) => SOC.level(r.level) },
-          { label: 'Scope', key: 'scope' }, { label: 'Cooldown', render: (r) => r.cooldown_minutes + ' min' },
+        columns: [{ label: 'Rule', render: (r) => [h('strong', null, r.label), h('div', { class: 'note' }, r.meaning),
+          silenced[r.name] ? SOC.chip('silenced for ' + silenced[r.name] + ' target' + (silenced[r.name] === 1 ? '' : 's'), 'warn') : null] }, { label: 'Level', render: (r) => SOC.level(r.level) },
+          { label: 'Scope', key: 'scope' }, { label: 'Cooldown', render: (r) => span(r.cooldown_minutes) },
           { label: 'Thresholds', render: (r) => r.thresholds.length ? h('span', { class: 'mono' }, r.thresholds.join(' / ')) : null },
           { label: 'ATT&CK', render: (r) => SOC.mitre(r.mitre.map((m) => m.id)) },
           { label: 'Last fired', render: (r) => r.last_fired ? when(r.last_fired) : h('span', { class: 'muted' }, 'not in ' + d.history_days + ' days') },
@@ -627,32 +928,36 @@
   });
 
   /* ============ Loki logs (optional) ============ */
-  SOC.register({
+  // Registered only when LOKI_URL is set: without a Loki there is nothing to search,
+  // so the tab is left out of the menu and #/logs falls back to Overview.
+  if (SOC.loki) SOC.register({
     id: 'logs', label: 'Logs (Loki)', title: 'Log search', icon: 'logs', min: 'analyst',
     async render(root, ctl) {
       root.textContent = '';
-      if (!SOC.loki) {
-        root.append(SOC.callout('Loki is not configured, so there are no shipped server logs to search here. This view searches the raw application and web-server logs collected by a separate Loki log server.', 'warn'),
-          SOC.card('Where to look instead', h('ul', { class: 'list' },
-            h('li', null, h('a', { href: '#/events' }, 'Events'), ' — every security event the platform recorded (logins, WAF blocks, honeypot hits, denials, detections).'),
-            SOC.can('analyst') ? h('li', null, h('a', { href: '#/analysis' }, 'Log analysis'), ' — attack findings and block recommendations from that same activity, or from a log file you upload.') : null)),
-          SOC.card('To enable this view', h('p', null, 'Run the log pipeline in observability/ (Loki + Promtail/Alloy, see observability/README.md), then set LOKI_URL on the app server, e.g. http://loki:3100, and restart.')));
-        return;
-      }
-      const q = h('input', { class: 'input', 'aria-label': 'LogQL query', value: ctl.params.q || '{job=~".+"} |= "security_event"' });
+      // Both log pipelines (observability/promtail, observability/alloy) label every line
+      // app="hrms"; neither sets `job`, so the old default {job=~".+"} matched nothing.
+      const q = h('input', { class: 'input', 'aria-label': 'LogQL query', value: ctl.params.q || '{app="hrms"} |= "security_event"' });
       const mins = select([['15', '15 min'], ['60', '1 hour'], ['360', '6 hours'], ['1440', '24 hours']], ctl.params.m || '60', { 'aria-label': 'Range' });
       const out = h('div');
+      // Loki's timestamps are real instants (nanoseconds), not the database's wall clock,
+      // so no SOC.skew here; shown with the date, in this browser's time zone like every other view.
+      const stamp = (ns) => {
+        const d = new Date(ns / 1e6), p = (n) => String(n).padStart(2, '0');
+        return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+      };
       const run = () => {
         out.textContent = ''; out.appendChild(SOC.skeleton());
         api.post('/socperson/api/loki/query', { query: q.value, minutes: Number(mins.value), limit: 300 }).then((r) => {
           out.textContent = '';
           if (!r.lines.length) { out.appendChild(SOC.empty('No log lines matched.')); return; }
-          out.appendChild(h('div', { class: 'pre' }, r.lines.map((l) => (new Date(l.ts / 1e6).toISOString().slice(11, 19)) + '  ' + l.line).join('\n')));
+          out.appendChild(h('div', { class: 'pre' }, r.lines.map((l) => stamp(l.ts) + '  ' + l.line).join('\n')));
           out.appendChild(h('p', { class: 'note' }, r.lines.length + ' lines, newest first.'));
         }).catch((e) => { out.textContent = ''; out.appendChild(SOC.callout(e.message, 'bad')); });
       };
       root.append(h('form', { class: 'filters', onsubmit: (e) => { e.preventDefault(); run(); } }, q, mins, h('button', { class: 'btn', type: 'submit' }, 'Run')),
-        SOC.callout('LogQL, read-only, last 24 hours at most, 300 lines. Results appear as plain text.'), out);
+        SOC.callout('LogQL, read-only, last 24 hours at most, 300 lines. Results appear as plain text. ' +
+          'Every line is labelled app="hrms", env, level and (on security events) security_event; filter other fields with | json, ' +
+          'e.g. {app="hrms"} | json | ip="203.0.113.9".'), out);
     }
   });
 
@@ -690,6 +995,7 @@
           { label: 'Role', key: 'role' },
           { label: 'Access', render: (x) => !x.listed ? SOC.chip('not listed', 'plain') : !x.active ? SOC.chip('disabled', 'bad') : x.is_locked ? SOC.chip('locked', 'bad') : SOC.chip('active', 'ok') },
           { label: 'Password', render: (x) => x.has_password ? SOC.chip('set', 'ok') : SOC.chip('not set yet', 'plain') },
+          { label: 'Passkeys', num: true, render: (x) => fmt.n(x.passkeys || 0) },
           { label: 'Last sign-in', render: (x) => x.last_login_at ? [fmt.time(x.last_login_at), h('div', { class: 'note mono' }, x.last_login_ip || '')] : null },
           { label: '', render: (x) => h('div', { class: 'row' },
             x.username === SOC.user ? null      // you cannot disable yourself (the server refuses it)
@@ -697,11 +1003,14 @@
             h('button', { class: 'btn ghost small', type: 'button', onclick: () => call(x.id, { action: 'unlock' }, 'Unlocked').then(refresh).catch(() => {}) }, 'Unlock'),
             x.has_password && x.username !== SOC.user ? h('button', { class: 'btn ghost small', type: 'button', onclick: async () => {
               if (await SOC.confirm('Reset ' + x.username + '\'s password and sign them out everywhere? They will set a new password at their next sign-in, after the emailed code.')) call(x.id, { action: 'reset_password' }, 'Password reset').then(refresh).catch(() => {});
-            } }, 'Reset password') : null) }
+            } }, 'Reset password') : null,
+            x.passkeys ? h('button', { class: 'btn ghost small', type: 'button', onclick: async () => {
+              if (await SOC.confirm('Remove all ' + x.passkeys + ' of ' + x.username + '\'s passkeys? Use this for a lost or stolen device. They sign in with the emailed code and password until they add a new one.')) call(x.id, { action: 'remove_passkeys' }, 'Passkeys removed').then(refresh).catch(() => {});
+            } }, 'Remove passkeys') : null) }
         ] }));
       };
       const refresh = () => api.get('/socperson/api/users').then((n) => table(n.users));
-      root.append(SOC.callout('Sign-in is an emailed one-time code followed by the person\'s password, which they set at their first sign-in. ' +
+      root.append(SOC.callout('Sign-in is an emailed one-time code followed by the person\'s password, which they set at their first sign-in, or a passkey the person added (Passkeys, under their name). ' +
         'To add or remove someone, or change a role, edit SOC_LOGIN_EMAILS on the server and restart; removing an address ends that person\'s session at once. ' +
         'Disable is the immediate switch for an account. Reset password is for a forgotten or leaked password.'), tableBox);
       table(d.users);

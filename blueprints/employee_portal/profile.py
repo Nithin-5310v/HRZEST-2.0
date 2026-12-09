@@ -5,7 +5,7 @@ from flask import redirect, request
 from utils.auth import any_user_required
 from utils.face_utils import _face_recognition_available, detection_array, face_recognition
 from utils.helpers import (
-    _validate_image_file, encrypt_contact, encrypt_pii, tpath,
+    _audit, _validate_image_file, encrypt_contact, encrypt_pii, tpath,
     self_service_emp_id, self_service_return_path,
 )
 from utils.storage import save_image
@@ -48,6 +48,7 @@ def update_my_profile():
     db.commit()
     cursor.close()
     db.close()
+    _audit("update_profile", "employees", emp_id, "Updated via web portal")
     return redirect(self_service_return_path("?profile_saved=1#my-profile"))
 
 
@@ -76,6 +77,11 @@ def update_my_bank_details():
     db.commit()
     cursor.close()
     db.close()
+    # Same audit row as the app's twin (self_service_api.api_update_my_bank_details):
+    # the SOC's sensitive_admin_change and payroll_off_hours rules watch
+    # update_bank_details, and without it a web change of the account salary
+    # is paid into never reached them (security review 2026-12-01).
+    _audit("update_bank_details", "employees", emp_id, "Updated via web portal")
     return redirect(self_service_return_path("?bank_saved=1#my-profile"))
 
 
@@ -161,6 +167,23 @@ def delete_education_entry(entry_id):
     return redirect(self_service_return_path("#my-profile"))
 
 
+def _photo_error_code(err):
+    """Which banner the portal shows for a rejected photo (the page says
+    why: too large, too small, unreadable, ...); see _view_my_profile.html."""
+    text = (err or "").lower()
+    if text.startswith(("file too large", "photo too large")):
+        return "too_large"
+    if text.startswith("photo too small"):
+        return "too_small"
+    if text.startswith(("unreadable", "file type does not match", "empty file")):
+        return "unreadable"
+    if text.startswith("upload blocked"):
+        return "blocked"
+    if text.startswith("no photo selected"):
+        return "no_file"
+    return "bad_format"
+
+
 @employee_portal_bp.route("/update_my_photo", methods=["POST"])
 @any_user_required
 def update_my_photo():
@@ -169,9 +192,9 @@ def update_my_photo():
     if not emp_id:
         return redirect(tpath("/login"))
     file = request.files.get("photo")
-    ok, err = _validate_image_file(file)
+    ok, err = _validate_image_file(file, person_photo=True)
     if not ok:
-        return redirect(self_service_return_path("?photo_error=bad_format#my-profile"))
+        return redirect(self_service_return_path(f"?photo_error={_photo_error_code(err)}#my-profile"))
     try:
         # Upright by its EXIF orientation: it is saved without EXIF, so a
         # phone photo would otherwise be stored sideways.

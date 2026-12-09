@@ -44,7 +44,12 @@ def _email_and_code(page, soc, db_conn):
     page.goto(soc["url"] + "/socperson/login")
     page.fill('input[name="email"]', EMAIL)
     page.click("button:has-text('Send sign-in code')")
-    expect(page.locator("h1")).to_have_text("Check your email")
+    # The code step is the glass card (templates/_glass_otp.html): its heading
+    # is "Verify OTP" (the h1's hidden "Verified Successfully" half never
+    # shows here: the SOC page runs no script), the line under it says where
+    # the code went.
+    expect(page.get_by_role("heading", level=1)).to_have_accessible_name("Verify OTP")
+    expect(page.locator(".gotp p.gotp-swap .s-go")).to_contain_text("Check your email")
     assert len(soc["codes"]) == sent_before + 1
     page.fill('input[name="code"]', soc["codes"][-1])
     page.click("button:has-text('Continue')")
