@@ -35,6 +35,8 @@ def test_templates_use_jinja_comments_not_html_comments():
 
 
 def test_every_template_still_parses():
-    env = Environment()
+    # Parse-only (never rendered); autoescape is irrelevant to parsing and is
+    # enabled anyway to keep bandit's B701 (XSS) clean at the CI gate.
+    env = Environment(autoescape=True)
     for p in TEMPLATES.rglob("*.html"):
         env.parse(p.read_text(encoding="utf-8"))   # raises TemplateSyntaxError on a broken comment

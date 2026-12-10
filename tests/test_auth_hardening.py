@@ -818,7 +818,11 @@ class TestDependencyCompat:
             "print('CLAMD', hasattr(clamd, 'ClamdNetworkSocket'))\n"
         )
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        out = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=180)
+        env = dict(os.environ)
+        # The fallback messages print a "\u26a0" marker; without this the
+        # Windows cp1252 console raises UnicodeEncodeError inside the child.
+        env.setdefault("PYTHONIOENCODING", "utf-8")
+        out = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=180, env=env)
         assert out.returncode == 0, out.stderr[-2000:]
         assert "CLAMD True" in out.stdout
         import importlib.util

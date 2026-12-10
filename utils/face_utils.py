@@ -49,7 +49,10 @@ try:
 except Exception as _fr_err:
     face_recognition = None
     _face_recognition_available = False
-    print(f"⚠  face_recognition unavailable ({_fr_err}). Face features disabled.")
+    # ASCII-only output: on a Windows console with a cp1252 encoding a
+    # non-ASCII marker here raises UnicodeEncodeError and masks the real
+    # import failure.
+    print("WARN: face_recognition unavailable (%s). Face features disabled." % _fr_err)
 
 # Cache known face encodings by (employee_id, file_mtime) to avoid recomputing on every punch
 _face_enc_cache: dict = {}
