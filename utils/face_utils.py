@@ -49,7 +49,10 @@ try:
 except Exception as _fr_err:
     face_recognition = None
     _face_recognition_available = False
-    print(f"⚠  face_recognition unavailable ({_fr_err}). Face features disabled.")
+    # ASCII-only output: on a Windows console with a cp1252 encoding a
+    # non-ASCII marker here raises UnicodeEncodeError and masks the real
+    # import failure.
+    print("WARN: face_recognition unavailable (%s). Face features disabled." % _fr_err)
 
 # Face detection on an uploaded photo works on a copy no bigger than this:
 # a full-size phone photo (12+ megapixels) took long enough on the server for
