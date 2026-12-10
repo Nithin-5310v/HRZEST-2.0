@@ -87,7 +87,7 @@ class TestHomeRegistrationSuccess:
         patch_package(monkeypatch, "blueprints.org", "send_org_signup_otp_email", lambda email, company, otp: True)
         resp = client.post("/create_org", data={
             "company_name": "Home Form Valid Co", "admin_email": "hf@homeformvalid.test",
-            "admin_mobile": "9876543210", "admin_password": "password123", "return_to": "home",
+            "admin_mobile": "9876543210", "admin_password": "Home-Demo-Pass@1", "return_to": "home",
         })
         assert resp.status_code == 302
         # Next step is always the emailed-code screen (conftest's

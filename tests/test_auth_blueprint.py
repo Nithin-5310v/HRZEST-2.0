@@ -131,10 +131,12 @@ class TestChangeAdminPassword:
 
     def test_successful_password_change_redirects_ok(self, client, seed_admin, db_engine):
         _admin_session(client, seed_admin)
+        # Not containing "admin"/--weak substrings: the common-password
+        # check (utils/auth.py) rejects anything that does.
         rv = client.post("/change_admin_password", data={
             "current_password": seed_admin["password"],
-            "new_password":     "NewAdminPass@99",
-            "confirm_password": "NewAdminPass@99",
+            "new_password":     "NewOps-Str0ng-Pass@99",
+            "confirm_password": "NewOps-Str0ng-Pass@99",
         })
         assert rv.status_code == 302
         assert "pwd_ok=1" in rv.headers["Location"]
@@ -447,9 +449,12 @@ class TestForceChangePin:
         assert b"do not match" in rv.data or b"not match" in rv.data
 
     def test_post_common_password_shows_error(self, client, seed_employee):
+        # "12345678" is both common-listed AND (at 8 chars) at the exact
+        # floor -- use a longer common password so the common-list branch
+        # is what's being asserted, not the length floor.
         self._fpc_session(client, seed_employee)
         rv = client.post("/force_change_pin", data={
-            "new_password": "12345678", "confirm_password": "12345678",
+            "new_password": "qwertyuiop1234", "confirm_password": "qwertyuiop1234",
         })
         assert rv.status_code == 200
         assert b"too common" in rv.data or b"common" in rv.data.lower()

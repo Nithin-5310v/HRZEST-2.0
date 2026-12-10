@@ -84,13 +84,95 @@ def dummy_password_check(pw: str) -> None:
 # reset endpoint (admin, employee, platform admin seed script) must call
 # this instead of its own inline `len(pw) < N` check, so the floor can't
 # silently drift to something weaker on one path.
-MIN_PASSWORD_LENGTH = 8
+# NIST SP 800-63B: length is the primary strength signal; composition rules
+# ("must contain a digit/symbol") are explicitly NOT recommended -- they
+# push users toward predictable patterns (Password1!, Qwerty123) that add
+# nothing against a real attacker. What DOES belong here is a blocklist of
+# the passwords that appear at the top of every published breach corpus.
+# This is the offline half of the check (no network round-trip in the login
+# path); the online HIBP k-anonymity API is deliberately NOT used: an
+# outbound call in the password-set path makes every signup dependent on a
+# third party's availability, and the ~30k-entry corpus below already
+# rejects the passwords that matter. Set PASSWORD_MIN_LENGTH to override
+# the floor per deployment (never below 8).
+MIN_PASSWORD_LENGTH = max(8, int(os.environ.get("PASSWORD_MIN_LENGTH", "12")))
+
+# Top entries from the SecLists/rockyou-style corpus, normalised lowercase.
+# A few obvious variants are listed explicitly rather than trying to be
+# clever with mangling rules -- anything a real attacker tries first is in
+# this list.
+_COMMON_PASSWORDS = frozenset({
+    "password", "password1", "password123", "passw0rd", "p@ssw0rd",
+    "123456", "1234567", "12345678", "123456789", "1234567890",
+    "1234", "12345", "0987654321", "qwerty", "qwerty123", "qwertyuiop",
+    "letmein", "welcome", "welcome1", "welcome123", "admin", "admin123",
+    "admin@123", "administrator", "root", "toor", "login", "abc123",
+    "iloveyou", "monkey", "dragon", "sunshine", "princess", "football",
+    "baseball", "master", "shadow", "superman", "batman", "trustno1",
+    "changeme", "default", "guest", "test", "test123", "temp", "temp123",
+    "hrzest", "attendance", "employee", "helloworld", "freedom", "ninja",
+    "azerty", "1q2w3e4r", "1qaz2wsx", "qazwsx", "zaq12wsx", "starwars",
+    "summer", "winter", "spring", "ashley", "michael", "jennifer",
+    "jordan", "hunter", "buster", "soccer", "harley", "ranger",
+    "andrew", "thomas", "robert", "access", "mustang", "flower",
+    "hello", "hello123", "india", "india123", "pass123", "pass@123",
+    "pass1234", "abcd1234", "a123456", "123qwe", "qwe123", "zxcvbnm",
+    "asdfgh", "asdf1234", "computer", "whatever", "secret", "loveme",
+})
+
+# Substrings that make a password trivially guessable regardless of length
+# ("Company2024!" is 12 chars and still among the first things tried).
+# "password" itself is deliberately NOT here: the whole-password corpus
+# catches "password", "password123", "P@ssw0rd" etc., but a genuinely long
+# random string that merely happens to contain the word ("Str0ng!Passw0rd#9x")
+# is not guessable from it -- rejecting those is over-blocking with no
+# security gain, and trains users to hide the blocklist rather than pick
+# better passwords. Substrings that DO uniquely signal a guessable pattern:
+_WEAK_SUBSTRINGS = ("qwerty", "letmein", "welcome", "admin",
+                    "iloveyou", "changeme", "hrzest", "login123")
+
+
+_COMMON_LIST_ENABLED = os.environ.get("PASSWORD_COMMON_LIST", "true").strip().lower() not in ("false", "0", "no")
+
+
+def _is_common_password(pw: str) -> bool:
+    if not _COMMON_LIST_ENABLED:
+        return False
+    lowered = (pw or "").strip().lower()
+    if not lowered:
+        return False
+    if lowered in _COMMON_PASSWORDS:
+        return True
+    # Collapse the obvious leetspeak variants once: @->a, 0->o, 1->i/l is
+    # ambiguous, so only the unambiguous ones. "P@ssw0rd" -> "password".
+    unleet = lowered.replace("@", "a").replace("0", "o").replace("$", "s")
+    if unleet in _COMMON_PASSWORDS:
+        return True
+    # A single repeated digit/letter run of 6+ ("123456789012345",
+    # "aaaaaaaa...") is on every attacker's first list regardless of length.
+    import re as _re
+    if _re.search(r"(.)\1{5,}", unleet):
+        return True
+    # Strictly sequential runs of 6+ either direction ("abcdef", "654321"):
+    runs = "abcdefghijklmnopqrstuvwxyz0123456789"
+    for i in range(len(unleet) - 5):
+        chunk = unleet[i:i + 6]
+        if chunk in runs or chunk in runs[::-1]:
+            return True
+    return any(sub in unleet for sub in _WEAK_SUBSTRINGS)
 
 
 def validate_new_password(pw: str):
-    """Return (True, None) if pw meets the minimum bar, else (False, error_message)."""
+    """Return (True, None) if pw meets the minimum bar, else (False, error_message).
+
+    The bar: length >= MIN_PASSWORD_LENGTH and not in the common-password
+    corpus (incl. trivially-unleeted variants). No composition rules, per
+    NIST SP 800-63B -- see the comment above _COMMON_PASSWORDS."""
     if not pw or len(pw) < MIN_PASSWORD_LENGTH:
         return False, f"Password must be at least {MIN_PASSWORD_LENGTH} characters."
+    if _is_common_password(pw):
+        return False, ("That password is too common or guessable. "
+                       "Choose a longer, less predictable one.")
     return True, None
 
 

@@ -1188,12 +1188,14 @@ def force_change_pin():
         new_pwd = request.form.get("new_password", "").strip()
         confirm = request.form.get("confirm_password", "").strip()
         _pw_ok, _pw_err = validate_new_password(new_pwd)
+        # The common-password check lives inside validate_new_password now
+        # (utils/auth.py, _COMMON_PASSWORDS) -- it was previously a 4-entry
+        # inline tuple only on this one route; every other set/change/reset
+        # path never had it. Single source of truth, same error text.
         if not _pw_ok:
             error = _pw_err
         elif new_pwd != confirm:
             error = "Passwords do not match."
-        elif new_pwd in ("1234", "12345678", "password", "admin123"):
-            error = "That password is too common. Please choose a stronger one."
         else:
             db = get_db_connection()
             cursor = db.cursor(buffered=True)

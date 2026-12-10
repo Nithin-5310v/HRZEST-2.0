@@ -21,9 +21,11 @@ import pytest
 
 from tests.signup_flow import (
     finish_org_setup,
-    MOBILE, application_id_from, capture_codes, company_slug, random_gst, save_company_details, signup_company,
-    signup_verified, start_signup, submit_profile, upload_documents, verify_email,
+    MOBILE, application_id_from, capture_codes, company_slug, random_gst,
+    save_company_details, signup_company, signup_verified, start_signup, submit_profile,
+    upload_documents, verify_email,
 )
+import tests.signup_flow as signup_flow
 from tests.conftest import patch_package  # noqa: E402
 
 _random_gst = random_gst   # other test modules import it from here
@@ -205,7 +207,7 @@ class TestSignupValidation:
     def test_bad_field_rejected(self, client, monkeypatch, field, value):
         codes = capture_codes(monkeypatch)
         data = {"company_name": "Valid Account Co", "admin_email": "valid@account.test", "admin_mobile": MOBILE,
-                "admin_password": "password123"}
+                "admin_password": signup_flow.PASSWORD}
         data[field] = value
         resp = client.post("/create_org", data=data, follow_redirects=False)
         assert resp.headers["Location"] == "/create_org"
@@ -548,7 +550,7 @@ class TestSignupFlow:
             with client.session_transaction() as sess:
                 sess.clear()
             resp = client.post(f"/{subdomain}/login", data={
-                "identifier": "Owner@EmailLogin.test", "password": "password123",
+                "identifier": "Owner@EmailLogin.test", "password": signup_flow.PASSWORD,
             }, follow_redirects=False)
             assert resp.status_code == 302 and resp.headers["Location"] == f"/{subdomain}/admin"
             with client.session_transaction() as sess:
