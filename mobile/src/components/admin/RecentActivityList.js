@@ -9,45 +9,6 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import THEME from "../../constants/theme";
 
-const DEFAULT_ACTIVITIES = [
-  {
-    id: 1,
-    title: "New Employee Joined",
-    description: "Rahul Sharma joined Engineering.",
-    time: "5 min ago",
-    icon: "person-add",
-    color: "#2563EB",
-    bg: "#DBEAFE",
-  },
-  {
-    id: 2,
-    title: "Attendance Updated",
-    description: "Today's attendance synchronized.",
-    time: "20 min ago",
-    icon: "calendar",
-    color: "#16A34A",
-    bg: "#DCFCE7",
-  },
-  {
-    id: 3,
-    title: "Payroll Generated",
-    description: "June salary processed.",
-    time: "1 hr ago",
-    icon: "wallet",
-    color: "#7C3AED",
-    bg: "#EDE9FE",
-  },
-  {
-    id: 4,
-    title: "Leave Approved",
-    description: "Priya's leave request approved.",
-    time: "2 hrs ago",
-    icon: "document-text",
-    color: "#F59E0B",
-    bg: "#FEF3C7",
-  },
-];
-
 export default function RecentActivityList({
   activities = [],
   onViewAll = () => {},
@@ -59,7 +20,7 @@ export default function RecentActivityList({
           Recent Activity
         </Text>
 
-        <TouchableOpacity
+        <TouchableOpacity accessibilityRole="button"
           activeOpacity={0.8}
           onPress={onViewAll}
         >

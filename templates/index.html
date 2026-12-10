@@ -14,6 +14,7 @@
          130KB library synchronously during initial parse, so deferring it
          lets the rest of the page render without waiting on it. #}
     <script src="{{ static_url('jsQR.min.js') }}" defer></script>
+    <script src="{{ static_url('js/hz-beep.js') }}" defer></script>
     <style>
       * { margin: 0; padding: 0; box-sizing: border-box; font-family: "Segoe UI", sans-serif; }
 
@@ -102,7 +103,7 @@
       .live-date { font-size: 14px; color: rgba(255,255,255,0.65); letter-spacing: 0.8px; }
 
       /* ── TITLE ── */
-      h2 { font-size: 22px; font-weight: 800; color: #1e293b; margin-bottom: 4px; }
+      h1, h2 { font-size: 22px; font-weight: 800; color: #1e293b; margin-bottom: 4px; }
       .sub { font-size: 14px; color: #64748b; margin-bottom: 20px; line-height: 1.5; }
 
       /* ── SCANNER WRAP ── */
@@ -441,7 +442,7 @@
       body.dark-mode::before { background-image: radial-gradient(circle, #30363d 1px, transparent 1px) !important; opacity: 0.5 !important; }
       body.dark-mode .topbar { background: linear-gradient(90deg,#0d1117,#161b22) !important; border-bottom: 1px solid #30363d !important; box-shadow: 0 4px 20px rgba(0,0,0,0.4) !important; }
       body.dark-mode .card { background: #161b22 !important; border-color: #30363d !important; color: #cdd9e5 !important; box-shadow: 0 20px 60px rgba(0,0,0,0.4) !important; }
-      body.dark-mode h2 { color: #cdd9e5 !important; }
+      body.dark-mode h1, body.dark-mode h2 { color: #cdd9e5 !important; }
       body.dark-mode .live-date { color: rgba(255,255,255,0.5) !important; }
       body.dark-mode .sub { color: #768390 !important; }
       body.dark-mode .scanner-wrap { background: #1c2128 !important; border-color: #30363d !important; }
@@ -488,7 +489,7 @@
           <div class="live-time" id="liveTime"></div>
           <div class="live-date" id="liveDate"></div>
         </div>
-        <h2>Mark Attendance</h2>
+        <h1>Mark Attendance</h1>
 
         {# Method cards: shown only when admin enables the corresponding auth option #}
         {% set show_qr_face = auth_cfg.qr_enabled and auth_cfg.face_enabled %}
@@ -754,10 +755,18 @@
         $("statusBar").style.display = "flex";
         $("statusMsg").textContent   = msg;
       }
+      // Any error as plain "Type: reason" (static/hz-errors.js): camera,
+      // location, network and server problems -- never HTML or code.
+      function errText(err, fallback) {
+        return window.HZErrors ? HZErrors.describe(err, fallback) : ((err && err.message) || fallback);
+      }
       function showError(msg) {
+        if (window.HZErrors) msg = HZErrors.clean(msg);
         $("errorBox").textContent    = "❌ " + msg;   // text, never HTML (QA SEC-03)
         $("errorBox").style.display  = "block";
         $("statusBar").style.display = "none";
+        // Every error on this page means the check-in/out didn't happen.
+        if (window.HZBeep) HZBeep.fail();
       }
       function setPhase(phase) {
         const lbl = $("phaseLabel");
@@ -944,6 +953,7 @@
       }
 
       async function handleFingerprintVerify() {
+        if (window.HZBeep) HZBeep.prime();   // this click allows the result's sound
         const btn      = $("fpVerifyBtn");
         const isFpOnly = (selectedCombo === "fingerprint_only");
 
@@ -959,6 +969,7 @@
           btn.textContent = "👆 Verify Biometric";
           $("fpHint").textContent = msg;
           $("fpHint").style.color = "#f59e0b";
+          if (window.HZBeep) HZBeep.fail();
         }
 
         function toBytes(b64url) {
@@ -997,8 +1008,9 @@
           if (!authOptR.ok) {
             const errBody = await authOptR.text().catch(() => "");
             let errMsg = "";
-            try { errMsg = JSON.parse(errBody).error || JSON.parse(errBody).msg || ""; } catch(e) {}
-            fpError("❌ Server error (HTTP " + authOptR.status + ")" + (errMsg ? ": " + errMsg : "") + ". Check server logs.");
+            try { errMsg = JSON.parse(errBody).msg || JSON.parse(errBody).error || ""; } catch(e) {}
+            fpError("❌ " + (window.HZErrors ? HZErrors.clean(errMsg, authOptR.status)
+                                             : (errMsg || "Fingerprint check couldn't start. Please try again.")));
             return;
           }
           const authOpts = await authOptR.json();
@@ -1086,7 +1098,7 @@
           } else if (err.name === "AbortError") {
             fpError("❌ Fingerprint verification was cancelled. Please try again.");
           } else {
-            fpError("❌ Verification failed: " + (err.message || "Unknown error"));
+            fpError("❌ " + errText(err, "Verification failed: the fingerprint check didn't complete. Please try again."));
           }
         }
       }
@@ -1166,9 +1178,12 @@
           $("fpHint").textContent = "⏳ Getting enrolment options…";
           const optR = await fetch(`/webauthn/registration-options?emp_id=${encodeURIComponent(empId)}&name=${encodeURIComponent(empId)}`);
           if (!optR.ok) {
-            const errText = await optR.text().catch(() => "");
-            console.error("Enrolment options error:", optR.status, errText);
-            $("fpHint").textContent = "❌ Server error getting enrolment options (HTTP " + optR.status + "). Check server logs.";
+            const errBody = await optR.text().catch(() => "");
+            console.error("Enrolment options error:", optR.status, errBody);
+            let errMsg = "";
+            try { errMsg = JSON.parse(errBody).msg || JSON.parse(errBody).error || ""; } catch(e) {}
+            $("fpHint").textContent = "❌ " + (window.HZErrors ? HZErrors.clean(errMsg, optR.status)
+                                                              : (errMsg || "Enrolment couldn't start. Please try again."));
             $("fpHint").style.color = "#f59e0b";
             btn.disabled = false; btn.textContent = "🔐 Enrol Fingerprint";
             return;
@@ -1238,9 +1253,9 @@
           } else if (err.name === "InvalidStateError") {
             $("fpHint").textContent = "❌ A passkey for this account already exists on this device.";
           } else if (err.name === "SecurityError") {
-            $("fpHint").textContent = "❌ Security error: " + err.message + " (check RP ID / HTTPS config)";
+            $("fpHint").textContent = "❌ Blocked for security: fingerprint enrolment needs the site's secure https:// address (not an IP address). Ask your admin to check the kiosk's address.";
           } else {
-            $("fpHint").textContent = "❌ Enrolment failed: " + (err.message || err.name || "Unknown error");
+            $("fpHint").textContent = "❌ " + errText(err, "Enrolment failed: the fingerprint couldn't be registered. Please try again.");
           }
           btn.disabled = false; btn.textContent = "🔐 Enrol Fingerprint";
         }
@@ -1248,6 +1263,9 @@
 
       /* ── Main flow entry ── */
       async function startFlow() {
+        // The Start click allows sound: the success/failure beep plays when
+        // the result arrives, after the scan (static/js/hz-beep.js).
+        if (window.HZBeep) HZBeep.prime();
         $("startBtn").disabled       = true;
         $("resultBox").style.display = "none";
         $("errorBox").style.display  = "none";
@@ -1274,9 +1292,9 @@
           $("startBtn").disabled       = false;
           $("statusBar").style.display = "none";
           if (err.code === 1) {
-            showError("Location access denied. Please allow location in your browser settings.");
+            showError("Location blocked: allow location access for this site in your browser settings, then try again.");
           } else {
-            showError(err.message || "Something went wrong. Please try again.");
+            showError(errText(err, "Couldn't start: something went wrong. Please try again."));
           }
         }
       }
@@ -1309,7 +1327,7 @@
           $("statusBar").style.display = "none";
           $("methodOverlay").style.display      = "none";
           $("fingerprintOverlay").style.display = "none";
-          showError(err.message || "Something went wrong. Please try again.");
+          showError(errText(err, "Attendance not recorded: something went wrong. Please try again."));
         }
       }
 
@@ -1323,7 +1341,7 @@
         } catch (err) {
           stopCamera();
           $("startBtn").disabled = false;
-          showError(err.message || "Submission failed. Please try again.");
+          showError(errText(err, "Attendance not recorded: the submission failed. Please try again."));
         }
       }
 
@@ -1334,7 +1352,13 @@
         $("statusBar").style.display = "none";
         const empId = await startQRScan();
         if (scanLoop) { cancelAnimationFrame(scanLoop); scanLoop = null; }
-        gEmployeeId = empId.trim().toUpperCase();
+        // A signed badge ("<employee_id>.<16-hex signature>", qr_generator.py)
+        // is sent exactly as scanned: the signature covers the ID as stored,
+        // so upper-casing it turned "Sales-007.<sig>" into a code the server
+        // rejected as "Invalid or unrecognized QR code". Only a bare ID is
+        // normalised. Same rule as the mobile app's parseEmployeeIdFromQR().
+        const scanned = empId.trim();
+        gEmployeeId = /^[^.]+\.[0-9a-f]{16}$/i.test(scanned) ? scanned : scanned.toUpperCase();
       }
 
       async function doFaceStep() {
@@ -1379,15 +1403,21 @@
             liveness:           liveness || undefined,
           }),
         });
-        const result = await resp.json();
+        // readJson never throws: a web page or proxy error instead of JSON
+        // becomes {ok: false, msg: "Server unreachable: ..."} (hz-errors.js).
+        const result = window.HZErrors ? await HZErrors.readJson(resp) : await resp.json();
 
         $("statusBar").style.display = "none";
         $("startBtn").disabled       = false;
 
-        if (!result.ok) { showError(result.msg); return; }
+        if (!result || !result.ok) {
+          showError((result && result.msg) || "Attendance not recorded: the server didn't confirm it. Please try again.");
+          return;
+        }
 
         populateResult(result);
         $("resultBox").style.display = "block";
+        if (window.HZBeep) HZBeep.ok();
         $("subText").textContent     = "Click Start to scan your QR code & verify face";
       }
 
@@ -1409,17 +1439,19 @@
           "Half Day":        { label: "Half Day ⚠️",         cls: "val-red"    },
         };
 
-        if (result.type === "login") {
-          $("resultTitle").textContent  = "Login Recorded ✅";
-          $("rAction").textContent      = "Login";
+        // Check In = login (or the re-login after checking out); Check Out =
+        // logout. A re-login used to be shown as a logout.
+        if (result.type === "login" || result.type === "relogin") {
+          $("resultTitle").textContent  = result.type === "relogin" ? "Checked In Again ✅" : "Check-In Recorded ✅";
+          $("rAction").textContent      = "Check In";
           $("rAction").className        = "val-green";
           $("attTypeRow").style.display = "none";
           $("overtimeRow").style.display= "none";
           const s = statusMap[result.status] || { label: result.status, cls: "val-blue" };
           $("rStatus").textContent = s.label; $("rStatus").className = s.cls;
         } else {
-          $("resultTitle").textContent  = "Logout Recorded ✅";
-          $("rAction").textContent      = "Logout";
+          $("resultTitle").textContent  = "Check-Out Recorded ✅";
+          $("rAction").textContent      = "Check Out";
           $("rAction").className        = "val-blue";
           const s = statusMap[result.status] || { label: result.status, cls: "val-blue" };
           $("rStatus").textContent = s.label; $("rStatus").className = s.cls;

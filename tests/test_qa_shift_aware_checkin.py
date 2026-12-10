@@ -105,7 +105,8 @@ def _qr_fingerprint_checkin(client, seed_employee, mocker, hour, minute, signed_
         sess["wa_fp_verified_at"] = time.time()
     return client.post("/api/employee/qr-face-checkin", data={
         "employee_id": signed_qr(EMP), "auth_combo": "qr_fingerprint",
-    }, content_type="multipart/form-data").get_json()
+    }, content_type="multipart/form-data",
+        headers={"Authorization": f"Bearer {_emp_token(client, seed_employee)}"}).get_json()
 
 
 def _device_checkin(client, seed_admin, mocker, hour, minute):
@@ -130,7 +131,7 @@ def test_employee_app_login_uses_assigned_shift(client, seed_employee, early_shi
     assert _employee_checkin(client, seed_employee, mocker, 8, 0)["status"] == "Half Day Login"
 
 
-def test_offline_sync_login_uses_assigned_shift(client, seed_employee, early_shift, mocker):
+def test_offline_sync_login_uses_assigned_shift(client, seed_employee, early_shift, mocker, app_gps_checkin_on):
     assert _offline_sync(client, seed_employee, mocker, 8, 0)["status"] == "Half Day Login"
 
 
@@ -154,7 +155,7 @@ def test_employee_app_logout_uses_assigned_shift(client, seed_employee, logged_i
     assert (data["action"], data["status"]) == ("logout", "Completed")
 
 
-def test_offline_sync_logout_uses_assigned_shift(client, seed_employee, logged_in_at_six, mocker):
+def test_offline_sync_logout_uses_assigned_shift(client, seed_employee, logged_in_at_six, mocker, app_gps_checkin_on):
     data = _offline_sync(client, seed_employee, mocker, 15, 30)
     assert (data["action"], data["status"]) == ("logout", "Completed")
 

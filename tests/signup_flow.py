@@ -14,10 +14,10 @@ from tests.conftest import patch_package  # noqa: E402
 FAKE_PDF = b"%PDF-1.4\n" + b"x" * 20
 FAKE_PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 20
 MOBILE = "+91 98765 43210"
-# Not in utils/auth.py's common-password corpus: "password123" and other
-# fixture-style passwords now fail _validate_signup_account, which routes
-# the signup through the same validate_new_password() every other set/
-# change/reset path uses (that's the point of the centralized policy).
+# A real password under BOTH password-policy layers: it must clear the
+# length floor and be absent from utils/auth.py's common-password corpus
+# ("password-1234" would be rejected -- signup routes through the same
+# validate_new_password() every other set/change/reset path uses).
 PASSWORD = "Signup-Demo-Pass@7"
 
 
@@ -115,16 +115,6 @@ def upload_documents(client, slug, **extra):
     data = _document_files()
     data.update(extra)
     return client.post(f"/{slug}/settings/company_verification", data=data, content_type="multipart/form-data",
-                       follow_redirects=False)
-
-
-def upload_application_documents(client, application_id, **extra):
-    """Documents through the pre-login page (/create_org/upload_documents),
-    still reached from a rejection email's re-upload link."""
-    data = {"application_id": str(application_id)}
-    data.update(_document_files())
-    data.update(extra)
-    return client.post("/create_org/upload_documents", data=data, content_type="multipart/form-data",
                        follow_redirects=False)
 
 

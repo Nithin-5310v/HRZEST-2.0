@@ -14,6 +14,7 @@ import { getDeviceId } from '../utils/deviceId';
 import useCameraHandoff, { CAMERA_HANDOFF_DELAY_MS } from '../utils/useCameraHandoff';
 import { takeSelfieWithPhoneCamera } from '../utils/phoneCamera';
 import CameraStartupOverlay from '../components/attendance/CameraStartupOverlay';
+import CheckinBeep from '../components/attendance/CheckinBeep';
 import { queuePunch } from '../utils/offlineQueue';
 import { useAuth } from '../store/AuthContext';
 
@@ -45,8 +46,28 @@ const COMBO_META = {
   [COMBO_FACE_FP]:        { icon: 'body-outline',       label: 'Face + Fingerprint',    desc: 'Capture face and verify fingerprint (no QR)' },
 };
 
-export default function AttendanceScannerModal({ visible, onClose, onSuccess }) {
+// The success / failure sound (components/attendance/CheckinBeep.js) is
+// mounted beside the scanner for as long as it is open: the scanner shows a
+// different <Modal> per step, and a sound player inside one of them would
+// be reloaded at every step.
+export default function AttendanceScannerModal(props) {
+  const beepRef = useRef(null);
+  return (
+    <>
+      {props.visible ? <CheckinBeep ref={beepRef} /> : null}
+      <ScannerModalBody {...props} beepRef={beepRef} />
+    </>
+  );
+}
+
+function ScannerModalBody({ visible, onClose, onSuccess, beepRef }) {
+  // Two quick rising notes when the check-in/out was recorded (or saved
+  // offline), two low buzzes when it wasn't.
+  const beep = (kind) => beepRef?.current?.[kind]?.();
   const { user }                        = useAuth();
+  // The signed-in person's own employee ID: an employee's, or the owner
+  // admin's linked profile when the admin app's Me tab opens this.
+  const ownEmployeeId = user?.employeeId || user?.employee_id || user?.emp_id || user?.linkedEmployeeId;
   const [permission, requestPermission] = useCameraPermissions();
 
   const [step, setStep]           = useState('location');
@@ -87,7 +108,7 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
   }, [visible]);
 
   const parseEmployeeIdFromQR = (data) => {
-    if (!data) return user?.employeeId || user?.employee_id || user?.emp_id || "EMP-1001";
+    if (!data) return ownEmployeeId || "EMP-1001";
     let raw = String(data).trim();
     // Signed QR payload from the backend ("<employee_id>.<16-hex-char-hmac>",
     // see qr_generator.py's generate_qr/verify_qr_value) -- forward it
@@ -119,7 +140,7 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
         }
       } catch (_) {}
     }
-    return raw.toUpperCase() || user?.employeeId || user?.employee_id || user?.emp_id || "EMP-1001";
+    return raw.toUpperCase() || ownEmployeeId || "EMP-1001";
   };
 
   const initModal = async () => {
@@ -172,7 +193,7 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
   // ── Submit ───────────────────────────────────────────────────────────────────
   const submitAttendance = async ({ face, combo, empId, liveness }) => {
     setProcessing(true);
-    const targetId = empId || scannedEmpIdRef.current || employeeId || user?.employeeId || user?.employee_id || user?.emp_id || "EMP-1001";
+    const targetId = empId || scannedEmpIdRef.current || employeeId || ownEmployeeId || "EMP-1001";
     const timeNow = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     try {
       const formData = new FormData();
@@ -205,11 +226,13 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
           action === 'logout' ? '✅ Checked Out ⏱' :
           action === 'relogin' ? '🔄 Re-Login Recorded 📍' : '✅ Attendance Recorded 📍';
         const msg = `${res.data.name || targetId}\nStatus: ${res.data.status || 'Verified'}\nTime: ${res.data.time || timeNow}${res.data.shift ? '\nShift: ' + res.data.shift : ''}`;
+        beep('ok');
         Alert.alert(title, msg, [
           { text: 'OK', onPress: () => { onSuccess && onSuccess(res.data); onClose(); } },
         ]);
       } else {
         const errMsg = res?.data?.msg || 'Could not verify attendance.';
+        beep('fail');
         Alert.alert('Verification Failed ❌', errMsg, [
           { text: 'Retry', onPress: () => { setScanned(false); setProcessing(false); setStep('qr'); } },
           { text: 'Cancel', onPress: onClose },
@@ -223,13 +246,15 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
         // (the same offline path the quick check-in button uses), instead
         // of just erroring out with nothing recorded.
         try {
-          await queuePunch(coords?.lat ?? null, coords?.lon ?? null);
+          await queuePunch(coords?.lat ?? null, coords?.lon ?? null, { mocked: !!coords?.mocked });
+          beep('ok');
           Alert.alert(
             'Saved Offline 📍',
             `Could not reach the server, but your check-in at ${timeNow} was saved on this device and will sync automatically once you're back online.`,
             [{ text: 'OK', onPress: () => { onSuccess && onSuccess({ offline: true }); onClose(); } }]
           );
         } catch {
+          beep('fail');
           Alert.alert('Verification Error ❌', 'Connection error and could not save offline. Please try again.', [
             { text: 'Retry', onPress: () => { setScanned(false); setProcessing(false); setStep('qr'); } },
             { text: 'Cancel', onPress: onClose },
@@ -237,6 +262,7 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
         }
       } else {
         const errMsg = e.response?.data?.msg || e.message || 'Connection error. Please try again.';
+        beep('fail');
         Alert.alert('Verification Error ❌', errMsg, [
           { text: 'Retry', onPress: () => { setScanned(false); setProcessing(false); setStep('qr'); } },
           { text: 'Cancel', onPress: onClose },
@@ -282,7 +308,6 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
     const total = Math.min(10, challenge.max_frames || 10);
     for (let i = 0; i < total; i += 1) {
       try {
-        // eslint-disable-next-line no-await-in-loop
         const f = await cameraRef.current.takePictureAsync({
           quality: 0.35, skipProcessing: true, shutterSound: false,
         });
@@ -303,6 +328,7 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
       photo = await cameraRef.current.takePictureAsync({ quality: 0.75 });
     } catch {
       setProcessing(false);
+      beep('fail');
       Alert.alert('Camera Error', 'Failed to capture photo. Please try again.', [
         { text: 'Retry', onPress: () => setProcessing(false) },
         { text: 'Cancel', onPress: onClose },
@@ -311,6 +337,7 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
     }
     if (!photo?.uri) {
       setProcessing(false);
+      beep('fail');
       Alert.alert('Camera Error', 'No photo captured. Please try again.', [
         { text: 'Retry', onPress: () => setProcessing(false) },
         { text: 'Cancel', onPress: onClose },
@@ -324,7 +351,7 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
       await submitAttendance({ face: photo, empId: qrEmpId, liveness });
     } else {
       // Face + Fingerprint: fingerprint already attested, submit now
-      const fpEmpId = user?.employeeId || user?.employee_id || user?.emp_id;
+      const fpEmpId = ownEmployeeId;
       const liveness = await captureLivenessBurst(fpEmpId);
       await submitAttendance({
         face: photo,
@@ -350,7 +377,7 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
     if (authMethod === COMBO_QR_FACE) {
       await submitAttendance({ face: photo, empId: scannedEmpIdRef.current || employeeId });
     } else {
-      const fpEmpId = user?.employeeId || user?.employee_id || user?.emp_id;
+      const fpEmpId = ownEmployeeId;
       await submitAttendance({ face: photo, empId: fpEmpId, combo: COMBO_FACE_FP });
     }
     setProcessing(false);
@@ -365,6 +392,7 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
       const isEnrolled = await LocalAuthentication.isEnrolledAsync();
       if (!hasHw || !isEnrolled) {
         setProcessing(false);
+        beep('fail');
         Alert.alert(
           'Biometric Not Available',
           'No fingerprint or face-ID is enrolled on this device. Please set it up in device settings.',
@@ -381,6 +409,7 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
         nonce = nonceRes.data?.nonce;
       } catch {
         setProcessing(false);
+        beep('fail');
         Alert.alert('Server Error', 'Could not start fingerprint verification. Please check your connection and try again.', [
           { text: 'Retry', onPress: () => setProcessing(false) },
           { text: 'Cancel', onPress: onClose },
@@ -401,6 +430,7 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
           if (!attestRes.data?.ok) throw new Error();
         } catch {
           setProcessing(false);
+          beep('fail');
           Alert.alert('Fingerprint Failed', 'Could not confirm your fingerprint with the server. Please try again.', [
             { text: 'Retry', onPress: () => setProcessing(false) },
             { text: 'Cancel', onPress: onClose },
@@ -416,6 +446,7 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
         }
       } else {
         setProcessing(false);
+        beep('fail');
         Alert.alert('Fingerprint Failed', 'Could not verify your fingerprint. Please try again.', [
           { text: 'Retry', onPress: () => setProcessing(false) },
           { text: 'Cancel', onPress: onClose },
@@ -423,6 +454,7 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
       }
     } catch (e) {
       setProcessing(false);
+      beep('fail');
       Alert.alert('Biometric Error', e.message || 'Authentication error. Please try again.');
     }
     setProcessing(false);
@@ -452,10 +484,10 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
           <Ionicons name="alert-circle-outline" size={56} color="rgba(255,255,255,0.45)" />
           <Text style={styles.permTitle}>Setup Required</Text>
           <Text style={styles.permText}>{locError}</Text>
-          <TouchableOpacity style={styles.permBtn} onPress={() => { setLocError(null); initModal(); }}>
+          <TouchableOpacity accessibilityRole="button" style={styles.permBtn} onPress={() => { setLocError(null); initModal(); }}>
             <Text style={styles.permBtnTxt}>Retry</Text>
           </TouchableOpacity>
-          <TouchableOpacity onPress={onClose} style={styles.cancelBtn}>
+          <TouchableOpacity accessibilityRole="button" onPress={onClose} style={styles.cancelBtn}>
             <Text style={styles.cancelTxt}>Cancel</Text>
           </TouchableOpacity>
         </View>
@@ -470,7 +502,7 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
         <View style={styles.center}>
           <ActivityIndicator color="#fff" size="large" />
           <Text style={styles.loadingTxt}>Getting your location…</Text>
-          <TouchableOpacity onPress={onClose} style={styles.cancelBtn}>
+          <TouchableOpacity accessibilityRole="button" onPress={onClose} style={styles.cancelBtn}>
             <Text style={styles.cancelTxt}>Cancel</Text>
           </TouchableOpacity>
         </View>
@@ -497,10 +529,10 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
           <Text style={styles.permText}>
             Camera is needed to scan your QR code and capture your face for attendance.
           </Text>
-          <TouchableOpacity style={styles.permBtn} onPress={requestPermission}>
+          <TouchableOpacity accessibilityRole="button" style={styles.permBtn} onPress={requestPermission}>
             <Text style={styles.permBtnTxt}>Grant Camera Access</Text>
           </TouchableOpacity>
-          <TouchableOpacity onPress={onClose} style={styles.cancelBtn}>
+          <TouchableOpacity accessibilityRole="button" onPress={onClose} style={styles.cancelBtn}>
             <Text style={styles.cancelTxt}>Cancel</Text>
           </TouchableOpacity>
         </View>
@@ -514,7 +546,7 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
       <Modal visible={visible} animationType="slide" statusBarTranslucent>
         <View style={styles.center}>
           <View style={styles.methodCard}>
-            <TouchableOpacity onPress={onClose} style={styles.methodClose}>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={styles.methodClose}>
               <Ionicons name="close" size={22} color="rgba(255,255,255,0.6)" />
             </TouchableOpacity>
             <Ionicons name="shield-checkmark-outline" size={48} color="#3B82F6" style={{ marginBottom: 12 }} />
@@ -524,7 +556,7 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
             {availCombos.map(id => {
               const c = COMBO_META[id];
               return (
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   key={id}
                   style={[styles.comboBtn, authMethod === id && styles.comboBtnActive]}
                   onPress={() => {
@@ -578,14 +610,14 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
           />
 
           <View style={styles.topBar}>
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               onPress={availCombos.length > 1 ? () => setStep('method') : onClose}
               style={styles.iconBtn}
             >
               <Ionicons name={availCombos.length > 1 ? 'arrow-back' : 'close'} size={22} color="#fff" />
             </TouchableOpacity>
             <Text style={styles.topTitle}>Scan Employee QR</Text>
-            <TouchableOpacity onPress={flipCamera} style={styles.iconBtn}>
+            <TouchableOpacity accessibilityRole="button" onPress={flipCamera} style={styles.iconBtn}>
               <Ionicons name="camera-reverse-outline" size={24} color="#fff" />
             </TouchableOpacity>
           </View>
@@ -608,7 +640,7 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
                 <Text style={styles.locTxt}>Location captured</Text>
               </View>
             )}
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               activeOpacity={0.85}
               style={{
                 backgroundColor: "#2563EB",
@@ -622,7 +654,7 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
                 marginBottom: 6,
                 elevation: 4,
               }}
-              onPress={() => handleQRScan({ data: user?.employeeId || user?.employee_id || "EMP-1001" })}
+              onPress={() => handleQRScan({ data: ownEmployeeId || "EMP-1001" })}
             >
               <Ionicons name="qr-code" size={18} color="#FFFFFF" />
               <Text style={{ color: "#FFFFFF", fontWeight: "700", fontSize: 14 }}>
@@ -656,7 +688,7 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
       <Modal visible={visible} animationType="slide" statusBarTranslucent>
         <View style={styles.center}>
           <View style={styles.fpCard}>
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Back"
               onPress={() => isQRFP ? resetFlow() : setStep('method')}
               style={styles.fpBack}
             >
@@ -686,7 +718,7 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
             {processing ? (
               <ActivityIndicator color="#3B82F6" size="large" style={{ marginTop: 28 }} />
             ) : (
-              <TouchableOpacity style={styles.fpBtn} onPress={handleFingerprint} activeOpacity={0.8}>
+              <TouchableOpacity accessibilityRole="button" style={styles.fpBtn} onPress={handleFingerprint} activeOpacity={0.8}>
                 <Ionicons name="finger-print" size={32} color="#fff" />
                 <Text style={styles.fpBtnTxt}>Verify Biometric</Text>
               </TouchableOpacity>
@@ -720,14 +752,14 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
           />
 
           <View style={styles.topBar}>
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Back"
               onPress={isFaceFP ? () => setStep('fingerprint') : resetFlow}
               style={styles.iconBtn}
             >
               <Ionicons name="arrow-back" size={22} color="#fff" />
             </TouchableOpacity>
             <Text style={styles.topTitle}>Face Verification</Text>
-            <TouchableOpacity onPress={flipCamera} style={styles.iconBtn}>
+            <TouchableOpacity accessibilityRole="button" onPress={flipCamera} style={styles.iconBtn}>
               <Ionicons name="camera-reverse-outline" size={24} color="#fff" />
             </TouchableOpacity>
           </View>
@@ -762,12 +794,12 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
               <ActivityIndicator color="#fff" size="large" style={{ marginTop: 24 }} />
             ) : (
               <>
-                <TouchableOpacity style={styles.captureBtn} onPress={handleCaptureFace} activeOpacity={0.85}>
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Take photo" style={styles.captureBtn} onPress={handleCaptureFace} activeOpacity={0.85}>
                   <View style={styles.captureBtnInner}>
                     <Ionicons name="camera" size={30} color="#2563EB" />
                   </View>
                 </TouchableOpacity>
-                <TouchableOpacity onPress={captureWithPhoneCamera} style={styles.phoneCameraLink}>
+                <TouchableOpacity accessibilityRole="button" onPress={captureWithPhoneCamera} style={styles.phoneCameraLink}>
                   <Text style={styles.phoneCameraTxt}>Camera not showing? Use the phone's camera</Text>
                 </TouchableOpacity>
               </>

@@ -20,12 +20,22 @@ middleware and blueprints/org.py's subdomain-format validation import it
 from here, so a new top-level route only needs to be added to one place.
 """
 import logging
+import re
 
 _log = logging.getLogger("attendance")
+
+# "/tel:+91...", "/mailto:x@y", "/acme/tel:..." -- a link scheme where a page
+# path should be (TenantPrefixMiddleware redirects these home). Group 1 is
+# the home to send them to: "/" or "/<slug>/".
+_LINK_AS_PAGE_RE = re.compile(r"^(/(?:[a-z0-9][a-z0-9-]{0,62}/)?)(?:tel|mailto|sms|callto):", re.IGNORECASE)
 
 RESERVED_PATH_SEGMENTS = frozenset({
     # infra / static
     "static", "healthz", "favicon.ico", "csp-report", "api", "robots.txt", "sitemap.xml",
+    # RFC 9116 security.txt and the disclosure policy (blueprints/security_txt.py)
+    ".well-known", "security.txt", "security-policy",
+    # public pages (blueprints/seo.py, blueprints/legal.py, the /signup page)
+    "llms.txt", "signup", "privacy", "privacy-policy", "terms", "terms-and-conditions",
     # auth / tenant-picker pages (global, not company-scoped)
     "login", "admin_login", "admin-login", "employee_login", "get-started", "create_org", "org_payment_success",
     "mobile_bridge_login",
@@ -41,9 +51,10 @@ RESERVED_PATH_SEGMENTS = frozenset({
     # `state` param. The signup entry points live under /create_org/...
     # instead, already reserved above.
     "oauth",
-    # operator consoles (excluded from this migration entirely). "soc" is the
-    # security-operations console (blueprints/soc.py): never a company slug.
-    "super_admin", "superadmin", "sp_admin", "soc",
+    # operator consoles (excluded from this migration entirely). "socperson" is
+    # the security-operations console (blueprints/soc.py): never a company slug.
+    # "soc" was its old path and stays reserved so no company can take it over.
+    "super_admin", "superadmin", "sp_admin", "socperson", "soc",
     # legacy reserved words carried over from the subdomain era
     "hrms", "www", "admin", "app", "mail", "master",
     "assets", "cdn", "ns1", "ns2",
@@ -61,6 +72,18 @@ class TenantPrefixMiddleware:
         self.wsgi_app = wsgi_app
 
     def __call__(self, environ, start_response):
+        # A phone or email link fetched as if it were a page: crawlers and
+        # site scanners turn href="tel:+91..." into hrzest.com/tel:+91...
+        # (or /<company>/tel:...). It isn't a company or a page, so answer
+        # with a permanent redirect to that site's home instead of a 404.
+        # The Location is built only from a slug-shaped segment, never from
+        # anything else in the path, so it can't redirect off-site.
+        link = _LINK_AS_PAGE_RE.match(environ.get("PATH_INFO", "") or "")
+        if link:
+            start_response("301 Moved Permanently", [
+                ("Location", link.group(1)), ("Content-Length", "0"),
+                ("Cache-Control", "public, max-age=86400")])
+            return [b""]
         try:
             seg = environ.get("PATH_INFO", "").lstrip("/").split("/", 1)[0] or None
         except Exception:

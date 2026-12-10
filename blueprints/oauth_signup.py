@@ -54,8 +54,9 @@ from utils.helpers import tpath, _safe_app_url
 from utils.session_risk import ensure_session_id
 from utils.oauth_client import (
     provider_configured, build_authorize_url, complete_oauth, OAuthError,
-    PERSONAL_EMAIL_DOMAINS,
+    PERSONAL_EMAIL_DOMAINS, binding_ok, set_binding_cookie,
 )
+from utils.tokens import waf_safe_token
 
 oauth_signup_bp = Blueprint("oauth_signup", __name__)
 
@@ -138,14 +139,14 @@ def oauth_signup_start(provider):
         return "Unknown provider", 404
     if not provider_configured(provider):
         flash(f"Sign up with {provider.title()} isn't available right now.", "error")
-        return redirect("/create_org")
+        return redirect("/signup")
     redirect_uri = f"{_safe_app_url()}/create_org/{provider}/callback"
     try:
         url = build_authorize_url(provider, redirect_uri, mode="signup")
     except RuntimeError:
         flash(f"Sign up with {provider.title()} isn't available right now.", "error")
-        return redirect("/create_org")
-    return redirect(url)
+        return redirect("/signup")
+    return set_binding_cookie(redirect(url), url)
 
 
 @oauth_signup_bp.route("/create_org/<provider>/callback")
@@ -155,24 +156,29 @@ def oauth_signup_callback(provider):
         return "Unknown provider", 404
     if request.args.get("error"):
         flash("Sign-up was cancelled. Please try again.", "error")
-        return redirect("/create_org")
+        return redirect("/signup")
     code = request.args.get("code")
     state = request.args.get("state")
     if not code or not state:
         flash("Sign-up failed. Please try again.", "error")
-        return redirect("/create_org")
+        return redirect("/signup")
 
     redirect_uri = f"{_safe_app_url()}/create_org/{provider}/callback"
+    if not binding_ok(request, state):
+        log_security_event("auth.oauth_state_unbound", "OAuth callback without this browser's binding cookie",
+                           level="WARNING", provider=provider)
+        flash("Sign-up failed. Please try again.", "error")
+        return redirect("/signup")
     try:
         identity = complete_oauth(provider, code, state, redirect_uri)
     except OAuthError as exc:
         app_log.warning("oauth_signup.signup_callback_failed: provider=%s error=%s", provider, exc)
         flash("Sign-up failed. Please try again.", "error")
-        return redirect("/create_org")
+        return redirect("/signup")
 
     if identity["mode"] != "signup":
         flash("Sign-up failed. Please try again.", "error")
-        return redirect("/create_org")
+        return redirect("/signup")
 
     blocked = _signup_blocked(identity["email"])
     if blocked:
@@ -189,7 +195,10 @@ def _signup_blocked(email):
     an account, or its company domain already has a trial), else None.
     Checked when the provider sends the user back and again once the code
     is verified, since another signup can land in between."""
-    from blueprints.org import check_duplicate_admin_email
+    from blueprints.org import SIGNUP_BLOCKED_MSG, check_duplicate_admin_email, signup_block_for
+    if signup_block_for(email):
+        flash(SIGNUP_BLOCKED_MSG, "error")
+        return redirect(tpath("/login"))
     if check_duplicate_admin_email(email):
         flash("An account already exists for this email. Try signing in instead.", "error")
         return redirect(tpath("/login"))
@@ -230,7 +239,7 @@ def _start_pending_signup(provider, identity):
     way back to the row, so it travels in the verify link and form."""
     from database import get_master_db
     from blueprints.org import _generate_otp, _OTP_TTL_MINUTES, send_org_signup_otp_email
-    token = secrets.token_urlsafe(32)
+    token = waf_safe_token(32)
     otp_code = _generate_otp()
     conn = get_master_db()
     cur = conn.cursor()
@@ -288,7 +297,7 @@ def _run_on_pending(sql, params):
 
 def _expired_signup():
     flash("This sign-up has expired. Please start again.", "error")
-    return redirect("/create_org")
+    return redirect("/signup")
 
 
 @oauth_signup_bp.route("/create_org/oauth/verify", methods=["GET"])
@@ -391,7 +400,7 @@ def _provision_oauth_signup(provider, subject, email, name):
     if not ok:
         app_log.error("oauth_signup provisioning failed: provider=%s domain=%s error=%s", provider, domain, err)
         flash("Could not create your organisation. Please try again or contact support.", "error")
-        return redirect("/create_org")
+        return redirect("/signup")
 
     db_name = "att_" + portal_subdomain.replace("-", "_")
 
@@ -460,7 +469,7 @@ def oauth_login_start(provider):
     except RuntimeError:
         flash(f"Sign in with {provider.title()} isn't available right now.", "error")
         return redirect(tpath("/login"))
-    return redirect(url)
+    return set_binding_cookie(redirect(url), url)
 
 
 @oauth_signup_bp.route("/oauth/callback/<provider>")
@@ -477,6 +486,11 @@ def oauth_login_callback(provider):
         flash("Sign-in failed. Please try again.", "error")
         return redirect("/login")
 
+    if not binding_ok(request, state):
+        log_security_event("auth.oauth_state_unbound", "OAuth callback without this browser's binding cookie",
+                           level="WARNING", provider=provider)
+        flash("Sign-in failed. Please try again.", "error")
+        return redirect("/login")
     redirect_uri = f"{_safe_app_url()}/oauth/callback/{provider}"
     try:
         identity = complete_oauth(provider, code, state, redirect_uri)
@@ -509,6 +523,18 @@ def oauth_login_callback(provider):
 
     username, role, _active = row
     g.tenant_db = db_name  # request-scoped; makes the log line below (and anything else this request touches) resolve against the right schema
+    # Same account checks as the password login (security review
+    # 2026-11-20): an HR/manager whose employment has ended, or a company
+    # whose KYC documents were rejected, can't get in through OAuth either.
+    from blueprints.auth import _kyc_verification_blocks_login
+    from utils.auth import access_ended_message, employment_ended_on
+    _ended_on = employment_ended_on(username)
+    if _ended_on:
+        flash(access_ended_message(_ended_on), "error")
+        return redirect(f"/{subdomain}/login")
+    if _kyc_verification_blocks_login():
+        flash("Your company's documents were not approved. Check your email for details.", "error")
+        return redirect(f"/{subdomain}/login")
     _start_admin_session(username, role)
     log_security_event(
         "auth.oauth_login_success", f"OAuth login for '{username}' via {provider}",

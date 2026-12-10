@@ -27,6 +27,7 @@ import { shareBase64File } from "../../utils/fileShare";
 import SaasFilterSheet from "../../components/common/SaasFilterSheet";
 import { useTheme } from "../../store/ThemeContext";
 
+import { errorMessage } from "../../api/errors";
 const MONTHS = [
   "January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December"
@@ -143,7 +144,7 @@ export default function SalaryPayslipsScreen({ navigation }) {
                   Alert.alert("Failed", res?.data?.msg || "Could not unlock payroll.");
                 }
               } catch (e) {
-                Alert.alert("Failed", e?.response?.data?.msg || "Could not unlock payroll.");
+                Alert.alert("Failed", errorMessage(e, "Could not unlock payroll."));
               }
               setPayrollLoading(false);
             },
@@ -171,7 +172,7 @@ export default function SalaryPayslipsScreen({ navigation }) {
                 Alert.alert("Failed", res?.data?.msg || "Could not lock payroll.");
               }
             } catch (e) {
-              Alert.alert("Failed", e?.response?.data?.msg || "Could not lock payroll.");
+              Alert.alert("Failed", errorMessage(e, "Could not lock payroll."));
             }
             setPayrollLoading(false);
           },
@@ -192,7 +193,7 @@ export default function SalaryPayslipsScreen({ navigation }) {
         Alert.alert("Export Failed", res?.data?.msg || "Could not generate the salary report.");
       }
     } catch (e) {
-      Alert.alert("Export Failed", e?.response?.data?.msg || "Could not generate the salary report.");
+      Alert.alert("Export Failed", errorMessage(e, "Could not generate the salary report."));
     } finally {
       setExporting(false);
     }
@@ -209,7 +210,7 @@ export default function SalaryPayslipsScreen({ navigation }) {
         Alert.alert("Email Failed", res?.data?.msg || `Could not send payslip for ${employee.name}.`);
       }
     } catch (e) {
-      Alert.alert("Email Failed", e?.response?.data?.msg || `Could not send payslip for ${employee.name}.`);
+      Alert.alert("Email Failed", errorMessage(e, `Could not send payslip for ${employee.name}.`));
     }
     setEmailing(false);
   };
@@ -343,7 +344,7 @@ export default function SalaryPayslipsScreen({ navigation }) {
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Select Month</Text>
-              <TouchableOpacity onPress={() => setMonthModalVisible(false)}>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close" onPress={() => setMonthModalVisible(false)}>
                 <Ionicons name="close" size={22} color={colors.text} />
               </TouchableOpacity>
             </View>
@@ -351,7 +352,7 @@ export default function SalaryPayslipsScreen({ navigation }) {
               data={MONTHS}
               keyExtractor={(item) => item}
               renderItem={({ item }) => (
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   style={[
                     styles.pickerOption,
                     selectedMonth === item && styles.pickerOptionActive,
@@ -390,7 +391,7 @@ export default function SalaryPayslipsScreen({ navigation }) {
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Select Year</Text>
-              <TouchableOpacity onPress={() => setYearModalVisible(false)}>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close" onPress={() => setYearModalVisible(false)}>
                 <Ionicons name="close" size={22} color={colors.text} />
               </TouchableOpacity>
             </View>
@@ -398,7 +399,7 @@ export default function SalaryPayslipsScreen({ navigation }) {
               data={YEARS}
               keyExtractor={(item) => item}
               renderItem={({ item }) => (
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   style={[
                     styles.pickerOption,
                     selectedYear === item && styles.pickerOptionActive,

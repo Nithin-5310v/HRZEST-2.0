@@ -41,6 +41,9 @@ HRZEST/
 │   │                               HR, employee self-service, Platform Admin
 │   ├── _*.html                     shared pieces (registration checklist, chat widget,
 │   │                               login promo, employee sidebar)
+│   ├── employee_portal/, settings/,  partials of the three largest pages: one file per
+│   │   employees/                  view / panel / modal, plus _styles and _script(s);
+│   │                               the page template is an outline of {% include %}s
 │   └── soc/                        SOC console pages
 │
 │ ═══ 2. CSS  +  3. Front-end JavaScript ══════════════════════════════════════════
@@ -122,7 +125,7 @@ HRZEST/
 │ ═══ 11. Tests & QA ═══════════════════════════════════════════════════════════════
 ├── tests/                          ~160 pytest files (back end, API, pages)
 ├── tests_e2e/                      Playwright browser tests
-├── qa_audit/                       QA audit baselines
+├── qa_audit/                       QA audit helper scripts
 ├── pytest.ini, requirements-dev.txt, docker-compose.test.yml
 │
 │ ═══ 12. Deployment & operations ════════════════════════════════════════════════
@@ -131,11 +134,13 @@ HRZEST/
 ├── .github/                        CI workflows, Dependabot
 ├── observability/                  logs + alerts (Alloy → Loki → Grafana)
 ├── nginx/, nginx.conf, nginx.conf.example, init-letsencrypt.sh
-├── Containerfile, compose*.yaml, entrypoint.sh, deploy.sh, gunicorn.conf.py, Procfile
+├── Containerfile, compose*.yaml, entrypoint.sh, deploy.sh, gunicorn.conf.py
 ├── requirements.txt, requirements.lock, .python-version
 │
 │ ═══ 13. Docs ══════════════════════════════════════════════════════════════════════
-├── docs/                           SECURITY_HARDENING.md, SOC.md, RESTORE.md,
+├── docs/                           developer/ (the developer guide — start at
+│                                   docs/developer/README.md), SECURITY_HARDENING.md,
+│                                   SOC.md, RESTORE.md, FIREWALL.md, ENCRYPTION_AT_REST.md,
 │                                   MODERNIZATION.md, QA_AUDIT.md, DEPENDENCIES.txt,
 │                                   HRzest_Project_Overview.pptx
 └── README.md, PROJECT_STRUCTURE.md, SECURITY.md      (kept at the top, where GitHub looks)
@@ -150,8 +155,8 @@ HRZEST/
 | Area | Pages |
 | --- | --- |
 | Public site & sign-up | `landing.html` (home), `create_org.html` (one-step sign-up + inline email code), `create_org_verify_otp.html` (Google/Microsoft sign-up code), `create_org_pay.html`, `create_org_setup_trial.html`, `create_org_upload_documents.html`, `create_org_pending.html`, `create_org_status.html` |
-| Login & account security | `admin_login.html` (one login page for admin, HR, manager, employee), `mfa_verify.html`, `step_up_mfa.html`, `admin_mfa_required.html`, `*_forgot_password.html`, `*_reset_password.html`, `force_change_pin.html`, `security_lockout.html` |
-| Company admin dashboard | `admin_base.html` (layout: sidebar, banners, registration checklist, chat widget), `admin.html` (dashboard), `employees.html`, `employee_detail.html`, `edit_employee.html`, `today_attendance.html`, `bulk_attendance.html`, `monthly_report.html`, `leave_*.html`, `overtime.html`, `salary.html`, `salary_report.html`, `payroll_settings.html`, `admin_payslips.html`, `onboarding*.html`, `offer_letter*.html`, `performance*.html`, `analytics.html`, `org_chart.html`, `activity_log.html`, `admin_tools.html`, `settings.html`, `profile.html`, `company_details.html`, `company_verification.html`, `seat_checkout.html`, `pay_overdue_bill.html`, `id_card_template_editor.html` |
+| Login & account security | `admin_login.html` (one login page for admin, HR, manager, employee; email + password), `mfa_verify.html`, `step_up_mfa.html`, `admin_mfa_required.html`, `forgot_password.html` (one form, by email, any company), `*_reset_password.html`, `force_change_pin.html`, `security_lockout.html` |
+| Company admin dashboard | `admin_base.html` (layout: sidebar, banners, registration checklist, chat widget), `admin.html` (dashboard), `employees.html`, `employee_detail.html`, `edit_employee.html`, `today_attendance.html`, `bulk_attendance.html`, `monthly_report.html`, `leave_*.html`, `overtime.html`, `salary.html`, `salary_report.html`, `payroll_settings.html`, `admin_payslips.html`, `onboarding*.html`, `offer_letter*.html`, `performance*.html`, `analytics.html`, `org_chart.html`, `activity_log.html`, `admin_tools.html`, `settings.html`, `profile.html`, `company_details.html`, `company_verification.html`, `pay_overdue_bill.html`, `id_card_template_editor.html` |
 | HR dashboard | `hr_dashboard.html` |
 | Employee self-service | `employee_portal.html`, `employee_profile.html`, `employee_attendance_detail.html`, `my_compoff.html`, `my_onboarding.html`, `my_performance.html` |
 | Platform Admin (SaaS operator) | `super_admin_*.html` — dashboard, company profiles, applications, duplicate alerts, audit log, support tickets, SOC view |
@@ -202,7 +207,7 @@ Plain JavaScript (no framework, no build step).
 
 ## 4. Back end (Flask)
 
-**Language:** Python 3.13 (`.python-version`). **Framework:** Flask 3, served by Gunicorn.
+**Language:** Python 3.14 (`.python-version`). **Framework:** Flask 3, served by Gunicorn.
 
 | Layer | Where | What it does |
 | --- | --- | --- |
@@ -229,10 +234,10 @@ Plain JavaScript (no framework, no build step).
 | Infrastructure | `core.py` (home page, CSP reports, mobile token API, web-session bridge), `health.py` (`/healthz`), `seo.py`, `privacy.py`, `honeypot_routes.py` |
 
 **Main `utils/` groups**
-- **Money:** `salary_utils.py`, `plan_limits.py`, `razorpay_utils.py`, `payment_history.py`, `payout_utils.py`, `receipt_pdf.py`
+- **Money:** `salary_utils.py`, `plan_limits.py`, `razorpay_utils.py`, `payment_history.py`, `payout_utils.py`, `tax_invoice.py`
 - **Attendance:** `attendance_utils.py`, `leave_utils.py`, `geo.py`, `face_utils.py`, `liveness.py`, `punch_integrity.py`, `config.py`
-- **Email, chat & files:** `email_utils.py` (queued email), `chat_utils.py`, `push_utils.py`, `storage.py`, `csv_export.py`, `task_queue.py`
-- **AI:** `ai_client.py`, `ai_assistant.py`, `ai_helpdesk.py`, `ai_resume_parser.py`, `ai_interview_evaluator.py`, `ai_attrition_analytics.py`
+- **Email, chat & files:** `email_utils.py` (queued email), `chat_utils.py`, `push_utils.py`, `storage.py`, `csv_export.py`
+- **AI:** `ai_client.py`, `ai_assistant.py`, `ai_helpdesk.py`, `ai_interview_evaluator.py`, `ai_attrition_analytics.py`
 - **Shared:** `helpers.py` (company settings, uploads, `tpath()`, `static_url()`), `tenant_routing.py`, `request_guard.py`
 - **Security:** see block 10.
 
@@ -298,7 +303,7 @@ https://<server>/<company>/login   ──►  tenants.subdomain = "<company>"  �
 
 ## 8. Mobile app
 
-**Where:** `mobile/` — Expo SDK 57, React Native 0.86, React 19. Admin, HR, manager and employee in one app. It runs in **Expo Go** for development (see `mobile/.env.example` for the server address, `EXPO_PUBLIC_API_BASE_URL`).
+**Where:** `mobile/` — Expo SDK 58, React Native 0.88, React 19. Admin, HR, manager and employee in one app. It runs in **Expo Go** for development (see `mobile/.env.example` for the server address, `EXPO_PUBLIC_API_BASE_URL`).
 
 | Part | Where |
 | --- | --- |
@@ -320,7 +325,6 @@ https://<server>/<company>/login   ──►  tenants.subdomain = "<company>"  �
 | --- | --- |
 | Scheduled jobs (APScheduler, started in `wsgi.py`): daily attendance report, auto-debit billing, billing reconciliation, dunning, salary disbursement prep, trial expiry + reminder, security detections, audit anchor + verify, privacy retention purge | `wsgi.py`, the matching `blueprints/` / `utils/` module, `utils/job_runs.py` (runs each job once across processes) |
 | Worker threads: email queue, company-document verification | `utils/email_utils.py`, `utils/document_verification.py` |
-| Heavy jobs (PDF / Excel) | `utils/task_queue.py` (Redis + RQ when configured) |
 | Payments | Razorpay — `utils/razorpay_utils.py`, `blueprints/billing.py`, `webhooks.py` |
 | Email | SMTP — `utils/email_utils.py` |
 | AI | Anthropic Claude — `utils/ai_client.py` |
@@ -355,7 +359,7 @@ More detail: `SECURITY.md`, `docs/SECURITY_HARDENING.md`.
 | End-to-end browser tests | `tests_e2e/` (Playwright) | see `tests_e2e/README.md` |
 | Mobile tests | `mobile/**/__tests__/` (Jest + React Native Testing Library) | `npx jest` in `mobile/` |
 | Dashboard wiring audit | `tests/dashboard_audit.py` + `tests/test_dashboard_wiring.py` (dead links, unescaped HTML, unlabeled fields…) | part of pytest |
-| QA audit baselines | `qa_audit/`, `docs/QA_AUDIT.md` | |
+| QA audit scripts | `qa_audit/`, `docs/QA_AUDIT.md` | |
 
 ---
 
@@ -363,14 +367,15 @@ More detail: `SECURITY.md`, `docs/SECURITY_HARDENING.md`.
 
 | What | Where |
 | --- | --- |
-| Live server (EC2) | systemd + Gunicorn (`gunicorn.conf.py`) behind nginx, PostgreSQL on the same host. It **pulls `main` automatically** once its CI checks pass: `scripts/ec2_autodeploy.sh`, `scripts/hrzest-autodeploy.service` / `.timer`, `scripts/install_ec2_autodeploy.sh` |
+| Live server (EC2) | systemd + Gunicorn (`gunicorn.conf.py`) behind nginx, PostgreSQL on the same host. Every 2 minutes it deploys whatever the **`production` branch** points at, which Jenkins moves only after a release is approved (the commit must also be on `main` with green CI): `scripts/ec2_autodeploy.sh`, `scripts/hrzest-autodeploy.service` / `.timer`, `scripts/install_ec2_autodeploy.sh`. See [docs/developer/ci-and-release.md](docs/developer/ci-and-release.md) |
 | Container route | `Containerfile` (Podman), `compose.yaml` (+ `compose.prod.yaml`, `compose.lowmem.yaml`, `compose.image.yaml`), `entrypoint.sh`, `deploy.sh`, `scripts/deploy_verified_image.sh` |
 | Web server | `nginx/nginx.conf.template` (rendered by `init-letsencrypt.sh`), `nginx.conf`, `nginx.conf.example` |
-| CI (GitHub Actions) | `.github/workflows/ci-cd.yml` (lint, Bandit, pytest, Semgrep, Podman build), `security.yml`, `dast.yml`, `deploy.yml` (SSH deploy job, currently disabled); `.github/dependabot.yml` |
+| CI (GitHub Actions) | `.github/workflows/ci-cd.yml` (flake8, pip-audit, Bandit, pytest, Semgrep), `deploy.yml` (static analysis, Pytest, DB-role and browser tests, Podman build, signed image; its deploy job is disabled), `security.yml`, `mobile-tests.yml`, `mobile-update.yml` (OTA updates), `dast.yml`; `.github/dependabot.yml` |
+| CD (Jenkins, on the office PC) | `Jenkinsfile`, `ci/jenkins/` — `develop` → development copy, `main` → approval → `production` branch |
 | Host & backups | `scripts/host_hardening.sh`, `scripts/backup_db.sh`, `hrzest-backup.service` / `.timer`, `scripts/provision_db_roles.py` |
 | Logs & monitoring | `observability/` (Grafana Alloy → Loki → Grafana, security alert rules) |
 | Dependencies | `requirements.txt`, `requirements.lock` (hash-pinned), `requirements-dev.txt`, `docs/DEPENDENCIES.txt`; `mobile/package.json` |
-| Other | `desktop_agent/wifi_posture_agent.py` (office Wi-Fi check for the employee portal), `Procfile` (PaaS hosts) |
+| Other | `desktop_agent/wifi_posture_agent.py` (office Wi-Fi check for the employee portal) |
 
 ---
 
@@ -378,7 +383,9 @@ More detail: `SECURITY.md`, `docs/SECURITY_HARDENING.md`.
 
 At the top: `README.md` (setup) · `PROJECT_STRUCTURE.md` (this map) · `SECURITY.md` (security policy).
 
-In `docs/`: `docs/SECURITY_HARDENING.md` · `docs/SOC.md` · `docs/RESTORE.md` (backup restore) · `docs/MODERNIZATION.md` · `docs/QA_AUDIT.md` · `docs/HRzest_Project_Overview.pptx`
+**Developer guide:** [`docs/developer/`](docs/developer/README.md) — architecture, local setup, conventions, testing, CI and release, sign-in and security, database, configuration, mobile, troubleshooting.
+
+In `docs/`: `docs/SECURITY_HARDENING.md` · `docs/ENCRYPTION_AT_REST.md` · `docs/FIREWALL.md` · `docs/SOC.md` · `docs/RESTORE.md` (backup restore) · `docs/TESTING_DATABASE.md` · `docs/BARE_METAL_TO_CONTAINERS.md` · `docs/MODERNIZATION.md` · `docs/QA_AUDIT.md` · `docs/HRzest_Project_Overview.pptx`
 
 ---
 

@@ -58,6 +58,17 @@ def _init_core_tables(cursor, db):
             name VARCHAR(100) NOT NULL
         )
     """)
+    # Per-person admin UI preferences (so far: which menu items are pinned to
+    # the top of the left sidebar -- static/sidebar.js, POST /api/sidebar_pins).
+    # Keyed by the login the session carries (admin username, or an HR/manager's
+    # employee ID), so it follows the person to another computer.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS admin_ui_prefs (
+            username VARCHAR(150) PRIMARY KEY,
+            sidebar_pins TEXT NOT NULL DEFAULT '',
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
     # Company-wide policies (Terms, Rules, POSH, etc.) -- previously just
     # hardcoded static text in templates/employee_portal.html; this table
     # backs blueprints/policies.py's admin+HR CRUD (surfaced as the HR
@@ -523,6 +534,24 @@ def _init_core_tables(cursor, db):
             updated_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """)
+    # Signed-in sessions, so people can see and end their own and the SOC can
+    # list them (utils/session_registry.py). Whether one is still alive also
+    # depends on session_risk.status (logout, password change, revocation).
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS user_sessions (
+            sid          VARCHAR(64)  PRIMARY KEY,
+            identifier   VARCHAR(150) NOT NULL,
+            kind         VARCHAR(20)  NOT NULL,
+            started_at   TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            last_seen_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            ip           VARCHAR(64),
+            network      VARCHAR(64),
+            browser      VARCHAR(80),
+            ended_at     TIMESTAMP,
+            ended_reason VARCHAR(80)
+        )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_user_sessions_identifier ON user_sessions (identifier, last_seen_at DESC)")
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS security_events (
             id          SERIAL PRIMARY KEY,
@@ -543,6 +572,13 @@ def _init_core_tables(cursor, db):
     # address did" and "everything about this account" over a time window.
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_security_events_ip ON security_events (ip, created_at DESC)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_security_events_ident ON security_events (identifier, created_at DESC)")
+    # The company the request ran as (extensions.log_security_event). The path
+    # cannot say: utils/tenant_routing.py moves the /<company>/ prefix out of it
+    # before the app sees the request. Not part of the hash chain's column list
+    # (migrations/audit_integrity.py), so the value is also written into
+    # extra_json, which is hashed.
+    cursor.execute("ALTER TABLE security_events ADD COLUMN IF NOT EXISTS tenant VARCHAR(100)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_security_events_tenant ON security_events (tenant, created_at DESC)")
 
     # Immutable + tamper-evident audit trail: audit_logs (data/config
     # changes) and security_events (auth/access events) are append-only
@@ -556,11 +592,11 @@ def _init_core_tables(cursor, db):
     init_audit_integrity(cursor, db)
 
     # Application-layer IP ban list -- the SOC dashboard's "one-click ban"
-    # tactical mitigation. Not a substitute for a real edge/WAF ban (e.g.
-    # Cloudflare), since a request still costs a TLS handshake + one Python
-    # request cycle before _enforce_ip_ban rejects it -- but it needs no
-    # cloud API credentials and takes effect immediately app-wide, with no
-    # redeploy needed.
+    # tactical mitigation. It takes effect here at once, app-wide, with no
+    # redeploy; the firewall agent (scripts/firewall_agent/) copies the
+    # platform-wide rows to the host firewall and, when the AWS edge exists,
+    # to its WAF block list within seconds, so a banned source stops costing
+    # a TLS handshake and a Python request too (docs/FIREWALL.md).
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS banned_ips (
             ip         VARCHAR(45) PRIMARY KEY,
@@ -568,6 +604,32 @@ def _init_core_tables(cursor, db):
             banned_by  VARCHAR(150),
             banned_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             expires_at TIMESTAMP DEFAULT NULL
+        )
+    """)
+    # Network (CIDR) bans: a whole range, e.g. the hosting block a botnet is
+    # rotating through. Platform-wide only, hence always `public`. Typed CIDR
+    # on purpose: _enforce_ip_ban matches every request against it, and a
+    # malformed text value there would be a cast error -- a 500 for every
+    # visitor -- instead of a ban. The GiST index serves `inet <<= cidr`.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS public.banned_cidrs (
+            cidr       CIDR PRIMARY KEY,
+            reason     VARCHAR(300),
+            banned_by  VARCHAR(150),
+            banned_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            expires_at TIMESTAMP DEFAULT NULL
+        )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_banned_cidrs_gist ON public.banned_cidrs USING gist (cidr inet_ops)")
+    # "Sign out everyone" (utils/session_cutoff.py): sessions and API tokens
+    # issued before valid_after are refused. One row, platform-wide, hence
+    # always `public`. TIMESTAMPTZ: it is compared both with epoch seconds
+    # (browser sessions) and with the TIMESTAMP issue times in api_tokens.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS public.session_cutoff (
+            id          SMALLINT PRIMARY KEY CHECK (id = 1),
+            valid_after TIMESTAMPTZ NOT NULL,
+            set_by      VARCHAR(150)
         )
     """)
 
@@ -764,6 +826,7 @@ def _init_core_tables(cursor, db):
             session_timeout    INT DEFAULT 30,
             late_deduction_pct DECIMAL(5,2) DEFAULT 10.00,
             half_day_deduction_pct DECIMAL(5,2) DEFAULT 50.00,
+            half_day_min_hours DECIMAL(4,2) DEFAULT 3.00,
             grace_minutes      INT DEFAULT 15,
             holiday_pay        VARCHAR(20) DEFAULT 'paid' CHECK (holiday_pay IN ('paid','unpaid')),
             leave_pay          VARCHAR(20) DEFAULT 'exclude' CHECK (leave_pay IN ('exclude','absent')),
@@ -811,3 +874,85 @@ def _init_core_tables(cursor, db):
             db.commit()
         except Exception as exc:
             app_log.warning("Migration: ALTER company_settings ADD COLUMN %s failed: %s", col, exc, exc_info=True)
+
+    # employees.access_role holds the RBAC role a person is assigned (a role_key
+    # from the roles table below), kept SEPARATE from employees.role, which
+    # stays the free-text job title/designation. Login routing (blueprints/
+    # auth.py) reads access_role to decide the admin-side dashboard; role is
+    # only a label. Nullable: a regular employee has no access_role.
+    cursor.execute("ALTER TABLE employees ADD COLUMN IF NOT EXISTS access_role VARCHAR(50)")
+    db.commit()
+
+    # ── Roles & Access (per-company RBAC) ──────────────────────────────────
+    # A company defines its own roles (e.g. "Senior HR", "Junior HR") on top
+    # of the four base types. role_key is what lands in admin_users.role /
+    # employees.role and what session['admin_role'] carries; base_type decides
+    # which admin panel the role lands on (utils/auth.py role_required and
+    # blueprints/auth.py's login routing). role_permissions holds the per-module
+    # access the Settings "Roles & Access" screen edits, read by
+    # utils.helpers' can_access(). Seeded with the four system roles so existing
+    # admin/hr/manager/employee accounts keep working unchanged; system roles
+    # cannot be deleted (is_system), and 'admin' is the full-access base type.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS roles (
+            id SERIAL PRIMARY KEY,
+            role_key VARCHAR(50) UNIQUE NOT NULL,
+            display_name VARCHAR(80) NOT NULL,
+            base_type VARCHAR(20) NOT NULL
+                CHECK (base_type IN ('admin','hr','manager','employee','custom')),
+            is_system BOOLEAN DEFAULT FALSE,
+            parent_role_key VARCHAR(50),
+            description VARCHAR(255),
+            data_scope VARCHAR(10) NOT NULL DEFAULT 'company'
+                CHECK (data_scope IN ('company','team')),
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS role_permissions (
+            id SERIAL PRIMARY KEY,
+            role_key VARCHAR(50) NOT NULL REFERENCES roles(role_key) ON DELETE CASCADE,
+            module VARCHAR(40) NOT NULL,
+            access VARCHAR(10) NOT NULL DEFAULT 'none'
+                CHECK (access IN ('none','view','edit')),
+            UNIQUE (role_key, module)
+        )
+    """)
+    db.commit()
+    # Seed the two fixed dashboards (idempotent -- never overwrites an edited
+    # row): Administrator and Employee. Every other role (HR, Manager, Senior
+    # HR Manager, ...) is one the company creates in Settings -> Roles & Access
+    # and assigns to an employee; an employee with no assigned role gets only
+    # the employee dashboard.
+    cursor.executemany(
+        "INSERT INTO roles (role_key, display_name, base_type, is_system) "
+        "VALUES (%s,%s,%s,TRUE) ON CONFLICT (role_key) DO NOTHING",
+        [
+            ("admin", "Administrator", "admin"),
+            ("employee", "Employee", "employee"),
+        ],
+    )
+    # Companies seeded 'hr' and 'manager' as system roles before this keep
+    # them as custom roles -- see migrations/column_migrations.py's
+    # _run_default_roles_to_custom_migration().
+    db.commit()
+    # Seed sensible default per-module access for the system roles. Modules are
+    # the admin-side feature areas the Roles & Access grid exposes; 'admin'
+    # gets full edit everywhere, the rest start scoped. Idempotent per cell.
+    _rbac_modules = ("employees", "attendance", "payroll", "leaves",
+                     "announcements", "tickets", "overtime", "performance",
+                     "onboarding", "resignations", "reports", "admin_tools",
+                     "organization")
+    # The Administrator gets full access; custom roles start with no access
+    # (utils.helpers.rbac.create_role).
+    _rbac_defaults = {
+        "admin": {_m: "edit" for _m in _rbac_modules},
+        "employee": {_m: "none" for _m in _rbac_modules},
+    }
+    for _role_key, _perms in _rbac_defaults.items():
+        cursor.executemany(
+            "INSERT INTO role_permissions (role_key, module, access) VALUES (%s,%s,%s) "
+            "ON CONFLICT (role_key, module) DO NOTHING",
+            [(_role_key, _m, _perms.get(_m, "none")) for _m in _rbac_modules],
+        )
+    db.commit()

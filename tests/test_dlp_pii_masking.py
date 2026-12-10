@@ -50,8 +50,14 @@ def pii_employee(db_engine):
 
 @pytest.fixture
 def soc_role_admin(seed_admin, db_engine):
-    """Promotes the seeded admin to soc_analyst for the duration of the test."""
+    """Promotes the seeded admin to soc_analyst for the duration of the test,
+    with Employees: view in Settings -> Roles & Access (employee_detail
+    checks it), so what's left to test is the masking."""
     cur = db_engine.cursor()
+    cur.execute("INSERT INTO roles (role_key, display_name, base_type) VALUES ('soc_analyst','SOC analyst','custom') "
+                "ON CONFLICT (role_key) DO NOTHING")
+    cur.execute("INSERT INTO role_permissions (role_key, module, access) VALUES ('soc_analyst','employees','view') "
+                "ON CONFLICT (role_key, module) DO UPDATE SET access=EXCLUDED.access")
     cur.execute("UPDATE admin_users SET role='soc_analyst' WHERE username=%s", (seed_admin["username"],))
     db_engine.commit()
     cur.close()
@@ -74,6 +80,8 @@ class TestEmployeeDetailMasking:
     def test_manager_sees_masked_pii(self, client, seed_admin, db_engine, pii_employee):
         cur = db_engine.cursor()
         cur.execute("UPDATE admin_users SET role='manager' WHERE username=%s", (seed_admin["username"],))
+        # A manager sees only their own team: put the employee in it.
+        cur.execute("UPDATE employees SET manager_id=%s WHERE employee_id=%s", (seed_admin["username"], pii_employee))
         db_engine.commit()
         cur.close()
         try:
@@ -121,6 +129,8 @@ class TestEmployeeProfileMasking:
     def test_manager_sees_masked_salary(self, client, seed_admin, db_engine, pii_employee):
         cur = db_engine.cursor()
         cur.execute("UPDATE admin_users SET role='manager' WHERE username=%s", (seed_admin["username"],))
+        # A manager sees only their own team: put the employee in it.
+        cur.execute("UPDATE employees SET manager_id=%s WHERE employee_id=%s", (seed_admin["username"], pii_employee))
         db_engine.commit()
         cur.close()
         try:
@@ -147,7 +157,7 @@ class TestPayrollBulkRoutesAdminOnly:
         cur.close()
         _admin_session(client, seed_admin["username"], role="manager")
         resp = client.get("/view_salary")
-        assert resp.status_code == 403
+        assert resp.status_code == 302 and resp.headers["Location"].endswith("/admin")
         cur = db_engine.cursor()
         cur.execute("UPDATE admin_users SET role='admin' WHERE username=%s", (seed_admin["username"],))
         db_engine.commit()

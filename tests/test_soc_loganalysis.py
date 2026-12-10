@@ -131,6 +131,19 @@ def test_possible_success_after_many_attempts():
     assert r["sources"][0]["verdict"] == "block"
 
 
+def test_a_sources_score_is_exactly_the_parts_it_shows():
+    lines = [nginx("45.33.32.21", "/login", 200, "POST", ts=ts_at(i)) for i in range(12)]
+    lines.append(nginx("45.33.32.21", "/login", 302, "POST", ts=ts_at(13)))
+    lines += [nginx("45.33.32.40", "/", 200)]
+    r = run(lines)
+    for s in r["sources"]:
+        assert s["score"] == min(100, sum(p["points"] for p in s["score_parts"]))
+        assert all(p["what"] and p["points"] > 0 for p in s["score_parts"])
+    attacker = next(s for s in r["sources"] if s["ip"] == "45.33.32.21")
+    assert {"what": "possible_success", "severity": "critical", "points": 40} in attacker["score_parts"]
+    assert next(s for s in r["sources"] if s["ip"] == "45.33.32.40")["score_parts"] == []
+
+
 def test_a_single_normal_login_redirect_is_not_flagged():
     r = run([nginx("45.33.32.22", "/login", 302, "POST")])
     assert "possible_success" not in ids(r) and "bruteforce" not in ids(r)
@@ -202,6 +215,16 @@ def test_timeline_bucket_scales_with_span():
     assert long_["timeline"]["bucket"] == "day"
 
 
+def test_quiet_stretches_are_on_the_timeline_at_zero():
+    """Only recorded counts: a quiet minute is a 0, not a line drawn across it."""
+    r = run([nginx("45.33.33.1", "/", ts=ts_at(0)), nginx("45.33.33.1", "/", ts=ts_at(30))])
+    pts = r["timeline"]["points"]
+    assert len(pts) == 31 and [p["t"] for p in pts] == sorted(p["t"] for p in pts)
+    assert [p["requests"] for p in pts] == [1] + [0] * 29 + [1]
+    long_ = run([nginx("45.33.33.1", "/", ts="01/Oct/2026:10:00:00 +0000"), nginx("45.33.33.1", "/", ts="16/Oct/2026:10:00:00 +0000")])
+    assert len(long_["timeline"]["points"]) == 16 and sum(p["requests"] for p in long_["timeline"]["points"]) == 2
+
+
 # ── hostile input / limits ──────────────────────────────────────────
 def test_caps_are_reported_not_silent(monkeypatch):
     monkeypatch.setattr(la, "MAX_LINES", 50)
@@ -227,6 +250,20 @@ def test_hostile_lines_do_not_stall_the_analyser():
     json.dumps(r)
 
 
+def test_full_address_table_does_not_crash_on_an_accepted_ssh_login(monkeypatch):
+    """Once MAX_TRACKED_IPS sources are tracked, a new SSH source accepted after
+    repeated failures still gets its finding; it used to raise KeyError."""
+    monkeypatch.setattr(la, "MAX_TRACKED_IPS", 1)
+    lines = [nginx("45.33.33.1", "/")]
+    lines += [f"2026-10-16T10:00:{i:02d}+00:00 host sshd[1]: Failed password for root from 45.33.32.60 port 22 ssh2"
+              for i in range(6)]
+    lines.append("2026-10-16T10:01:00+00:00 host sshd[1]: Accepted password for root from 45.33.32.60 port 22 ssh2")
+    r = run(lines)
+    assert r["limits"]["ip_table_full"] is True
+    assert finding(r, "ssh_possible_success")["ips"] == [{"ip": "45.33.32.60", "count": 1}]
+    assert [s["ip"] for s in r["sources"]] == ["45.33.33.1"]
+
+
 def test_time_budget_stops_work(monkeypatch):
     monkeypatch.setattr(la, "TIME_BUDGET_SECONDS", -1)
     r = run([nginx("45.33.33.1", "/") for _ in range(3000)])
@@ -237,3 +274,59 @@ def test_evidence_is_clipped():
     r = run([nginx("45.33.32.5", "/?q=<script>" + "x" * 5000)] * 20)
     ev = finding(r, "xss")["evidence"]
     assert len(ev) == la.EVIDENCE_PER_FINDING and all(len(e["text"]) <= la.EVIDENCE_CHARS for e in ev)
+
+
+# ── review 2026-12-04: app sign-in events, and lines that used to fail the run ──
+def _event_line(ip, event_type, identifier, minute, level="INFO"):
+    return json.dumps({"created_at": f"2026-12-04T09:{minute:02d}:00", "ip": ip, "method": "POST", "path": "/login",
+                       "event_type": event_type, "level": level, "identifier": identifier})
+
+
+class TestPlatformSignInEvents:
+    """Platform activity is analysed as security events (soc_queries.platform_log_text).
+    Every event on a login POST used to count as a login attempt, successes too, so
+    an office where a dozen people signed in read as credential stuffing."""
+
+    OFFICE = "45.33.32.156"
+
+    def test_colleagues_signing_in_from_one_office_are_not_an_attack(self):
+        lines = [_event_line(self.OFFICE, "auth.admin_login_success", f"hr{i}@acme.example", i) for i in range(12)]
+        r = la.analyze("\n".join(lines))
+        assert not {f["id"] for f in r["findings"]} & {"stuffing", "bruteforce", "possible_success"}
+        src = next(s for s in r["sources"] if s["ip"] == self.OFFICE)
+        assert (src["login_posts"], src["verdict"]) == (0, "ok")
+        assert r["iocs"] == []
+
+    def test_refused_sign_ins_against_many_accounts_still_read_as_stuffing(self):
+        lines = [_event_line(self.OFFICE, "auth.failure", f"u{i}***@x.example", i, "WARNING") for i in range(10)]
+        r = la.analyze("\n".join(lines))
+        assert {"stuffing", "bruteforce"} <= {f["id"] for f in r["findings"]}
+
+    def test_a_success_after_many_refusals_is_still_flagged(self):
+        lines = [_event_line(self.OFFICE, "auth.failure", "bo***@x.example", i, "WARNING") for i in range(10)]
+        lines.append(_event_line(self.OFFICE, "auth.admin_login_success", "bo***@x.example", 11))
+        r = la.analyze("\n".join(lines))
+        assert "possible_success" in {f["id"] for f in r["findings"]}
+
+    def test_other_events_on_a_login_path_are_not_login_attempts(self):
+        lines = [_event_line(self.OFFICE, "waf.sqli_blocked", None, i, "ERROR") for i in range(12)]
+        r = la.analyze("\n".join(lines))
+        src = next(s for s in r["sources"] if s["ip"] == self.OFFICE)
+        assert src["login_posts"] == 0
+        assert "bruteforce" not in {f["id"] for f in r["findings"]}
+
+
+@pytest.mark.parametrize("line", [
+    "licence for 45.33.32.1 valid until 9999-12-31 23:59:59",
+    json.dumps({"time": "9999-12-31T23:59:59+00:00", "ip": "45.33.32.2", "path": "/"}),
+    json.dumps({"time": "0001-01-01T00:00:00+05:00", "ip": "45.33.32.3", "path": "/"}),
+    '{"a":' + "[" * 4000 + "]" * 4000 + "}",
+    json.dumps({"ip": "45.33.32.4", "path": "/", "event_type": {"not": "a string"}}),
+], ids=["year-9999-text", "year-9999-json", "year-1-with-offset", "deeply-nested-json", "event-type-not-text"])
+def test_one_odd_line_does_not_fail_the_whole_analysis(line):
+    """Each of these raised (OverflowError, RecursionError, TypeError) and the
+    console got a 500 with no report at all."""
+    for text in (line, '45.33.32.9 - - [04/Dec/2026:09:00:00 +0000] "GET / HTTP/1.1" 200 5 "-" "-"\n' + line):
+        r = la.analyze(text)
+        assert r["summary"]["lines_read"] == text.count("\n") + 1
+        assert not (r["summary"]["first"] or "").startswith(("9999", "0001"))

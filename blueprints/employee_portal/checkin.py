@@ -6,11 +6,9 @@ from database import get_db_connection
 from extensions import app_log, limiter, log_security_event
 from flask import jsonify, request, session
 from utils import punch_integrity as pi
+from utils import workday
 from utils.attendance_utils import (
-    classify_by_worked_minutes,
     classify_login,
-    classify_logout,
-    compute_session_worked_minutes,
     detect_overtime,
     fetch_employee_work_location,
     geofence_check_error,
@@ -19,7 +17,7 @@ from utils.attendance_utils import (
     is_within_range,
     record_attendance_failure,
 )
-from utils.auth import employee_api_required
+from utils.auth import employee_api_required, session_or_bearer_required
 from utils.face_utils import _face_recognition_available, _get_known_face_encoding, face_recognition
 from utils.helpers import (
     _audit,
@@ -141,7 +139,7 @@ def api_employee_checkin():
     current_time = now.time()
 
     cursor.execute(
-        "SELECT login_time, logout_time, status, worked_minutes, last_relogin "
+        "SELECT login_time, logout_time, status, worked_minutes, last_relogin, attendance_type, logout_status "
         "FROM attendance WHERE employee_id=%s AND date=%s",
         (emp_id, today)
     )
@@ -151,6 +149,8 @@ def api_employee_checkin():
     login_status = record[2] if record else None
     worked_mins_stored = (record[3] or 0) if record else 0
     last_relogin_stored = record[4] if record else None
+    type_stored = record[5] if record else None
+    out_stored = record[6] if record else None
     s_start, s_half, s_end, _shift_name = get_employee_shift(emp_id, cursor)
 
     if not login_time:
@@ -165,22 +165,29 @@ def api_employee_checkin():
         return jsonify({"ok": True, "action": "login", "name": employee_name,
                         "status": status, "time": current_time.strftime("%H:%M:%S")})
     elif not logout_time:
-        total_m = compute_session_worked_minutes(current_time, today, login_time, last_relogin_stored, worked_mins_stored)
-        out_status = classify_logout(current_time, s_half, s_end)
-        att_type = classify_by_worked_minutes(login_status, total_m, s_start, s_end)
-        cursor.execute(
-            "UPDATE attendance SET logout_time=%s, logout_status=%s, attendance_type=%s, worked_minutes=%s "
-            "WHERE employee_id=%s AND date=%s",
-            (current_time, out_status, att_type, total_m, emp_id, today)
-        )
+        # utils/workday.py: 15 min past the day's (or approved overtime's)
+        # end, the end is saved instead of this punch.
+        result = workday.close_session(
+            cursor, emp_id, today, now,
+            (login_time, login_status, worked_mins_stored, last_relogin_stored, type_stored, out_stored),
+            (s_start, s_half, s_end))
         db.commit()
         cursor.close()
         db.close()
-        detect_overtime(emp_id, today, current_time)
-        return jsonify({"ok": True, "action": "logout", "name": employee_name,
-                        "status": out_status, "att_type": att_type,
-                        "time": current_time.strftime("%H:%M:%S")})
+        detect_overtime(emp_id, today, result["logout_time"])
+        resp = {"ok": True, "action": "logout", "name": employee_name,
+                "status": result["out_status"], "att_type": result["att_type"],
+                "time": result["logout_time"].strftime("%H:%M:%S")}
+        if result["capped"]:
+            resp["msg"] = workday.capped_note(result)
+        return jsonify(resp)
     else:
+        # After the day's end, only inside approved overtime (utils/workday.py).
+        refusal = workday.relogin_refusal(cursor, emp_id, today, now, login_time, login_status, s_start, s_end)
+        if refusal:
+            cursor.close()
+            db.close()
+            return jsonify({"ok": False, "msg": refusal, "code": "ot_not_approved"}), 403
         cursor.execute(
             "UPDATE attendance SET logout_time=NULL, last_relogin=%s "
             "WHERE employee_id=%s AND date=%s",
@@ -213,7 +220,18 @@ def api_employee_sync_punches():
         return jsonify({"ok": False, "msg": "Employee not found"}), 404
     _work_mode, _work_lat, _work_lon = _emp_row[1], _emp_row[2], _emp_row[3]
     s_start, s_half, s_end, _shift_name = get_employee_shift(emp_id, cur2)
-    location_enforced = _mobile_location_enforced(get_auth_config())
+    _auth_cfg = get_auth_config()
+    # An offline punch carries only the login token and GPS, so it obeys the
+    # same policy as /api/employee/checkin: refused when the company requires
+    # QR, face or fingerprint. It used to bypass that policy entirely, so a
+    # token holder could post an on-time punch with no verification at all
+    # (security review 2026-11-20, QA NV-18).
+    if not app_gps_checkin_allowed(_auth_cfg):
+        cur2.close()
+        db2.close()
+        return jsonify({"ok": False, "msg": "Offline check-in isn't allowed for your organisation. "
+                                            "Please check in with QR or face verification when you're online."}), 403
+    location_enforced = _mobile_location_enforced(_auth_cfg)
     _device_id = pi.sanitize_device_id(payload.get("device_id"))
 
     results = []
@@ -281,7 +299,7 @@ def api_employee_sync_punches():
         punch_date = _pt.date()
         punch_time = _pt.time()
         cur2.execute(
-            "SELECT login_time, logout_time, status, worked_minutes, last_relogin "
+            "SELECT login_time, logout_time, status, worked_minutes, last_relogin, attendance_type, logout_status "
             "FROM attendance WHERE employee_id=%s AND date=%s",
             (emp_id, punch_date)
         )
@@ -291,6 +309,8 @@ def api_employee_sync_punches():
         login_status = rec[2] if rec else None
         worked_mins = (rec[3] or 0) if rec else 0
         last_relogin = rec[4] if rec else None
+        type_stored = rec[5] if rec else None
+        out_stored = rec[6] if rec else None
 
         if not login_time:
             status = classify_login(punch_time, s_start, s_half)
@@ -301,16 +321,14 @@ def api_employee_sync_punches():
             db2.commit()
             results.append({"id": punch.get("id"), "ok": True, "action": "login", "status": status})
         elif not logout_time:
-            total_m = compute_session_worked_minutes(punch_time, punch_date, login_time, last_relogin, worked_mins)
-            out_status = classify_logout(punch_time, s_half, s_end)
-            att_type = classify_by_worked_minutes(login_status, total_m, s_start, s_end)
-            cur2.execute(
-                "UPDATE attendance SET logout_time=%s, logout_status=%s, attendance_type=%s, worked_minutes=%s "
-                "WHERE employee_id=%s AND date=%s",
-                (punch_time, out_status, att_type, total_m, emp_id, punch_date)
-            )
+            result = workday.close_session(
+                cur2, emp_id, punch_date, _pt,
+                (login_time, login_status, worked_mins, last_relogin, type_stored, out_stored),
+                (s_start, s_half, s_end))
             db2.commit()
-            results.append({"id": punch.get("id"), "ok": True, "action": "logout", "status": out_status})
+            # An offline check-out counts for overtime like a live one.
+            detect_overtime(emp_id, punch_date, result["logout_time"])
+            results.append({"id": punch.get("id"), "ok": True, "action": "logout", "status": result["out_status"]})
         else:
             results.append({"id": punch.get("id"), "ok": False, "msg": "Duplicate -- day already complete"})
 
@@ -322,22 +340,38 @@ def api_employee_sync_punches():
 
 @employee_portal_bp.route("/api/employee/auth-config", methods=["GET"])
 def api_employee_auth_config():
-    """Return all authentication method flags (public, no token required)."""
-    return jsonify({"ok": True, **get_auth_config()})
+    """Return the check-in method flags (public, no token required).
+
+    The office coordinates and geofence radius are left out: an outsider
+    spoofing GPS would otherwise be told exactly where to fake being
+    (security review 2026-11-20). The server keeps using them internally."""
+    cfg = {k: v for k, v in get_auth_config().items() if k not in ("office_lat", "office_lon", "geo_radius")}
+    return jsonify({"ok": True, **cfg})
 
 
 @employee_portal_bp.route("/api/employee/qr-face-checkin", methods=["POST"])
 @limiter.limit("20 per minute")
+@session_or_bearer_required(session_kinds=("employee",), msg="Please sign in to mark attendance.")
 def api_employee_qr_face_checkin():
-    """Kiosk endpoint -- supports auth_combo: qr_face | qr_fingerprint | face_fingerprint.
+    """QR / face / fingerprint check-in -- auth_combo: qr_face | qr_fingerprint | face_fingerprint.
 
-    Also serves the logged-in employee's own dashboard "Mark Attendance"
-    widget: when an employee session exists, its employee_id always wins
-    over whatever was posted, so a logged-in employee can never mark
-    attendance under a different employee_id. With no session (the shared
-    kiosk device, which is never logged in), falls back to the posted
-    employee_id exactly as before -- unauthenticated by design there, since
-    the QR/face/fingerprint combo itself is the proof of identity."""
+    The caller must be signed in: either an employee web session or a live
+    mobile-app login token (employee or admin). Nothing may start a check-in
+    without signing in first -- the mobile app's logged-out "Quick attendance
+    QR scan" kiosk was removed, and the web kiosk posts to /attendance, not
+    here.
+
+    When an employee session exists, its employee_id always wins over
+    whatever was posted, so a logged-in employee can never mark attendance
+    under a different employee_id. A token caller is checked exactly as
+    before: the signed QR / face / fingerprint combo proves whose
+    attendance it is."""
+    # The guard above admits an employee session only if it passes the
+    # per-request checks (kill switch, account active, password unchanged);
+    # it used to be taken as-is (security audit P2).
+    from flask import g as _g
+    _session_emp_id = session.get("employee_id") if _g.auth_via == "session" else None
+
     lat = request.form.get("lat")
     lon = request.form.get("lon")
     face_photo = request.files.get("face_photo")
@@ -346,11 +380,10 @@ def api_employee_qr_face_checkin():
     if auth_combo not in ("qr_face", "qr_fingerprint", "face_fingerprint"):
         return jsonify({"ok": False, "msg": "Invalid auth_combo"}), 400
 
-    _session_emp_id = session.get("employee_id")
     if _session_emp_id:
         employee_id = _session_emp_id.strip().upper()
     elif auth_combo in ("qr_face", "qr_fingerprint"):
-        # Shared, unauthenticated kiosk device: the posted "employee_id" is
+        # Signed-in app (token, no session): the posted "employee_id" is
         # really whatever text was scanned off the QR code, which must be
         # this employee's signed "<id>.<hmac>" value (qr_generator.py), not
         # a bare ID -- otherwise the QR/fingerprint combo below would be
@@ -370,6 +403,17 @@ def api_employee_qr_face_checkin():
 
     if not employee_id:
         return jsonify({"ok": False, "msg": "employee_id required"}), 400
+
+    # An employee's own app token marks only that employee. Without this, A
+    # could scan B's badge QR (a static signature) with A's phone and mark B
+    # present ("buddy punching"). An admin token (the shared kiosk) may still
+    # check in anyone, with the QR / face / fingerprint proof below.
+    if (not _session_emp_id and _g.auth_kind == "employee"
+            and employee_id != str(_g.auth_identity).strip().upper()):
+        log_security_event("attendance.identity_mismatch",
+                           "App check-in for a different employee than the signed-in one",
+                           level="WARNING", identifier=_g.auth_identity, target=employee_id)
+        return jsonify({"ok": False, "msg": "You can only mark your own attendance from your account."}), 403
 
     auth_cfg = get_auth_config()
 
@@ -427,6 +471,13 @@ def api_employee_qr_face_checkin():
         _d = pi.check_biometric_consent(ctx, cursor, log_security_event)
         if not _d.allow:
             return _reject(_d)
+    # Same rule as /api/employee/checkin and offline sync: with location
+    # enforced, leaving the coordinates out no longer skips the geofence.
+    if _mobile_location_enforced(auth_cfg) and not (lat and lon):
+        ctx.flag("location_missing")
+        return _reject(pi.Decision(False, 400,
+                                   "Location not captured. Please allow location access and try again.",
+                                   "location_required"))
 
     if lat and lon:
         try:
@@ -519,7 +570,7 @@ def api_employee_qr_face_checkin():
     current_time = now.time()
 
     cursor.execute(
-        "SELECT login_time, logout_time, status, worked_minutes, last_relogin "
+        "SELECT login_time, logout_time, status, worked_minutes, last_relogin, attendance_type, logout_status "
         "FROM attendance WHERE employee_id=%s AND date=%s",
         (employee_id, today)
     )
@@ -529,6 +580,8 @@ def api_employee_qr_face_checkin():
     login_status = record[2] if record else None
     worked_mins_stored = (record[3] or 0) if record else 0
     last_relogin_stored = record[4] if record else None
+    type_stored = record[5] if record else None
+    out_stored = record[6] if record else None
     s_start, s_half, s_end, _shift_name = get_employee_shift(employee_id, cursor)
 
     if not login_time:
@@ -543,22 +596,29 @@ def api_employee_qr_face_checkin():
         return jsonify({"ok": True, "action": "login", "name": employee_name,
                         "status": status, "time": current_time.strftime("%H:%M:%S")})
     elif not logout_time:
-        total_m = compute_session_worked_minutes(current_time, today, login_time, last_relogin_stored, worked_mins_stored)
-        out_status = classify_logout(current_time, s_half, s_end)
-        att_type = classify_by_worked_minutes(login_status, total_m, s_start, s_end)
-        cursor.execute(
-            "UPDATE attendance SET logout_time=%s, logout_status=%s, attendance_type=%s, worked_minutes=%s "
-            "WHERE employee_id=%s AND date=%s",
-            (current_time, out_status, att_type, total_m, employee_id, today)
-        )
+        # utils/workday.py: 15 min past the day's (or approved overtime's)
+        # end, the end is saved instead of this punch.
+        result = workday.close_session(
+            cursor, employee_id, today, now,
+            (login_time, login_status, worked_mins_stored, last_relogin_stored, type_stored, out_stored),
+            (s_start, s_half, s_end))
         db.commit()
         cursor.close()
         db.close()
-        detect_overtime(employee_id, today, current_time)
-        return jsonify({"ok": True, "action": "logout", "name": employee_name,
-                        "status": out_status, "att_type": att_type,
-                        "time": current_time.strftime("%H:%M:%S")})
+        detect_overtime(employee_id, today, result["logout_time"])
+        resp = {"ok": True, "action": "logout", "name": employee_name,
+                "status": result["out_status"], "att_type": result["att_type"],
+                "time": result["logout_time"].strftime("%H:%M:%S")}
+        if result["capped"]:
+            resp["msg"] = workday.capped_note(result)
+        return jsonify(resp)
     else:
+        # After the day's end, only inside approved overtime (utils/workday.py).
+        refusal = workday.relogin_refusal(cursor, employee_id, today, now, login_time, login_status, s_start, s_end)
+        if refusal:
+            cursor.close()
+            db.close()
+            return jsonify({"ok": False, "msg": refusal, "code": "ot_not_approved"}), 403
         cursor.execute(
             "UPDATE attendance SET logout_time=NULL, last_relogin=%s "
             "WHERE employee_id=%s AND date=%s",

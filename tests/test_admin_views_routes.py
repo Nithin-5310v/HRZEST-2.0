@@ -65,7 +65,7 @@ class TestActivityLogPage:
     def test_non_admin_role_denied(self, client, seed_admin):
         _admin_session(client, seed_admin["username"], role="hr")
         resp = client.get("/activity_log")
-        assert resp.status_code == 403
+        assert resp.status_code == 302 and resp.headers["Location"].endswith("/admin")
 
     def test_admin_sees_page(self, client, seed_admin):
         _admin_session(client, seed_admin["username"])
@@ -138,20 +138,37 @@ class TestSaveSalaryRules:
                     "grace_minutes=15, holiday_pay='paid', leave_pay='exclude'")
         cur.close()
 
-    def test_valid_values_saved_scoped_to_company(self, client, seed_admin, temp_company, db_engine):
+    def test_with_a_company_selected_rules_still_go_where_payroll_reads(
+            self, client, seed_admin, temp_company, db_engine):
+        """Payroll, attendance and payslips read the rules only from
+        company_settings. Saving them per company (company_feature_settings)
+        made Settings show one percentage while payroll deducted another."""
         _admin_session(client, seed_admin["username"])
         with client.session_transaction() as sess:
             sess["active_company_id"] = temp_company
-        resp = client.post("/save_salary_rules", data={
-            "late_deduction_pct": "20", "half_day_deduction_pct": "40",
-            "grace_minutes": "5", "holiday_pay": "paid", "leave_pay": "exclude",
-            "shift_start": "09:00", "shift_half": "13:00", "shift_end": "18:00",
-        }, follow_redirects=False)
-        assert resp.status_code == 302
-        cur = db_engine.cursor()
-        cur.execute("SELECT grace_minutes FROM company_feature_settings WHERE company_id=%s", (temp_company,))
-        assert cur.fetchone()[0] == 5
-        cur.close()
+        try:
+            resp = client.post("/save_salary_rules", data={
+                "late_deduction_pct": "20", "half_day_deduction_pct": "40",
+                "grace_minutes": "5", "holiday_pay": "paid", "leave_pay": "exclude",
+                "shift_start": "09:00", "shift_half": "13:00", "shift_end": "18:00",
+            }, follow_redirects=False)
+            assert resp.status_code == 302
+            cur = db_engine.cursor()
+            cur.execute("SELECT late_deduction_pct, half_day_deduction_pct, grace_minutes "
+                        "FROM company_settings LIMIT 1")
+            assert tuple(float(v) for v in cur.fetchone()) == (20.0, 40.0, 5.0)
+            cur.execute("SELECT COUNT(*) FROM company_feature_settings WHERE company_id=%s "
+                        "AND late_deduction_pct IS NOT NULL AND late_deduction_pct <> 10", (temp_company,))
+            assert cur.fetchone()[0] == 0
+            cur.close()
+            # ...and the page shows the value payroll uses, company selected or not
+            page = client.get("/settings?tab=payroll").get_data(as_text=True)
+            assert 'name="late_deduction_pct"     id="hid_late"        value="20"' in page
+        finally:
+            cur = db_engine.cursor()
+            cur.execute("UPDATE company_settings SET late_deduction_pct=10, half_day_deduction_pct=50, "
+                        "grace_minutes=15")
+            cur.close()
 
 
 class TestToggleAuthMethod:
@@ -781,3 +798,42 @@ class TestNotificationBellClear:
         assert cur.fetchone()[0] == 1
         cur.execute("DELETE FROM notifications WHERE title='clr-e'")
         conn.commit()
+
+
+class TestAnnouncementsForHr:
+    """The sidebar shows Announcements to HRs; the page used to answer 403."""
+
+    def test_hr_opens_the_page(self, client, seed_admin):
+        _admin_session(client, seed_admin["username"], role="hr")
+        resp = client.get("/announcements", follow_redirects=False)
+        assert resp.status_code == 200
+        assert b"panel-announcements" in resp.data
+
+    def test_hr_posts_and_deletes(self, client, seed_admin, db_engine):
+        _admin_session(client, seed_admin["username"], role="hr")
+        resp = client.post("/announcements", data={
+            "action": "add", "visibility": "public", "title": "HR Route Ann", "content": "from HR"},
+            follow_redirects=True)
+        assert b"Announcement posted" in resp.data
+        cur = db_engine.cursor()
+        cur.execute("SELECT id FROM announcements WHERE title='HR Route Ann'")
+        ann_id = cur.fetchone()[0]
+        resp = client.post("/announcements", data={"action": "delete", "ann_id": str(ann_id)},
+                           follow_redirects=True)
+        assert b"Announcement deleted" in resp.data
+        cur.execute("DELETE FROM notifications WHERE title LIKE '%HR Route Ann%'")
+        cur.close()
+
+    def test_manager_neither_sees_nor_opens_it(self, client, seed_admin):
+        _admin_session(client, seed_admin["username"], role="manager")
+        resp = client.get("/announcements")
+        assert resp.status_code == 302 and resp.headers["Location"].endswith("/admin")
+        html = client.get("/leave_holidays").get_data(as_text=True)
+        assert 'href="/announcements"' not in html
+        html = client.get("/admin").get_data(as_text=True)
+        assert 'href="/announcements"' not in html
+
+    def test_hr_sidebar_still_links_it(self, client, seed_admin):
+        _admin_session(client, seed_admin["username"], role="hr")
+        html = client.get("/leave_holidays").get_data(as_text=True)
+        assert 'href="/announcements"' in html

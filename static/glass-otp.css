@@ -1,0 +1,337 @@
+/* ==========================================================================
+   Glass login-code card (templates/_glass_otp.html, static/glass-otp.js)
+
+   The emailed-code step of every sign-in: /mfa_verify (admin, HR, manager
+   and employee logins), the code step of /super_admin/login, and the SOC
+   console's code step (/socperson/login, .gotp-auto: dark glass, light when
+   the device is in light mode). On the website it sits in the form column
+   of .auth-split (static/auth_split.css), beside the promo panel.
+
+   Without JavaScript -- always on the SOC page, which runs no script -- the
+   code box is drawn as six slots in CSS (monospace digits spaced onto
+   them). With it (.gotp-js, added by glass-otp.js) the box turns invisible
+   over six drawn digit boxes, and Verify plays the check: the boxes fly
+   into a ring, spin while the server checks the code, then merge into a
+   green tick (or fall back into a row and shake red).
+
+   Everything is scoped under .gotp-* so the landing / platform themes'
+   generic rules (.card, .alert, .logo, .otp-input ...) can't reach in.
+   ========================================================================== */
+
+.gotp-page {
+  min-height: 100vh;
+  display: flex; align-items: center; justify-content: center;
+  padding: 32px 24px;
+}
+
+.gotp-col {
+  --g-blue: #2563eb; --g-blue-d: #1d4ed8; --g-glow: #c7d7fe;
+  --g-ink: #101828; --g-muted: #475467; --g-subtle: #98a2b3; --g-line: #e6e9ef;
+  --g-green: #16a34a; --g-green-l: #22c55e; --g-red: #e11d48;
+  --g-glass-a: rgba(255, 255, 255, .86); --g-glass-b: rgba(255, 255, 255, .58);
+  --g-surface: rgba(255, 255, 255, .85); --g-corner: rgba(255, 255, 255, .80); --g-shadow: rgba(15, 37, 87, .20);
+  --g-box: rgba(255, 255, 255, .78); --g-box-filled: rgba(255, 255, 255, .92); --g-box-on: #fff;
+  --g-alert-bg: #fff1f2; --g-alert-line: #fecdd3; --g-note-bg: #eff6ff;
+  --g-ok-surface: #f0fdf4; --g-ok-corner: rgba(240, 253, 244, .85);
+  position: relative;
+  color: var(--g-ink);
+}
+
+/* ── ribbons behind the card ─────────────────────────────────────────── */
+.gotp-ribbons {
+  position: absolute; left: -140px; top: -120px;
+  width: calc(100% + 280px); height: calc(100% + 240px);
+  z-index: 0; pointer-events: none; overflow: visible;
+}
+.gotp-ribbons path { fill: none; stroke-linecap: round; animation: gotp-drift 14s ease-in-out infinite alternate; }
+.gotp-ribbons path:nth-child(3) { animation-duration: 18s; animation-delay: -6s; }
+.gotp-ribbons path:nth-child(4) { animation-duration: 16s; animation-delay: -3s; }
+@keyframes gotp-drift { from { transform: translate(-14px, 6px); } to { transform: translate(14px, -8px); } }
+
+/* ── the card: glass with cut corners, a soft shadow, two corner pieces ── */
+.gotp-wrap { position: relative; z-index: 1; }
+.gotp-shadow { position: absolute; inset: 22px 14px -14px; filter: blur(24px); opacity: .9; }
+.gotp-shadow::before {
+  content: ""; position: absolute; inset: 0; background: var(--g-shadow);
+  clip-path: polygon(34px 0, 100% 0, 100% calc(100% - 34px), calc(100% - 34px) 100%, 0 100%, 0 34px);
+}
+.gotp-corner {
+  position: absolute; width: 48px; height: 48px; z-index: 2; overflow: visible;
+  backdrop-filter: blur(12px) saturate(160%); -webkit-backdrop-filter: blur(12px) saturate(160%);
+}
+.gotp-corner.tl { top: -13px; left: -13px; clip-path: path('M0,14 Q0,0 14,0 L46,0 L0,46 Z'); }
+.gotp-corner.br { bottom: -13px; right: -13px; clip-path: path('M48,34 Q48,48 34,48 L2,48 L48,2 Z'); }
+.gotp-corner path {
+  fill: var(--g-corner); stroke: rgba(37, 99, 235, .38); stroke-width: 2.4; stroke-linejoin: round;
+  transition: fill .5s, stroke .5s;
+}
+.gotp-wrap.ok .gotp-corner path { fill: var(--g-ok-corner); stroke: rgba(22, 163, 74, .45); }
+
+.gotp {
+  position: relative; z-index: 1; padding: 38px 34px 30px; border-radius: 20px; overflow: hidden;
+  background: linear-gradient(160deg, var(--g-glass-a), var(--g-glass-b));
+  backdrop-filter: blur(22px) saturate(170%); -webkit-backdrop-filter: blur(22px) saturate(170%);
+  clip-path: polygon(34px 0, 100% 0, 100% calc(100% - 34px), calc(100% - 34px) 100%, 0 100%, 0 34px);
+  text-align: center;
+}
+.gotp-outline { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 4; }
+.gotp-outline path { fill: none; stroke-width: 1.6; transition: opacity .6s; }
+.gotp-outline .o-ok { opacity: 0; }
+.gotp.ok .gotp-outline .o-ok { opacity: 1; }
+.gotp.ok .gotp-outline .o-base { opacity: 0; }
+.gotp-tint {
+  position: absolute; inset: 0; z-index: 0; pointer-events: none; opacity: 0; transition: opacity .7s;
+  background: radial-gradient(120% 75% at 50% 48%, rgba(34, 197, 94, .20), rgba(34, 197, 94, .06) 55%, rgba(34, 197, 94, .02));
+}
+.gotp.ok .gotp-tint { opacity: 1; }
+.gotp > *:not(.gotp-outline):not(.gotp-tint) { position: relative; z-index: 2; }
+
+/* ── icon, title, subtitle (swap to the "verified" wording on success) ── */
+.gotp-ico {
+  width: 50px; height: 50px; margin: 0 auto 14px; border-radius: 14px; display: grid; place-items: center;
+  background: var(--g-surface); border: 1.5px solid var(--g-glow); box-shadow: 0 8px 18px -6px rgba(37, 99, 235, .35);
+  transition: border-color .35s, background .35s, box-shadow .35s;
+}
+.gotp-ico svg { grid-area: 1 / 1; width: 24px; height: 24px; transition: transform .5s cubic-bezier(.34, 1.56, .64, 1), opacity .3s; }
+.gotp-ico .key { color: var(--g-blue); }
+.gotp-ico .shield { opacity: 0; transform: scale(.3) rotate(-30deg); color: var(--g-green); }
+.gotp.ok .gotp-ico { border-color: #86efac; background: var(--g-ok-surface); box-shadow: 0 8px 18px -6px rgba(22, 163, 74, .4); }
+.gotp.ok .gotp-ico .key { opacity: 0; transform: scale(.3) rotate(30deg); }
+.gotp.ok .gotp-ico .shield { opacity: 1; transform: none; }
+.gotp.locked .gotp-ico { border-color: #fecdd3; }
+.gotp.locked .gotp-ico .key { color: var(--g-red); }
+
+.gotp-swap { display: grid; text-align: center; }
+.gotp-swap > span { grid-area: 1 / 1; transition: opacity .4s, transform .4s; }
+.gotp-swap > .s-ok { opacity: 0; transform: translateY(8px); }
+.gotp.ok .gotp-swap > .s-go { opacity: 0; transform: translateY(-8px); }
+.gotp.ok .gotp-swap > .s-ok { opacity: 1; transform: none; transition-delay: .15s; }
+h1.gotp-swap {
+  margin: 0 0 6px; font-size: 26px; font-weight: 800; letter-spacing: -.5px; line-height: 1.2; color: var(--g-ink);
+}
+h1.gotp-swap em { font-style: normal; color: var(--g-blue); }
+h1.gotp-swap .s-ok em { color: var(--g-green); }
+p.gotp-swap { margin: 0; font-size: 14.5px; color: var(--g-muted); line-height: 1.5; }
+
+.gotp-alert, .gotp-note {
+  display: none; gap: 8px; align-items: flex-start; margin: 14px 0 0; padding: 10px 12px; border-radius: 10px;
+  font-size: 13.5px; font-weight: 600; line-height: 1.45; text-align: left;
+}
+.gotp-alert { background: var(--g-alert-bg); border: 1px solid var(--g-alert-line); color: var(--g-red); }
+.gotp-note { background: var(--g-note-bg); border: 1px solid var(--g-glow); color: var(--g-blue-d); }
+.gotp-alert.show, .gotp-note.show { display: flex; animation: gotp-in .3s ease both; }
+@keyframes gotp-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+
+/* ── the code: one real input (otp_code) ─────────────────────────────── */
+.gotp-form { margin: 18px 0 0; }
+.gotp-stage { position: relative; margin: 0 0 14px; --bw: 52px; --bh: 58px; }
+.gotp-ring { display: none; }
+.gotp-pulse { display: none; }
+
+/* without JS: six slots drawn behind one monospace input, each digit spaced
+   onto its slot (--sw slot width, --sg gap; 1ch = one digit). The input is
+   wider than the slots and clipped, so the last digit never scrolls it. */
+.gotp-slots {
+  --sw: calc(1ch + 30px); --sg: 10px;
+  position: relative; width: calc(6 * var(--sw) + 5 * var(--sg)); max-width: 100%; height: 58px; margin: 6px auto 4px;
+  font: 700 24px/1 ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace; overflow: hidden;
+}
+.gotp-slots > i {
+  position: absolute; top: 0; bottom: 0; width: var(--sw); border-radius: 13px;
+  background: var(--g-box); border: 1.5px solid var(--g-line); transition: border-color .2s, box-shadow .2s;
+}
+.gotp-slots > i:nth-child(1) { left: 0; }
+.gotp-slots > i:nth-child(2) { left: calc(1 * (var(--sw) + var(--sg))); }
+.gotp-slots > i:nth-child(3) { left: calc(2 * (var(--sw) + var(--sg))); }
+.gotp-slots > i:nth-child(4) { left: calc(3 * (var(--sw) + var(--sg))); }
+.gotp-slots > i:nth-child(5) { left: calc(4 * (var(--sw) + var(--sg))); }
+.gotp-slots > i:nth-child(6) { left: calc(5 * (var(--sw) + var(--sg))); }
+.gotp-slots:focus-within > i { border-color: var(--g-blue); box-shadow: 0 0 0 3px rgba(37, 99, 235, .14); }
+/* .gotp-slots .gotp-input, not .gotp-input: the SOC page's login.css styles
+   input[type=text] (more specific than one class) */
+.gotp-slots .gotp-input {
+  position: absolute; left: 0; top: 0; z-index: 1; display: block;
+  width: calc(7 * var(--sw) + 6 * var(--sg)); height: 100%; margin: 0;
+  padding: 0 0 0 calc((var(--sw) - 1ch) / 2); border: 0; border-radius: 0; background: transparent;
+  color: var(--g-ink); caret-color: var(--g-blue); font: inherit; text-align: left;
+  letter-spacing: calc(var(--sw) + var(--sg) - 1ch); outline: none;
+}
+.gotp-slots .gotp-input:focus { border: 0 !important; box-shadow: none !important; }
+.gotp-slots .gotp-input:focus-visible { outline: none; }
+.gotp-input::placeholder { color: transparent; }
+
+/* with JS: the input goes invisible over six drawn boxes */
+.gotp-js .gotp-stage { height: 232px; margin: 4px 0 2px; }
+.gotp-js .gotp-slots { position: static; width: auto; height: auto; margin: 0; overflow: visible; }
+.gotp-js .gotp-slots > i { display: none; }
+.gotp-js .gotp-input {
+  position: absolute; left: 0; right: 0; top: 50%; width: 100%; height: 64px; padding: 0; transform: translateY(-50%); z-index: 6;
+  opacity: 0; border: 0; background: transparent; color: transparent; caret-color: transparent;
+  font-size: 16px; letter-spacing: 0; cursor: text;
+}
+.gotp-js .gotp-input:focus { border-color: transparent !important; box-shadow: none !important; }
+.gotp-js .gotp-input::placeholder { color: transparent; }
+.gotp.busy .gotp-input, .gotp.ok .gotp-input, .gotp.locked .gotp-input { pointer-events: none; }
+.gotp-js .gotp-ring { display: block; position: absolute; inset: 0; }
+.gotp-box {
+  position: absolute; left: 50%; top: 50%; width: var(--bw); height: var(--bh);
+  margin-left: calc(var(--bw) / -2); margin-top: calc(var(--bh) / -2);
+  display: grid; place-items: center; border-radius: 13px; font-size: 24px; font-weight: 700; color: var(--g-ink);
+  font-variant-numeric: tabular-nums; user-select: none;
+  background: var(--g-box); border: 1.5px solid var(--g-line);
+  transition: transform .55s cubic-bezier(.65, 0, .35, 1), opacity .3s, border-color .2s, box-shadow .25s, background .3s, color .25s;
+}
+.gotp.instant .gotp-box { transition: none !important; }
+.gotp-box > * { grid-area: 1 / 1; }
+.gotp-box .d { transition: opacity .25s, transform .3s; }
+.gotp-box.pop .d { animation: gotp-pop .32s cubic-bezier(.34, 1.56, .64, 1) var(--delay, 0ms) both; }
+@keyframes gotp-pop { from { opacity: 0; transform: scale(.35) translateY(8px); } to { opacity: 1; transform: none; } }
+.gotp-box .caret { width: 2px; height: 24px; border-radius: 2px; background: var(--g-blue); opacity: 0; }
+.gotp-box.active {
+  border-color: var(--g-blue); background: var(--g-box-on);
+  box-shadow: 0 0 0 4px rgba(37, 99, 235, .14), 0 10px 20px -8px rgba(37, 99, 235, .45);
+}
+.gotp-box.active .caret { opacity: 1; animation: gotp-blink 1s steps(1, end) infinite; }
+.gotp-box.filled { border-color: var(--g-glow); background: var(--g-box-filled); }
+.gotp-box.filled .caret { display: none; }
+@keyframes gotp-blink { 50% { opacity: 0; } }
+.gotp.flying .gotp-box {
+  border: 2px solid transparent;
+  background: linear-gradient(var(--g-box-on), var(--g-box-on)) padding-box, linear-gradient(135deg, #93c5fd, var(--g-blue) 55%, #6366f1) border-box;
+  box-shadow: 0 12px 24px -10px rgba(37, 99, 235, .55);
+}
+.gotp.merging .gotp-box { color: transparent; }
+.gotp-box.gone { opacity: 0; }
+.gotp-box .chk { width: 26px; height: 26px; opacity: 0; }
+.gotp-box .chk path {
+  fill: none; stroke: var(--g-green); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round;
+  stroke-dasharray: 24; stroke-dashoffset: 24;
+}
+.gotp.ok .gotp-box.m0 {
+  border: 2px solid var(--g-green-l); background: var(--g-box-on);
+  box-shadow: 0 0 0 6px rgba(34, 197, 94, .14), 0 14px 26px -10px rgba(22, 163, 74, .6);
+}
+.gotp.ok .gotp-box.m0 .chk { opacity: 1; }
+.gotp.ok .gotp-box.m0 .chk path { animation: gotp-draw .45s .2s ease forwards; }
+@keyframes gotp-draw { to { stroke-dashoffset: 0; } }
+.gotp.bad .gotp-ring { animation: gotp-shake .45s; }
+.gotp.bad .gotp-box { border-color: var(--g-red) !important; color: var(--g-red); background: var(--g-alert-bg) !important; box-shadow: none !important; }
+@keyframes gotp-shake { 20%, 60% { transform: translateX(-9px); } 40%, 80% { transform: translateX(9px); } }
+
+.gotp-js .gotp-pulse {
+  display: block; position: absolute; left: 50%; top: 50%; width: 100px; height: 100px; margin: -50px 0 0 -50px;
+  border-radius: 50%; border: 2px solid var(--g-green-l);
+  background: radial-gradient(circle, rgba(34, 197, 94, .10), transparent 70%); opacity: 0; pointer-events: none;
+}
+.gotp.ok .gotp-pulse { animation: gotp-pulse 1.1s cubic-bezier(.2, .7, .3, 1) forwards; }
+.gotp.ok .gotp-pulse.p2 { animation-delay: .2s; }
+@keyframes gotp-pulse { 0% { opacity: .95; transform: scale(.55); } 60% { opacity: .55; } 100% { opacity: 0; transform: scale(1.95); } }
+.gotp-spark {
+  position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%;
+  background: var(--g-green-l); opacity: 0; pointer-events: none; animation: gotp-spark .9s cubic-bezier(.15, .7, .3, 1) forwards;
+}
+@keyframes gotp-spark {
+  0% { opacity: 1; transform: rotate(var(--a)) translateY(-34px) scale(1); }
+  100% { opacity: 0; transform: rotate(var(--a)) translateY(-96px) scale(.4); }
+}
+
+/* ── resend line: a plain button without JS, a countdown with it ─────── */
+.gotp-resend { margin: 0 0 18px; min-height: 20px; font-size: 13.5px; color: var(--g-muted); text-align: center; }
+.gotp-resend .rs { display: none; color: var(--g-blue); font-weight: 600; }
+.gotp-resend .rs b { font-variant-numeric: tabular-nums; }
+.gotp-resend .rs-btn {
+  width: auto; margin: 0; padding: 0; border: 0; background: none; color: var(--g-blue); font: inherit; font-weight: 700; cursor: pointer;
+  text-decoration: underline; text-underline-offset: 3px;
+}
+.gotp-resend .rs-btn:disabled { opacity: .55; cursor: default; }
+.gotp-js .gotp-resend .rs { display: inline; }
+.gotp-js .gotp-resend .rs-btn { display: none; }
+.gotp-js .gotp-resend.can-resend .rs { display: none; }
+.gotp-js .gotp-resend.can-resend .rs-btn { display: inline; }
+.gotp.ok .gotp-resend { opacity: .55; }
+.gotp.ok .gotp-resend .rs-btn, .gotp.locked .gotp-resend .rs-btn { pointer-events: none; }
+
+/* ── the button: Verify -> Verifying (spinner) -> Verified ───────────── */
+.gotp-go {
+  width: 100%; height: 50px; margin: 0; padding: 0; border: 0; border-radius: 12px; cursor: pointer; color: #fff;
+  font: inherit; font-size: 15.5px; font-weight: 700; text-decoration: none;
+  display: grid; place-items: center; background: linear-gradient(135deg, var(--g-blue), var(--g-blue-d));
+  box-shadow: 0 10px 22px -10px rgba(37, 99, 235, .7);
+  transition: opacity .25s, background .45s, box-shadow .35s, transform .15s;
+}
+.gotp-go:hover { transform: translateY(-1px); color: #fff; }
+.gotp-js .gotp-go { opacity: .62; }
+.gotp.ready .gotp-go, .gotp.busy .gotp-go, .gotp.ok .gotp-go { opacity: 1; }
+.gotp.ready .gotp-go { box-shadow: 0 12px 26px -8px rgba(37, 99, 235, .75); }
+.gotp-go > span { grid-area: 1 / 1; display: inline-flex; align-items: center; gap: 8px; transition: opacity .25s, transform .25s; }
+.gotp-go svg { width: 18px; height: 18px; }
+.gotp-go .g2, .gotp-go .g3 { opacity: 0; transform: translateY(8px); }
+.gotp.busy .gotp-go .g1, .gotp.ok .gotp-go .g1 { opacity: 0; transform: translateY(-8px); }
+.gotp.busy .gotp-go .g2 { opacity: 1; transform: none; }
+.gotp.ok .gotp-go { background: linear-gradient(135deg, var(--g-green-l), var(--g-green)); box-shadow: 0 12px 26px -8px rgba(22, 163, 74, .7); }
+.gotp.ok .gotp-go .g3 { opacity: 1; transform: none; }
+.gotp-spin {
+  width: 17px; height: 17px; border: 2.5px solid rgba(255, 255, 255, .35); border-top-color: #fff; border-radius: 50%;
+  animation: gotp-spin .7s linear infinite;
+}
+@keyframes gotp-spin { to { transform: rotate(360deg); } }
+
+.gotp-below { position: relative; z-index: 1; margin: 22px 0 0; text-align: center; font-size: 13.5px; color: var(--g-subtle); }
+.gotp-below b { color: var(--g-muted); }
+.gotp-below a { color: var(--g-blue); font-weight: 600; text-decoration: none; }
+.gotp-below a:hover { text-decoration: underline; }
+
+/* "Use a different email" etc. when starting over is a POST (SOC) */
+.gotp-inline { display: inline; margin: 0; }
+.gotp-linkbtn {
+  display: inline; width: auto; margin: 0; padding: 0; border: 0; background: none; box-shadow: none;
+  color: var(--g-blue); font: inherit; font-weight: 600; cursor: pointer;
+}
+.gotp-linkbtn:hover { text-decoration: underline; filter: none; }
+.gotp-below b { overflow-wrap: anywhere; }
+
+/* a product line above the icon (the SOC console's "Security Operations") */
+.gotp-brand {
+  display: flex; align-items: center; justify-content: center; gap: 9px; margin: 0 0 16px;
+  color: var(--g-blue); font-size: 13.5px; font-weight: 650; letter-spacing: .02em;
+}
+.gotp-brand .gotp-mark {
+  width: 28px; height: 28px; border-radius: 8px; background: #fff; padding: 3px;
+  display: inline-flex; align-items: center; justify-content: center; box-shadow: 0 0 0 1px var(--g-line);
+}
+.gotp-brand img { width: 100%; height: 100%; object-fit: contain; }
+
+/* a page with no promo column (SOC): the card alone, centred */
+.gotp-solo { width: 100%; max-width: 420px; }
+
+.gotp-sr { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+@media (max-width: 480px) {
+  .gotp { padding: 32px 22px 26px; }
+  .gotp-js .gotp-stage { height: 206px; }
+}
+/* SOC console: dark glass unless the device is in light mode (its own
+   login.css switches the same way) */
+@media (prefers-color-scheme: dark) {
+  .gotp-col.gotp-auto {
+    --g-blue: #4f8cff; --g-blue-d: #8fb4ff; --g-glow: #2f4a80;
+    --g-ink: #e6ebf5; --g-muted: #93a0b8; --g-subtle: #6b7891; --g-line: #2a3754; --g-red: #ff6b81;
+    --g-glass-a: rgba(22, 30, 48, .86); --g-glass-b: rgba(14, 20, 34, .66);
+    --g-surface: rgba(14, 20, 34, .9); --g-corner: rgba(22, 30, 48, .9); --g-shadow: rgba(0, 0, 0, .55);
+    --g-box: rgba(14, 20, 34, .85); --g-box-filled: rgba(18, 26, 44, .95); --g-box-on: #0e1422;
+    --g-alert-bg: rgba(255, 107, 129, .12); --g-alert-line: rgba(255, 107, 129, .45); --g-note-bg: rgba(79, 140, 255, .12);
+    --g-ok-surface: rgba(22, 163, 74, .16); --g-ok-corner: rgba(20, 44, 32, .9);
+  }
+  .gotp-col.gotp-auto .gotp-corner path { stroke: rgba(79, 140, 255, .45); }
+  .gotp-col.gotp-auto .gotp-ribbons { opacity: .55; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gotp-col *, .gotp-col *::before, .gotp-col *::after {
+    animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important;
+  }
+}
+
+@media (max-width: 480px) {
+  .gotp-slots { --sw: calc(1ch + 22px); --sg: 7px; font-size: 22px; height: 54px; }
+}

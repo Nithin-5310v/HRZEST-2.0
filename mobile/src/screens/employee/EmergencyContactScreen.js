@@ -18,6 +18,7 @@ import { fetchEmployeeProfile, updateMyProfile } from "../../api/client";
 import ProfileHeader from "../../components/profile/ProfileHeader";
 import DetailCard from "../../components/profile/DetailCard";
 
+import { errorMessage } from "../../api/errors";
 export default function EmergencyContactScreen() {
   const { user } = useAuth();
   const { colors } = useTheme();
@@ -87,7 +88,7 @@ export default function EmergencyContactScreen() {
         Alert.alert("Save Failed", res?.data?.msg || "Could not update emergency contact.");
       }
     } catch (e) {
-      Alert.alert("Save Failed", e?.response?.data?.msg || "Could not update emergency contact.");
+      Alert.alert("Save Failed", errorMessage(e, "Could not update emergency contact."));
     }
     setSaving(false);
   };
@@ -113,7 +114,7 @@ export default function EmergencyContactScreen() {
               <Text style={styles.subText}>{emergency.primaryRelation} • {emergency.primaryPhone}</Text>
             </View>
 
-            <TouchableOpacity style={styles.editBtn} onPress={() => setModalVisible(true)}>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Edit" style={styles.editBtn} onPress={() => setModalVisible(true)}>
               <Ionicons name="create-outline" size={20} color={colors.primary} />
             </TouchableOpacity>
           </View>
@@ -132,7 +133,7 @@ export default function EmergencyContactScreen() {
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Edit Emergency Contact</Text>
-              <TouchableOpacity onPress={() => setModalVisible(false)}>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close" onPress={() => setModalVisible(false)}>
                 <Ionicons name="close-circle" size={24} color={colors.textSecondary} />
               </TouchableOpacity>
             </View>
@@ -149,7 +150,7 @@ export default function EmergencyContactScreen() {
             <Text style={styles.inputLabel}>FAMILY ADDRESS</Text>
             <TextInput style={styles.input} value={editAddress} onChangeText={setEditAddress} multiline />
 
-            <TouchableOpacity style={styles.saveModalBtn} onPress={handleSave} disabled={saving}>
+            <TouchableOpacity accessibilityRole="button" style={styles.saveModalBtn} onPress={handleSave} disabled={saving}>
               {saving ? (
                 <ActivityIndicator color="#FFFFFF" />
               ) : (
@@ -219,4 +220,4 @@ const makeStyles = (colors) => StyleSheet.create({
     marginTop: 20,
   },
   saveModalBtnText: { color: "#FFFFFF", fontWeight: "700", fontSize: 15 },
-});
+});

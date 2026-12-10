@@ -2,18 +2,22 @@
 """Documents blueprint -- admin and employee document management."""
 import uuid
 from io import BytesIO
-from flask import Blueprint, request, session, redirect, flash, send_file, jsonify, g as _g
+from flask import Blueprint, request, session, redirect, flash, send_file, jsonify, render_template, g as _g
 from extensions import app, app_log
 from database import get_db_connection, transaction
 from werkzeug.utils import secure_filename
 from utils.auth import (
-    admin_required, employee_required, enforce_ownership, api_required, api_role_required, employee_api_required,
-    any_user_required,
+    admin_required, enforce_ownership, api_required, api_role_required, employee_api_required,
+    any_user_required, require_access,
 )
 from utils.helpers import (
     tpath, _audit, _validate_upload, _safe_referrer_redirect, hr_scope_denied, _create_notification, validate_emp_id,
+    hr_scope_subquery, int_param,
+    self_service_emp_id, self_service_return_path, audit_read, can_access,
 )
 from utils.storage import save_private, open_private, delete_private
+from utils.data_cache import data_cache
+from utils.document_expiry import expiry_report, parse_expiry
 
 documents_bp = Blueprint("documents", __name__)
 
@@ -22,6 +26,7 @@ _DOC_ALLOWED_EXT = {'pdf', 'jpg', 'jpeg', 'png', 'doc', 'docx', 'xls', 'xlsx'}
 
 @documents_bp.route("/upload_document", methods=["POST"])
 @admin_required
+@require_access("employees", "edit")
 def upload_document():
     emp_id = request.form.get('employee_id', '').strip()
     doc_type = request.form.get('doc_type', '').strip()
@@ -35,8 +40,15 @@ def upload_document():
     if not validate_emp_id(emp_id):
         flash("Invalid employee ID.", "danger")
         return redirect(tpath("/employees"))
+    if hr_scope_denied(emp_id):  # team-scoped roles: own people only
+        flash("Employee not found.", "danger")
+        return redirect(tpath("/employees"))
     ok, err = _validate_upload(f, _DOC_ALLOWED_EXT)
     if not ok:
+        flash(err, "danger")
+        return redirect(tpath(f"/employee_detail/{emp_id}"))
+    expiry_date, err = parse_expiry(request.form.get("expiry_date"))
+    if err:
         flash(err, "danger")
         return redirect(tpath(f"/employee_detail/{emp_id}"))
     orig_name = f.filename
@@ -47,8 +59,6 @@ def upload_document():
         return redirect(tpath(f"/employee_detail/{emp_id}"))
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
-    expiry_raw = request.form.get("expiry_date", "").strip()
-    expiry_date = expiry_raw if expiry_raw else None
     cursor.execute(
         "INSERT INTO employee_documents (employee_id, doc_type, original_name, stored_name, uploaded_by, expiry_date) "
         "VALUES (%s,%s,%s,%s,'admin',%s)",
@@ -71,12 +81,18 @@ def upload_document():
 
 @documents_bp.route("/delete_document/<int:did>", methods=["POST"])
 @admin_required
+@require_access("employees", "edit")
 def delete_document(did):
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
     cursor.execute("SELECT employee_id, stored_name FROM employee_documents WHERE id=%s", (did,))
     row = cursor.fetchone()
     fallback = "/employees"
+    if row and hr_scope_denied(row[0]):  # team-scoped roles: own people only
+        cursor.close()
+        db.close()
+        flash("Document not found.", "danger")
+        return redirect(tpath(fallback))
     if row:
         _emp_id, stored_ref = row
         fallback = f"/employee_detail/{_emp_id}"
@@ -94,6 +110,25 @@ def delete_document(did):
     flash("Document deleted.", "success")
     target = _safe_referrer_redirect(request.referrer or "", fallback)  # same-site referrers only
     return redirect(target)
+
+
+@documents_bp.route("/documents/expiring")
+@admin_required
+@require_access("employees")
+def expiring_documents():
+    """Documents already expired and those expiring within ?days= (default
+    30), for a whole-company role or a team-scoped role's own people. The
+    analytics dashboard's document-expiry alerts link here."""
+    days = max(1, min(int_param(request.args.get("days", 30)), 366))
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    try:
+        report = expiry_report(cursor, days)
+    finally:
+        cursor.close()
+        db.close()
+    return render_template("expiring_documents.html", active_nav="employees",
+                           day_choices=(7, 30, 60, 90), **report)
 
 
 @documents_bp.route("/download_document/<int:did>")
@@ -117,52 +152,69 @@ def download_document(did):
     if not enforce_ownership(doc_emp_id, "document", did):
         flash("Access denied.", "danger")
         return redirect(tpath("/employee_portal"))
+    # enforce_ownership lets every admin session through: someone else's
+    # document needs the Employees module (these are ID scans and
+    # certificates), and a team-scoped role may only download its own
+    # people's. A role-holder's own documents (My workspace) stay theirs.
+    _others = doc_emp_id != session.get("admin_username")
+    if is_admin and ((_others and not can_access("employees")) or hr_scope_denied(doc_emp_id)):
+        flash("Document not found.", "danger")
+        return redirect(tpath("/employees"))
     try:
         data = open_private(stored_ref)
     except Exception:
         flash("Document file is missing or unreadable.", "danger")
         return redirect(tpath(f"/employee_detail/{doc_emp_id}") if is_admin else tpath("/employee_portal"))
+    if is_admin:
+        audit_read("download_employee_document", "employee_documents", did, employee=doc_emp_id)
     return send_file(BytesIO(data), as_attachment=True, download_name=original_name)
 
 
 @documents_bp.route("/upload_my_document", methods=["POST"])
 @any_user_required
 def upload_my_document():
-    emp_id = session.get("employee_id")
+    emp_id = self_service_emp_id()
     if not emp_id:
         return redirect(tpath("/login"))
     doc_type = request.form.get('doc_type', '').strip()
     f = request.files.get('document')
     if not doc_type or not f or not f.filename:
         flash("All fields required.", "danger")
-        return redirect(tpath("/employee_portal"))
+        return redirect(self_service_return_path())
     ok, err = _validate_upload(f, _DOC_ALLOWED_EXT)
     if not ok:
         flash(err, "danger")
-        return redirect(tpath("/employee_portal"))
+        return redirect(self_service_return_path())
+    expiry_date, err = parse_expiry(request.form.get("expiry_date"))
+    if err:
+        flash(err, "danger")
+        return redirect(self_service_return_path("#documents"))
     orig_name = f.filename
     rel_path = f"employee_documents/{emp_id}/{uuid.uuid4()}_{secure_filename(orig_name)}"
     stored_ref, err = save_private(app.root_path, f, rel_path)
     if err:
         flash(f"Upload failed: {err}", "danger")
-        return redirect(tpath("/employee_portal"))
+        return redirect(self_service_return_path())
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
     cursor.execute(
-        "INSERT INTO employee_documents (employee_id, doc_type, original_name, stored_name, uploaded_by) VALUES (%s,%s,%s,%s,'employee')",
-        (emp_id, doc_type, orig_name, stored_ref)
+        "INSERT INTO employee_documents (employee_id, doc_type, original_name, stored_name, uploaded_by, expiry_date) "
+        "VALUES (%s,%s,%s,%s,'employee',%s)",
+        (emp_id, doc_type, orig_name, stored_ref, expiry_date)
     )
     db.commit()
     cursor.close()
     db.close()
     flash("Document uploaded successfully.", "success")
-    return redirect(tpath("/employee_portal#documents"))
+    return redirect(self_service_return_path("#documents"))
 
 
 @documents_bp.route("/delete_my_document/<int:did>", methods=["POST"])
-@employee_required
+@any_user_required
 def delete_my_document(did):
-    emp_id = session["employee_id"]
+    emp_id = self_service_emp_id()
+    if not emp_id:
+        return redirect(tpath("/login"))
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
     cursor.execute("SELECT employee_id, stored_name FROM employee_documents WHERE id=%s AND employee_id=%s", (did, emp_id))
@@ -178,7 +230,7 @@ def delete_my_document(did):
     cursor.close()
     db.close()
     flash("Document deleted.", "success")
-    return redirect(tpath("/employee_portal#documents"))
+    return redirect(self_service_return_path("#documents"))
 
 
 def _fmt_doc(row):
@@ -200,8 +252,13 @@ def _fmt_doc(row):
 @documents_bp.route("/api/documents", methods=["GET"])
 @api_required
 @api_role_required("admin", "hr")
+@data_cache("documents")
 def api_documents_list():
     emp_id = request.args.get("emp_id", "").strip()
+    # Team scope for a team-scoped token (security review 2026-11-20).
+    _scope_sql, _scope_args = hr_scope_subquery("d")
+    if emp_id and hr_scope_denied(emp_id):
+        return jsonify({"ok": True, "documents": []})
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
     if emp_id:
@@ -216,8 +273,9 @@ def api_documents_list():
             SELECT d.id, d.employee_id, e.name, d.doc_type, d.original_name,
                    d.uploaded_by, d.uploaded_at, d.expiry_date
             FROM employee_documents d JOIN employees e ON e.employee_id=d.employee_id
+            WHERE 1=1 {_scope_sql}
             ORDER BY d.uploaded_at DESC
-        """)
+        """.format(_scope_sql=_scope_sql), _scope_args)  # nosec B608 -- fixed fragment
     docs = [_fmt_doc(r) for r in cursor.fetchall()]
     cursor.close()
     db.close()
@@ -233,8 +291,13 @@ def api_documents_upload():
     f = request.files.get("document")
     if not emp_id or not doc_type or not f or not f.filename:
         return jsonify({"ok": False, "msg": "employee_id, doc_type, and a file are all required."}), 400
+    if hr_scope_denied(emp_id):
+        return jsonify({"ok": False, "msg": "Unknown employee."}), 404
     ok, err = _validate_upload(f, _DOC_ALLOWED_EXT)
     if not ok:
+        return jsonify({"ok": False, "msg": err}), 400
+    expiry_date, err = parse_expiry(request.form.get("expiry_date"))
+    if err:
         return jsonify({"ok": False, "msg": err}), 400
 
     db = get_db_connection()
@@ -252,17 +315,16 @@ def api_documents_upload():
         cursor.close()
         db.close()
         return jsonify({"ok": False, "msg": f"Upload failed: {err}"}), 500
-    expiry_raw = (request.form.get("expiry_date") or "").strip()
     cursor.execute(
         "INSERT INTO employee_documents (employee_id, doc_type, original_name, stored_name, uploaded_by, expiry_date) "
         "VALUES (%s,%s,%s,%s,'admin',%s)",
-        (emp_id, doc_type, orig_name, stored_ref, expiry_raw or None)
+        (emp_id, doc_type, orig_name, stored_ref, expiry_date)
     )
     db.commit()
     cursor.close()
     db.close()
     _audit("upload_document", "employee_documents", emp_id,
-           f"doc_type={doc_type} file={orig_name} expiry={expiry_raw or 'none'} (via mobile)")
+           f"doc_type={doc_type} file={orig_name} expiry={expiry_date or 'none'} (via mobile)")
     return jsonify({"ok": True, "msg": "Document uploaded."})
 
 
@@ -274,7 +336,7 @@ def api_documents_delete(did):
     cursor = db.cursor(buffered=True)
     cursor.execute("SELECT employee_id, stored_name FROM employee_documents WHERE id=%s", (did,))
     row = cursor.fetchone()
-    if not row:
+    if not row or hr_scope_denied(row[0]):
         cursor.close()
         db.close()
         return jsonify({"ok": False, "msg": "Document not found."}), 404
@@ -292,6 +354,7 @@ def api_documents_delete(did):
 
 @documents_bp.route("/api/employee/documents", methods=["GET"])
 @employee_api_required
+@data_cache("documents")
 def api_my_documents_list():
     emp_id = _g.api_emp_id
     db = get_db_connection()
@@ -319,6 +382,9 @@ def api_my_documents_upload():
     ok, err = _validate_upload(f, _DOC_ALLOWED_EXT)
     if not ok:
         return jsonify({"ok": False, "msg": err}), 400
+    expiry_date, err = parse_expiry(request.form.get("expiry_date"))
+    if err:
+        return jsonify({"ok": False, "msg": err}), 400
 
     orig_name = f.filename
     rel_path = f"employee_documents/{emp_id}/{uuid.uuid4()}_{secure_filename(orig_name)}"
@@ -328,9 +394,9 @@ def api_my_documents_upload():
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
     cursor.execute(
-        "INSERT INTO employee_documents (employee_id, doc_type, original_name, stored_name, uploaded_by) "
-        "VALUES (%s,%s,%s,%s,'employee')",
-        (emp_id, doc_type, orig_name, stored_ref)
+        "INSERT INTO employee_documents (employee_id, doc_type, original_name, stored_name, uploaded_by, expiry_date) "
+        "VALUES (%s,%s,%s,%s,'employee',%s)",
+        (emp_id, doc_type, orig_name, stored_ref, expiry_date)
     )
     db.commit()
     cursor.close()
@@ -376,6 +442,7 @@ _EMPLOYEE_VERIFICATION_DOC_LABELS = {"id_proof": "ID Proof", "address_proof": "A
 
 @documents_bp.route("/upload_verification_document", methods=["POST"])
 @admin_required
+@require_access("employees", "edit")
 def upload_verification_document():
     emp_id = request.form.get('employee_id', '').strip()
     doc_kind = request.form.get('doc_kind', '').strip()
@@ -417,6 +484,7 @@ def upload_verification_document():
 
 @documents_bp.route("/employees/<emp_id>/documents/<int:did>/verify", methods=["POST"])
 @admin_required
+@require_access("employees", "edit")
 def verify_employee_document(emp_id, did):
     action = request.form.get("action", "").strip()
     reason = request.form.get("reason", "").strip()[:500]

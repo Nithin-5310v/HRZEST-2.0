@@ -7,6 +7,7 @@ instance. Set them in .env.test or export before running:
 
     DB_HOST=localhost DB_USER=postgres DB_PASS=secret pytest tests/
 """
+import datetime
 import os
 import time
 import types
@@ -79,6 +80,23 @@ def _ensure_test_database(name):
 # The name must contain "test" (scripts/profile_requests.py and scripts/factory_reset.py refuse otherwise).
 os.environ["DB_NAME"] = _test_db_name(os.environ)
 assert "test" in os.environ["DB_NAME"], "HRZEST_TEST_DB must contain 'test'"
+
+
+def _refuse_non_local_db_host(environ):
+    """Roadmap 7.2 (21 Nov 2026): the harness deletes and rewrites every row
+    after each test, so it must never point at a shared or production server.
+    Only a local server is accepted; a container setup names its database
+    host explicitly in HRZEST_TEST_ALLOWED_DB_HOSTS (comma-separated)."""
+    host = (environ.get("DB_HOST") or "localhost").strip().lower()
+    allowed = {"localhost", "127.0.0.1", "::1", ""}
+    allowed |= {h.strip().lower() for h in environ.get("HRZEST_TEST_ALLOWED_DB_HOSTS", "").split(",") if h.strip()}
+    if host not in allowed:
+        raise RuntimeError(
+            f"Refusing to run the test suite against database host {host!r}: tests wipe and rewrite every table. "
+            "Use a local PostgreSQL, or list a disposable container host in HRZEST_TEST_ALLOWED_DB_HOSTS.")
+
+
+_refuse_non_local_db_host(os.environ)
 _ensure_test_database(os.environ["DB_NAME"])
 os.environ["APP_ENV"] = "development"   # avoids HTTPS-only cookies
 os.environ["SECRET_KEY"] = "test-secret-key-not-for-production"
@@ -100,7 +118,7 @@ _EXTERNAL_SERVICE_VARS = (
     "SECURITY_ALERT_EMAIL", "SMTP_HOST", "SMTP_USER", "SMTP_PASS",
     "EMAIL_PROVIDER", "MICROSOFT_TENANT_ID", "MICROSOFT_CLIENT_ID", "MICROSOFT_CLIENT_SECRET",
     "TURNSTILE_SITE_KEY", "TURNSTILE_SECRET_KEY", "REDIS_URL", "REDIS_HOST", "REDIS_PASSWORD",
-    "SOC_ADMIN_TOKEN", "SOC_DASHBOARD_URL", "GRAFANA_URL",
+    "GRAFANA_URL",
 )
 for _name in _EXTERNAL_SERVICE_VARS + tuple(k for k in os.environ if k.startswith("HEARTBEAT_URL_")):
     os.environ[_name] = ""
@@ -116,6 +134,41 @@ os.environ["PAYMENTS_ENABLED"] = ""
 # default. tests/test_punch_integrity.py::TestMobileCheckin turns it back on
 # explicitly to cover the rule itself.
 os.environ.setdefault("MOBILE_REQUIRE_LOCATION", "false")
+# No network calls from the suite: the Have I Been Pwned lookup on new
+# passwords (utils/pwned_passwords.py) stays off unless a test turns it on.
+# tests/test_password_policy.py covers it with the HTTP call mocked.
+os.environ.setdefault("PASSWORD_BREACH_CHECK", "false")
+
+# Windows can refuse face_recognition's dlib DLL (Smart App Control blocks
+# unsigned DLLs -- it does on the Jenkins PC), leaving the app without face
+# features and the tests that only mock the library with nothing to mock.
+# There, stand in a placeholder before the app imports it: tests that mock
+# it run as usual, and a test that reaches the real library is skipped.
+# Windows only, so a broken install on GitHub's Linux CI still fails.
+import utils.face_utils as _face_utils  # noqa: E402
+if not _face_utils._face_recognition_available and os.name == "nt":
+    import types as _types
+
+    def _needs_real_face_library(*_args, **_kwargs):
+        pytest.skip("face_recognition can't load on this machine (its dlib DLL is blocked)")
+
+    _face_utils.face_recognition = _types.SimpleNamespace(PLACEHOLDER=True, **{
+        name: _needs_real_face_library
+        for name in ("load_image_file", "face_encodings", "face_locations", "compare_faces", "face_landmarks")
+    })
+    _face_utils._face_recognition_available = True
+
+# Cheap password hashing for the test run. Production hashes with Argon2id at
+# 19 MiB, t=2 (utils/auth.py), and so did every test: the seed fixtures alone
+# hash for most tests. On the 7.7 GB Jenkins PC, a hash that couldn't get its
+# 19 MiB failed test setup with "argon2 ... Memory allocation error" (main #192,
+# 2026-12-08). Tests use 1 MiB, t=1: still real Argon2id hashes, so verify and
+# needs-rehash behave the same. Swapped before `import app`, because the seed
+# migration hashes passwords at start-up. A test that checks production's own
+# parameters uses the production_password_hasher fixture below.
+import utils.auth as _auth  # noqa: E402
+PRODUCTION_ARGON2 = _auth._argon2
+_auth._argon2 = type(PRODUCTION_ARGON2)(time_cost=1, memory_cost=1024, parallelism=1, hash_len=32, salt_len=16)
 
 # wsgi.py (the real production entrypoint) registers the migrated
 # blueprints on the shared `app` instance from extensions.py BEFORE
@@ -135,6 +188,10 @@ register_all(flask_app)
 # the pre-migration subdomain/session-cache branches.
 from utils.tenant_routing import TenantPrefixMiddleware
 flask_app.wsgi_app = TenantPrefixMiddleware(flask_app.wsgi_app)
+# ...and wsgi.py's outermost www -> canonical-host redirect (OBS-09). It only
+# acts when APP_URL names a real domain, so it's a no-op unless a test sets one.
+from utils.canonical_host import CanonicalHostMiddleware  # noqa: E402
+flask_app.wsgi_app = CanonicalHostMiddleware(flask_app.wsgi_app)
 
 # Import app AFTER blueprints are registered so all module-level reads pick
 # up test values AND _register_api_v1_aliases() sees the full route set.
@@ -194,6 +251,21 @@ set_synchronous_mode(True)
 _TEST_RUN_LOCK_KEY = 0x48525A54   # "HRZT": advisory-lock id held for a whole test run
 
 
+def with_local_scripts(html):
+    """A rendered page plus the source of every local /static/*.js it loads, so
+    source-text guards keep covering JavaScript a page moved out of inline
+    <script> blocks into static files."""
+    import pathlib
+    import re as _re
+    static = pathlib.Path(__file__).resolve().parents[1] / "static"
+    parts = [html]
+    for src in _re.findall(r'<script\b[^>]*\bsrc="/static/([^"?]+\.js)(?:\?[^"]*)?"', html):
+        f = static / src
+        if f.is_file():
+            parts.append(f.read_text(encoding="utf-8"))
+    return "\n".join(parts)
+
+
 def _package_modules(package):
     import importlib
     import pkgutil
@@ -215,6 +287,26 @@ def patch_package(monkeypatch, package, name, value, raising=True):
             found = True
     if raising and not found:
         raise AttributeError(f"no module in {package} holds {name!r}")
+
+
+@pytest.fixture
+def production_password_hasher(monkeypatch):
+    """utils.auth hashing with production's Argon2id parameters, not the test
+    run's cheap ones (see PRODUCTION_ARGON2 above)."""
+    monkeypatch.setattr(_auth, "_argon2", PRODUCTION_ARGON2)
+    return PRODUCTION_ARGON2
+
+
+@pytest.fixture
+def working_hours(mocker):
+    """The punch routes' clock at 12:00 today (company time): checking in
+    again after the working day needs approved overtime (utils/workday.py),
+    so a test of the re-login itself must not depend on when the suite runs."""
+    import pytz
+    noon = datetime.datetime.now(pytz.timezone("Asia/Kolkata")).replace(hour=12, minute=0, second=0, microsecond=0)
+    mocker.patch("blueprints.attendance.company_now", return_value=noon)
+    mock_package(mocker, "blueprints.employee_portal", "company_now", return_value=noon)
+    return noon
 
 
 def mock_package(mocker, package, name, *args, **kwargs):
@@ -273,8 +365,40 @@ def db_engine():
             f"Another test run is already using database '{os.environ['DB_NAME']}'. Running two suites on one "
             "database corrupts both. Wait for it to finish, or give this run its own database: "
             "HRZEST_TEST_DB=att_test_<name> python -m pytest ...", returncode=3)
+    _require_restore_privilege(conn)
     yield conn
     conn.close()
+
+
+_RESTORE_PRIVILEGE_HELP = (
+    "The test harness restores the database after every test with triggers off "
+    "(SET session_replication_role = replica), and the role it connects as ({role!r}) may not do that.\n"
+    "Fix it once, on the TEST server only -- never give the app's runtime role superuser:\n"
+    "  1. Create the split roles:  PG_ADMIN_USER=postgres PG_ADMIN_PASS=... HRZEST_OWNER_ROLE=hrzest_owner "
+    "HRZEST_OWNER_PASS=... HRZEST_APP_ROLE=hrzest_app HRZEST_APP_PASS=... python scripts/provision_db_roles.py\n"
+    "  2. As postgres (PostgreSQL 15+):  GRANT SET ON PARAMETER session_replication_role TO hrzest_owner;\n"
+    "  3. Run pytest with DB_USER=hrzest_app DB_OWNER_USER=hrzest_owner DB_OWNER_PASS=...\n"
+    "  python scripts/test_db_doctor.py shows which server, database and role this run uses.\n"
+    "(PostgreSQL {version}: before 15 only a superuser can set this parameter -- use a disposable local instance.)"
+)
+
+
+def _require_restore_privilege(conn):
+    """Roadmap HR-07: without this check every single test failed at teardown
+    with "permission denied to set parameter session_replication_role" (59
+    teardown errors in one onboarding run). Stop once, up front, with the fix."""
+    import psycopg2
+    cur = conn.cursor()
+    try:
+        cur.execute("SET session_replication_role = replica")
+        cur.execute("SET session_replication_role = DEFAULT")
+    except psycopg2.errors.InsufficientPrivilege:
+        cur.execute("SELECT current_user, current_setting('server_version')")
+        role, version = cur.fetchone()
+        cur.close()
+        conn.close()
+        pytest.exit(_RESTORE_PRIVILEGE_HELP.format(role=role, version=version), returncode=3)
+    cur.close()
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -312,6 +436,13 @@ def _init_test_db(db_engine):
             "VALUES (%s, %s, %s, 'enterprise', 'active')",
             ("Test Co", "att-test-suite", os.environ["DB_NAME"]),
         )
+    # A new company only gets Administrator and Employee; the suite's
+    # company stands in for one made before that, which keeps the old HR
+    # and Manager roles as custom roles -- the suite's "hr"/"manager"
+    # sessions rely on them.
+    from migrations.column_migrations import LEGACY_ROLE_KEYS, ensure_legacy_role
+    for role_key in LEGACY_ROLE_KEYS:
+        ensure_legacy_role(cur, role_key)
     cur.close()
 
 
@@ -582,10 +713,14 @@ def _reset_db_after_test(db_engine, _db_baseline_snapshot):
     yield
     snap, baseline_schemas = _db_baseline_snapshot
     cur = db_engine.cursor()
-    extra_schemas = _list_user_schemas(cur) - baseline_schemas
-    _restore_snapshot(cur, snap, extra_schemas)
-    cur.close()
-    _clear_process_caches()
+    try:
+        extra_schemas = _list_user_schemas(cur) - baseline_schemas
+        _restore_snapshot(cur, snap, extra_schemas)
+    finally:
+        # Always closed and caches always cleared, even when the restore fails,
+        # so one broken teardown can't leave state behind for the next test.
+        cur.close()
+        _clear_process_caches()
 
 
 def _clear_process_caches():
@@ -598,6 +733,8 @@ def _clear_process_caches():
     import blueprints.platform_admin as platform_admin
     from utils import helpers, plan_limits
     from utils.totp import clear_totp_cache_for_tests
+    from utils.ai_assistant import reset_backend_health
+    reset_backend_health()
     helpers.invalidate_settings_cache()
     helpers.invalidate_pending_counts_cache()
     helpers.invalidate_companies_cache()
@@ -612,6 +749,28 @@ def _clear_process_caches():
 # company (company_settings.office_lat/lon); tests that enforce the geofence
 # set the company's office to this point.
 TEST_OFFICE = {"lat": 17.494664737165042, "lon": 78.40496618113566}
+
+
+@pytest.fixture(autouse=True)
+def _platform_admin_rows_not_required(request, monkeypatch):
+    """Most tests build a super-admin session for a username that has no
+    platform_admins row. The per-request "operator still exists and the
+    password hasn't been reset since sign-in" check is stubbed for them;
+    tests marked real_platform_admin_check exercise the real one."""
+    if request.node.get_closest_marker("real_platform_admin_check"):
+        return
+    import blueprints.platform_admin as _pa
+    monkeypatch.setattr(_pa, "_platform_admin_session_current", lambda _u, _v: True)
+
+
+def bind_oauth_state(client, state):
+    """Give the test client the browser-binding cookie that /oauth_login and
+    /create_org/<provider> set at the start of a real flow (security review
+    2026-11-20: the callback refuses a state its browser didn't start)."""
+    from utils.oauth_client import BIND_COOKIE, state_binding
+    with flask_app.app_context():
+        value = state_binding(state)
+    client.set_cookie(BIND_COOKIE, value)
 
 
 @pytest.fixture
@@ -849,3 +1008,25 @@ def _skip_if_no_face_recognition():
     import utils.face_utils as _fu
     if not _fu._face_recognition_available:
         pytest.skip("face_recognition (dlib) not installed in this environment")
+
+
+@pytest.fixture
+def totp_setup(monkeypatch):
+    """Walks an admin session through linking an authenticator, which
+    needs a code emailed to the account first (security review 2026-11-27,
+    item 4): asks for the code, catches the email, sends the code back, and
+    returns the setup answer with the QR and secret. The codes sent are in
+    totp_setup.sent."""
+    import blueprints.admin_views.email_settings as email_settings
+    sent = []
+    monkeypatch.setattr(email_settings, "send_totp_setup_email",
+                        lambda to_email, username, code: sent.append(code) or True)
+
+    def setup(client):
+        data = client.get("/api/settings/2fa/setup").get_json()
+        if data.get("email_code_required"):
+            client.post("/api/settings/2fa/setup", json={"send": True})
+            data = client.post("/api/settings/2fa/setup", json={"email_code": sent[-1]}).get_json()
+        return data
+    setup.sent = sent
+    return setup

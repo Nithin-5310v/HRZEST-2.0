@@ -8,10 +8,11 @@ from flask import jsonify
 from io import BytesIO
 from qr_generator import generate_qr
 from utils.attendance_utils import _td_to_time
-from utils.auth import HR_ROLE, admin_required, api_required, api_role_required
-from utils.helpers import decrypt_pii, get_company_settings
+from utils.auth import HR_ROLE, admin_required, api_required, api_role_required, require_access
+from utils.helpers import decrypt_pii, get_company_settings, hr_scope_denied
 from utils.storage import open_image, open_private
 from utils.tenant_files import resolve_face_photo
+from utils.data_cache import data_cache
 from . import employees_bp
 
 
@@ -741,8 +742,13 @@ def _build_id_card_buf(emp_id):
 
 @employees_bp.route("/admin_id_card/<emp_id>")
 @admin_required
+@require_access("employees")
 def admin_id_card(emp_id):
     from flask import send_file
+    # The card carries the employee's signed attendance QR: team-scoped
+    # roles get only their own people's cards.
+    if hr_scope_denied(emp_id):
+        return "Employee not found", 404
     buf = _build_id_card_buf(emp_id)
     if buf is None:
         return "Employee not found", 404
@@ -753,8 +759,11 @@ def admin_id_card(emp_id):
 
 @employees_bp.route("/admin_view_id_card/<emp_id>")
 @admin_required
+@require_access("employees")
 def admin_view_id_card(emp_id):
     from flask import send_file
+    if hr_scope_denied(emp_id):  # see admin_id_card()
+        return "Employee not found", 404
     buf = _build_id_card_buf(emp_id)
     if buf is None:
         return "Employee not found", 404
@@ -766,6 +775,7 @@ def admin_view_id_card(emp_id):
 @employees_bp.route("/api/employees/<emp_id>/id_card")
 @api_required
 @api_role_required("admin", HR_ROLE)
+@data_cache("employees")
 def api_employee_id_card(emp_id):
     """Bearer-token twin of admin_view_id_card() above, for the mobile
     app -- admin_required/employee_required are session-cookie-only (see

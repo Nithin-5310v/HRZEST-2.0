@@ -20,6 +20,7 @@ import SaasFilterSheet from "../../components/common/SaasFilterSheet";
 import { fetchLeaveRequests, leaveAction } from "../../api/client";
 import { useTheme } from "../../store/ThemeContext";
 
+import { errorMessage } from "../../api/errors";
 export default function LeaveRequestsScreen({ navigation }) {
   const { colors } = useTheme();
   const styles = React.useMemo(() => makeStyles(colors), [colors]);
@@ -67,7 +68,7 @@ export default function LeaveRequestsScreen({ navigation }) {
       } else {
         setRequests([]);
       }
-    } catch (e) {
+    } catch {
       setRequests([]);
     } finally {
       setLoading(false);
@@ -97,7 +98,7 @@ export default function LeaveRequestsScreen({ navigation }) {
         Alert.alert("Failed", res?.data?.msg || `Could not mark leave request as ${actionType}.`);
       }
     } catch (e) {
-      Alert.alert("Failed", e?.response?.data?.msg || `Could not mark leave request as ${actionType}. Check your connection.`);
+      Alert.alert("Failed", errorMessage(e, `Could not mark leave request as ${actionType}. Check your connection.`));
     }
   };
 
@@ -172,7 +173,7 @@ export default function LeaveRequestsScreen({ navigation }) {
           {/* Status Tabs */}
           <View style={styles.tabsRow}>
             {["Pending", "Approved", "Rejected", "All"].map((tab) => (
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 key={tab}
                 style={[styles.tab, activeTab === tab && styles.tabActive]}
                 onPress={() => setActiveTab(tab)}
@@ -243,7 +244,7 @@ export default function LeaveRequestsScreen({ navigation }) {
 
                 {item.status === "Pending" && (
                   <View style={styles.actionsRow}>
-                    <TouchableOpacity
+                    <TouchableOpacity accessibilityRole="button"
                       style={styles.rejectBtn}
                       onPress={() => handleAction(item.id, "Rejected")}
                     >
@@ -251,7 +252,7 @@ export default function LeaveRequestsScreen({ navigation }) {
                       <Text style={styles.rejectBtnText}>Reject</Text>
                     </TouchableOpacity>
 
-                    <TouchableOpacity
+                    <TouchableOpacity accessibilityRole="button"
                       style={styles.approveBtn}
                       onPress={() => handleAction(item.id, "Approved")}
                     >

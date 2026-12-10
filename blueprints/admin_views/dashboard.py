@@ -1,18 +1,64 @@
 # -*- coding: utf-8 -*-
 """admin_views: admin dashboard, omnisearch, live tiles, attendance chart, MFA-required page, activity log"""
 import datetime
+import json
+import re
 import utils.config as cfg
 from database import get_db_connection
-from flask import jsonify, render_template, request, session
-from utils.auth import admin_required, role_required
+from flask import g, jsonify, render_template, request, session
+from utils.auth import admin_required, require_access, role_required
 from utils.helpers import (
     co_scope_column,
+    describe_audit_detail,
     co_scope_subquery,
     company_today,
     contact_lookup_keys,
     get_pending_action_counts,
+    can_access,
+    hr_scope_column,
+    hr_scope_subquery,
 )
+from utils.payment_history import get_payment_history, get_plan_details
+from utils.data_cache import data_cache
 from . import admin_views_bp
+
+
+# Late on the dashboard = what /today_late lists: a late login, or one after
+# the half-day cutoff.
+LATE_STATUSES = ("Late Login", "Half Day Login")
+
+
+def today_counts(cursor, today, active_cid):
+    """(total, present, late) for today's dashboard cards, counted exactly as
+    /today_present, /today_late and /today_absent (blueprints/attendance.py)
+    list them -- same employee join, company scope and team scope -- so a
+    card and the page it opens always show the same number. Absent is
+    total - present: everyone without a check-in today."""
+    _co, _co_args = co_scope_column(active_cid, alias="e")
+    _hr, _hr_args = hr_scope_column(alias="e")
+    cursor.execute(f"""
+        SELECT COUNT(*),
+               COALESCE(SUM(CASE WHEN a.login_time IS NOT NULL THEN 1 ELSE 0 END), 0),
+               COALESCE(SUM(CASE WHEN a.status IN (%s, %s) THEN 1 ELSE 0 END), 0)
+        FROM employees e
+        LEFT JOIN attendance a ON a.employee_id = e.employee_id AND a.date = %s
+        WHERE 1=1 {_co} {_hr}
+    """, LATE_STATUSES + (today,) + _co_args + _hr_args)  # nosec B608 -- fixed scope fragments
+    total, present, late = cursor.fetchone()
+    return int(total), int(present), int(late)
+
+
+def pending_overtime(cursor):
+    """OT records waiting for a decision, any month -- what the Pending
+    Approval figure on /overtime (blueprints/leave.py) shows, same team scope.
+    0 on a deployment that predates overtime_records."""
+    _hr, _hr_args = hr_scope_column(alias="e")
+    try:
+        cursor.execute(f"SELECT COUNT(*) FROM overtime_records o JOIN employees e ON e.employee_id = o.employee_id "
+                       f"WHERE o.status='Pending' {_hr}", _hr_args)  # nosec B608 -- fixed scope fragment
+        return int(cursor.fetchone()[0])
+    except Exception:
+        return 0
 
 
 @admin_views_bp.route("/admin")
@@ -35,17 +81,14 @@ def admin():
     cursor.execute(
         f"""
         SELECT
-            (SELECT COUNT(*) FROM employees e WHERE 1=1 {_co_filter}),
-            (SELECT COUNT(DISTINCT employee_id) FROM attendance WHERE date=%s AND login_time IS NOT NULL {_co_sub}),
-            (SELECT COUNT(DISTINCT employee_id) FROM attendance WHERE date=%s AND status='Late Login' {_co_sub}),
             (SELECT COUNT(*) FROM leave_requests WHERE status='Pending' {_co_sub}),
             (SELECT COUNT(*) FROM resignation_requests WHERE status='Pending' {_co_sub}),
             (SELECT COUNT(*) FROM tickets WHERE status IN ('Open','In Progress') {_co_sub})
-        """,  # nosec B608 -- _co_filter/_co_sub are fixed scope fragments, values bound
-        _co_args + (today,) + _co_args + (today,) + _co_args + _co_args + _co_args + _co_args
+        """,  # nosec B608 -- _co_sub is a fixed scope fragment, values bound
+        _co_args + _co_args + _co_args
     )
-    (total, present, late,
-     pending_leaves, pending_resignations, pending_tickets) = cursor.fetchone()
+    pending_leaves, pending_resignations, pending_tickets = cursor.fetchone()
+    total, present, late = today_counts(cursor, today, active_cid)
 
     cursor.execute(
         f"SELECT e.employee_id, e.name, a.login_time, a.logout_time, a.status, "  # nosec B608
@@ -63,11 +106,7 @@ def admin():
         cursor.execute("SELECT employee_id, name FROM employees ORDER BY name")
     all_employees = cursor.fetchall()
 
-    try:
-        cursor.execute("SELECT COUNT(*) FROM overtime_records WHERE status='Pending'")
-        pending_ot = cursor.fetchone()[0]
-    except Exception:
-        pending_ot = 0
+    pending_ot = pending_overtime(cursor)
 
     cursor.execute("SELECT id, name, COALESCE(code,'') FROM companies ORDER BY name")
     companies_list = cursor.fetchall()
@@ -123,7 +162,18 @@ def admin():
     db.close()
     shift = cfg.shift_rules()
 
+    # Plan dates and the latest payments with their invoices -- company
+    # admins only, the same people the billing emails go to.
+    plan, recent_payments = None, []
+    if session.get("admin_role", "admin") == "admin" and getattr(g, "tenant_db", None):
+        plan = get_plan_details(g.tenant_db)
+        if plan:
+            recent_payments = get_payment_history(tenant_id=plan["tenant_id"], tenant_schema=g.tenant_db,
+                                                  limit=5)["payments"]
+
     return render_template("admin.html",
+                           plan=plan,
+                           recent_payments=recent_payments,
                            total=total,
                            present=present,
                            absent=total - present,
@@ -151,10 +201,13 @@ def admin():
 
 @admin_views_bp.route("/api/admin/search")
 @admin_required
+@data_cache("admin_views")
 def api_admin_search():
     """Omnisearch across employees, tickets and leave requests for the
     admin dashboard's search bar. Static admin-page matches (Settings,
-    Analytics, ...) are matched client-side -- no DB query needed for those."""
+    Analytics, ...) are matched client-side -- no DB query needed for those.
+    Each kind is searched only for a role with that module (Settings ->
+    Roles & Access), and a team-scoped role only finds its own team."""
     q = (request.args.get("q") or "").strip()
     if len(q) < 2:
         return jsonify({"ok": True, "results": []})
@@ -165,16 +218,18 @@ def api_admin_search():
     results = []
 
     _co_filter, _co_args = co_scope_column(active_cid, alias="e")
+    _team, _team_args = hr_scope_column(alias="e")
     cursor.execute(
         f"SELECT e.employee_id, e.name, e.email, e.role FROM employees e "  # nosec B608
         # email/phone are encrypted: matched exactly via their blind index
         # (ILIKE on them only still finds rows not yet migrated).
         f"WHERE (e.name ILIKE %s OR e.employee_id ILIKE %s OR e.email ILIKE %s OR e.phone ILIKE %s "
-        f"OR e.email_bidx = ANY(%s) OR e.phone_bidx = ANY(%s)) {_co_filter} "
+        f"OR e.email_bidx = ANY(%s) OR e.phone_bidx = ANY(%s)) {_co_filter} {_team} "
         f"ORDER BY e.name LIMIT 8",
-        (like, like, like, like, contact_lookup_keys("email", q), contact_lookup_keys("phone", q)) + _co_args
+        (like, like, like, like, contact_lookup_keys("email", q), contact_lookup_keys("phone", q))
+        + _co_args + _team_args
     )
-    for eid, name, email, role in cursor.fetchall():
+    for eid, name, _email, role in (cursor.fetchall() if can_access("employees") else []):
         results.append({
             "type": "employee", "icon": "user",
             "label": name, "sub": eid + (f" · {role}" if role else ""),
@@ -182,14 +237,15 @@ def api_admin_search():
         })
 
     _tk_sub, _tk_args = co_scope_subquery(active_cid, alias="t")
+    _tk_team, _tk_team_args = hr_scope_subquery(alias="t")
     cursor.execute(
         f"SELECT t.id, t.subject, t.status, e.name FROM tickets t "  # nosec B608
         f"JOIN employees e ON t.employee_id=e.employee_id "
-        f"WHERE (t.subject ILIKE %s OR t.category ILIKE %s OR e.name ILIKE %s) {_tk_sub} "
+        f"WHERE (t.subject ILIKE %s OR t.category ILIKE %s OR e.name ILIKE %s) {_tk_sub} {_tk_team} "
         f"ORDER BY t.created_at DESC LIMIT 6",
-        (like, like, like) + _tk_args
+        (like, like, like) + _tk_args + _tk_team_args
     )
-    for tid, subject, status, emp_name in cursor.fetchall():
+    for _tid, subject, status, emp_name in (cursor.fetchall() if can_access("tickets") else []):
         results.append({
             "type": "ticket", "icon": "ticket",
             "label": subject, "sub": f"{emp_name} · {status}",
@@ -197,14 +253,15 @@ def api_admin_search():
         })
 
     _lv_sub, _lv_args = co_scope_subquery(active_cid, alias="lr")
+    _lv_team, _lv_team_args = hr_scope_subquery(alias="lr")
     cursor.execute(
         f"SELECT lr.id, lr.leave_date, lr.status, e.name FROM leave_requests lr "  # nosec B608
         f"JOIN employees e ON lr.employee_id=e.employee_id "
-        f"WHERE (e.name ILIKE %s OR lr.reason ILIKE %s) {_lv_sub} "
+        f"WHERE (e.name ILIKE %s OR lr.reason ILIKE %s) {_lv_sub} {_lv_team} "
         f"ORDER BY lr.created_at DESC LIMIT 6",
-        (like, like) + _lv_args
+        (like, like) + _lv_args + _lv_team_args
     )
-    for lid, leave_date, status, emp_name in cursor.fetchall():
+    for _lid, leave_date, status, emp_name in (cursor.fetchall() if can_access("leaves") else []):
         results.append({
             "type": "leave", "icon": "calendar-event",
             "label": f"{emp_name} -- {leave_date}", "sub": status,
@@ -216,8 +273,35 @@ def api_admin_search():
     return jsonify({"ok": True, "results": results})
 
 
+_PIN_PATH_RE = re.compile(r"/[A-Za-z0-9_/-]{0,80}")
+
+
+@admin_views_bp.route("/api/sidebar_pins", methods=["POST"])
+@admin_required
+def save_sidebar_pins():
+    """Remembers which left-sidebar items this person pinned (static/sidebar.js).
+    Body: {"pins": ["/employees", ...]} -- page paths, at most 12."""
+    pins = (request.get_json(silent=True) or {}).get("pins")
+    if (not isinstance(pins, list) or len(pins) > 12
+            or not all(isinstance(p, str) and _PIN_PATH_RE.fullmatch(p) for p in pins)):
+        return jsonify({"ok": False, "error": "pins must be a list of up to 12 page paths"}), 400
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    cursor.execute(
+        "INSERT INTO admin_ui_prefs (username, sidebar_pins) VALUES (%s, %s) "
+        "ON CONFLICT (username) DO UPDATE SET sidebar_pins=EXCLUDED.sidebar_pins, updated_at=CURRENT_TIMESTAMP",
+        (session.get("admin_username") or "", json.dumps(pins)),
+    )
+    db.commit()
+    cursor.close()
+    db.close()
+    return jsonify({"ok": True})
+
+
 @admin_views_bp.route("/api/dashboard_live")
 @admin_required
+@require_access("attendance")
+@data_cache("admin_views")
 def dashboard_live():
     def fmt(t):
         if t is None:
@@ -234,25 +318,8 @@ def dashboard_live():
     today = company_today()
     active_cid = session.get("active_company_id")
     _co_filter, _co_args = co_scope_column(active_cid, alias="e")
-    _co_sub, _ = co_scope_subquery(active_cid)
 
-    if active_cid:
-        cursor.execute("SELECT COUNT(*) FROM employees WHERE company_id=%s", _co_args)
-    else:
-        cursor.execute("SELECT COUNT(*) FROM employees")
-    total = cursor.fetchone()[0]
-
-    cursor.execute(
-        f"SELECT COUNT(DISTINCT employee_id) FROM attendance WHERE date=%s AND login_time IS NOT NULL {_co_sub}",  # nosec B608
-        (today,) + _co_args
-    )
-    present = cursor.fetchone()[0]
-
-    cursor.execute(
-        f"SELECT COUNT(DISTINCT employee_id) FROM attendance WHERE date=%s AND status='Late Login' {_co_sub}",  # nosec B608
-        (today,) + _co_args
-    )
-    late = cursor.fetchone()[0]
+    total, present, late = today_counts(cursor, today, active_cid)
 
     cursor.execute(
         f"SELECT e.employee_id, e.name, a.login_time, a.logout_time, "  # nosec B608
@@ -276,6 +343,7 @@ def dashboard_live():
         })
 
     pending_leaves, pending_resignations, pending_tickets = get_pending_action_counts(cursor, active_cid)
+    pending_ot = pending_overtime(cursor)
 
     cursor.close()
     db.close()
@@ -285,6 +353,7 @@ def dashboard_live():
         "present": present,
         "absent": total - present,
         "late": late,
+        "pending_ot": pending_ot,
         "rows": rows,
         "pending_leaves": pending_leaves,
         "pending_resignations": pending_resignations,
@@ -294,6 +363,8 @@ def dashboard_live():
 
 @admin_views_bp.route("/api/attendance_chart_data")
 @admin_required
+@require_access("attendance")
+@data_cache("admin_views")
 def attendance_chart_data():
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
@@ -428,7 +499,7 @@ def _load_activity_log():
     db.close()
     entries = [
         {"actor": r[0], "actor_type": r[1], "action": r[2], "target_table": r[3],
-         "target_id": r[4], "detail": r[5], "ip_address": r[6], "created_at": r[7]}
+         "target_id": r[4], "detail": describe_audit_detail(r[5]), "ip_address": r[6], "created_at": r[7]}
         for r in rows
     ]
     return dict(

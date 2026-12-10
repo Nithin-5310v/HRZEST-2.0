@@ -8,37 +8,6 @@ import {
 
 import { Ionicons } from "@expo/vector-icons";
 
-const EVENTS = [
-
-  {
-    title: "Company Holiday",
-    subtitle: "Independence Day",
-    date: "15 Aug",
-    icon: "flag-outline",
-    color: "#2563EB",
-    bg: "#EEF4FF",
-  },
-
-  {
-    title: "Birthday",
-    subtitle: "Sarah Johnson",
-    date: "22 Jun",
-    icon: "gift-outline",
-    color: "#F59E0B",
-    bg: "#FFF7ED",
-  },
-
-  {
-    title: "Team Meeting",
-    subtitle: "Engineering Sync",
-    date: "Tomorrow",
-    icon: "people-outline",
-    color: "#16A34A",
-    bg: "#ECFDF5",
-  },
-
-];
-
 export default function EmployeeUpcomingEvents({
   events = [],
   navigation,
@@ -55,7 +24,7 @@ export default function EmployeeUpcomingEvents({
           </Text>
         </View>
         {navigation ? (
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="button"
             style={{ flexDirection: "row", alignItems: "center" }}
             onPress={() => navigation.navigate("Holidays")}
           >
@@ -78,7 +47,7 @@ export default function EmployeeUpcomingEvents({
         </View>
       ) : (
         events.map((item, index) => (
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="button"
             key={index}
             activeOpacity={0.8}
             style={styles.card}

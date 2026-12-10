@@ -242,6 +242,7 @@ a:hover {
   text-decoration: none;
   transition: color .15s, background .15s, transform .15s;
 }
+<<<<<<< HEAD
 
 #nav a:hover {
   background: var(--panel2);
@@ -335,6 +336,21 @@ a:hover {
   min-height: 100vh;
 }
 
+=======
+#nav a:hover { background: var(--panel2); color: var(--text); }
+#nav a[aria-current="page"] { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--text); box-shadow: inset 3px 0 0 var(--accent); }
+#nav a[aria-current="page"] svg { color: var(--accent); }
+#nav .count { margin-left: auto; font-size: 11px; background: var(--critical); color: #fff; border-radius: 999px; padding: 1px 7px; }
+#nav .sep { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); padding: 14px 10px 4px; }
+.side-foot { padding: 12px 14px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.side-foot form { margin: 0; }
+.who { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.who-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+.who-text strong, .who-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who-text small { color: var(--muted); text-transform: capitalize; }
+.avatar { width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; font-weight: 700; flex: none; }
+.main { margin-left: 232px; min-height: 100vh; }
+>>>>>>> origin/main
 .top {
   position: sticky;
   top: 0;
@@ -347,6 +363,7 @@ a:hover {
   -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--line);
 }
+<<<<<<< HEAD
 
 .top h1 {
   font-size: 17px;
@@ -364,6 +381,17 @@ a:hover {
   max-width: 1500px;
 }
 
+=======
+.top h1 { font-size: 17px; margin: 0; }
+.live { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--muted); white-space: nowrap; padding: 4px 10px;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--panel); font-variant-numeric: tabular-nums; }
+.live .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 60%, transparent); animation: livepulse 2s infinite; }
+.live.stale .dot { background: var(--muted); animation: none; }
+@keyframes livepulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 55%, transparent); } 70% { box-shadow: 0 0 0 7px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
+@media (max-width: 600px) { .live { padding: 4px 8px; } .live #liveText { display: none; } }
+#menuBtn { display: none; }
+.view { padding: 20px; outline: none; max-width: 1500px; }
+>>>>>>> origin/main
 @media (max-width: 900px) {
   .side {
     transform: translateX(-100%);
@@ -641,6 +669,7 @@ a:hover {
 }
 
 /* threat badge */
+<<<<<<< HEAD
 .threat {
   font-size: 12px;
   font-weight: 700;
@@ -703,6 +732,32 @@ a:hover {
     box-shadow: 0 0 0 7px transparent;
   }
 }
+=======
+.threat { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); }
+.threat.normal { color: var(--ok); } .threat.elevated { color: var(--medium); }
+.threat.high { color: var(--high); } .threat.critical { color: #fff; background: var(--critical); border-color: var(--critical); }
+.threat { display: inline-flex; align-items: center; gap: 7px; background: color-mix(in srgb, currentColor 10%, transparent);
+          border-color: color-mix(in srgb, currentColor 35%, transparent); }
+.threat:empty { display: none; }
+.threat::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.threat.high::before, .threat.critical::before { animation: pulse 1.6s ease-out infinite; }
+/* detection-engine tag: only shown when detection is not healthy (soc-core.js applyEngine) */
+.threat.engine { text-decoration: none; text-transform: none; letter-spacing: 0; }
+.threat.engine.failing, .threat.engine.never { color: var(--medium); }
+.threat.engine.stalled { color: var(--high); }
+.threat.engine.stalled::before { animation: pulse 1.6s ease-out infinite; }
+.threat.engine.overdue { color: var(--high); }
+.threat.engine.certin { color: var(--medium); }
+.threat.engine.certin.overdue { color: var(--critical); }
+.threat.engine.certin.overdue::before { animation: pulse 1.6s ease-out infinite; }
+/* CERT-In 6-hour clock in a case drawer (soc-certin.js) */
+.certin-clock { font-weight: 700; font-size: 15px; }
+.certin-clock.good { color: var(--ok); } .certin-clock.warn { color: var(--medium); } .certin-clock.bad { color: var(--critical); }
+.check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; margin-bottom: 10px; }
+.check input { margin-top: 3px; accent-color: var(--accent); flex: none; }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 60%, transparent); }
+                   100% { box-shadow: 0 0 0 7px transparent; } }
+>>>>>>> origin/main
 
 /* buttons & inputs */
 .btn {
@@ -1017,6 +1072,7 @@ table.tbl {
 }
 
 @media (prefers-reduced-motion: reduce) {
+<<<<<<< HEAD
 
   .skel,
   .threat::before {
@@ -1036,6 +1092,9 @@ table.tbl {
   * {
     scroll-behavior: auto !important;
   }
+=======
+  .skel, .threat::before, .live .dot { animation: none !important; } .side, .tbl td, a.kpi.link { transition: none; }
+>>>>>>> origin/main
 }
 
 /* chips */
@@ -1118,6 +1177,10 @@ table.tbl {
 .chip.bad {
   color: var(--critical);
 }
+
+/* an address and its approximate location (SOC.ipLink) */
+.geo { margin-left: 7px; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.geo[hidden] { display: none; }
 
 /* bars */
 .hbars>div {
@@ -1239,6 +1302,7 @@ table.tbl {
 }
 
 /* Overview threat banner */
+<<<<<<< HEAD
 .callout.banner {
   display: flex;
   align-items: center;
@@ -1274,6 +1338,19 @@ table.tbl {
 .list li:last-child {
   border-bottom: 0;
 }
+=======
+.callout.banner { display: flex; align-items: center; gap: 12px; padding: 12px 14px; margin-bottom: 4px;
+                  background: linear-gradient(90deg, color-mix(in srgb, var(--tone) 16%, var(--panel)), color-mix(in srgb, var(--tone) 4%, var(--panel))); }
+.banner-ico { flex: none; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; color: var(--tone);
+              background: color-mix(in srgb, var(--tone) 18%, transparent); }
+.list { list-style: none; margin: 0; padding: 0; }
+.list li { padding: 8px 0; border-bottom: 1px solid var(--grid); min-width: 0; }
+.list li:last-child { border-bottom: 0; }
+/* Attacker-controlled values (a 400-character path) wrap inside their card
+   instead of widening it -- and with it the whole page on a phone. */
+.wrap { overflow-wrap: anywhere; word-break: break-word; min-width: 0; }
+.clamp2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+>>>>>>> origin/main
 
 /* overlays */
 .scrim {
@@ -1450,6 +1527,7 @@ a.kpi.link .lbl::after {
   color: var(--accent);
 }
 
+<<<<<<< HEAD
 /* IP + location line */
 .iploc {
   display: inline-flex;
@@ -1474,6 +1552,9 @@ a.kpi.link .lbl::after {
 .chip.warn {
   color: var(--medium);
 }
+=======
+.chip.warn { color: var(--medium); }
+>>>>>>> origin/main
 
 /* analyst brief */
 .brief-head h2 {

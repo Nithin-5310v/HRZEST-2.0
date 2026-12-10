@@ -599,14 +599,17 @@ class TestClassifyByWorkedMinutes:
     def test_full_shift_is_full_day(self):
         assert self._classify("Normal", 540) == "Full Day"
 
-    def test_zero_minutes_is_half_day(self):
-        assert self._classify("Normal", 0) == "Half Day"
+    def test_zero_minutes_is_absent(self):
+        assert self._classify("Normal", 0) == "Absent"
 
-    def test_1min_is_half_day(self):
-        assert self._classify("Normal", 1) == "Half Day"
+    def test_1min_is_absent(self):
+        assert self._classify("Normal", 1) == "Absent"
 
-    def test_late_below_threshold_is_half_day(self):
-        assert self._classify("Late Login", 100) == "Half Day"
+    def test_late_under_three_hours_is_absent(self):
+        assert self._classify("Late Login", 100) == "Absent"
+
+    def test_late_three_hours_is_half_day(self):
+        assert self._classify("Late Login", 200) == "Half Day"
 
 
 # ===========================================================================
@@ -627,13 +630,16 @@ class TestGetWorkingDays:
 
     def test_january_2025_count(self):
         from utils.attendance_utils import get_working_days
-        # Jan 2025: 31 days, 4 Sundays (5,12,19,26) → 27 working days
-        assert len(get_working_days(2025, 1)) == 27
+        # Jan 2025: 31 days, 4 Sundays (5,12,19,26) + 4 Saturdays (4,11,18,25)
+        # -> 23 working days under the default Mon-Fri week (Settings ->
+        # Working Days).
+        assert len(get_working_days(2025, 1)) == 23
 
     def test_february_2025_count(self):
         from utils.attendance_utils import get_working_days
-        # Feb 2025: 28 days, 4 Sundays (2,9,16,23) → 24 working days
-        assert len(get_working_days(2025, 2)) == 24
+        # Feb 2025: 28 days, 4 Sundays (2,9,16,23) + 4 Saturdays (1,8,15,22)
+        # -> 20 working days under the default Mon-Fri week.
+        assert len(get_working_days(2025, 2)) == 20
 
     def test_all_days_in_correct_month(self):
         from utils.attendance_utils import get_working_days
@@ -642,9 +648,10 @@ class TestGetWorkingDays:
 
     def test_leap_year_feb(self):
         from utils.attendance_utils import get_working_days
-        # Feb 2024: 29 days, 4 Sundays → 25 working days
+        # Feb 2024: 29 days, 4 Sundays (4,11,18,25) + 4 Saturdays (3,10,17,24)
+        # -> 21 working days under the default Mon-Fri week.
         days = get_working_days(2024, 2)
-        assert len(days) == 25
+        assert len(days) == 21
 
 
 # ===========================================================================
@@ -744,10 +751,22 @@ class TestSecurityHeaders:
         val = resp.headers.get("X-Frame-Options", "")
         assert val.upper() in ("DENY", "SAMEORIGIN")
 
-    def test_x_xss_protection(self, client):
-        # Modern browsers deprecate X-XSS-Protection; app omits it intentionally
+    def test_x_xss_protection_is_disabled(self, client):
+        """OBS-08: the legacy XSS auditor is switched off ("0"), never "1; mode=block"."""
         resp = client.get("/login")
-        assert resp.status_code in (200, 304)  # header presence is optional
+        assert resp.headers.get("X-XSS-Protection") == "0"
+
+    @pytest.mark.parametrize("path", ["/login", "/", "/robots.txt", "/api/health"])
+    def test_ground_rule_headers_unchanged(self, client, monkeypatch, path):
+        """These values must stay exactly as they are (security review 2026-11)."""
+        monkeypatch.setenv("APP_ENV", "production")
+        resp = client.get(path)
+        assert resp.headers.get("Strict-Transport-Security") == "max-age=63072000; includeSubDomains; preload"
+        assert resp.headers.get("X-Frame-Options") == "DENY"
+        assert resp.headers.get("X-Content-Type-Options") == "nosniff"
+        assert resp.headers.get("Referrer-Policy") == "strict-origin-when-cross-origin"
+        assert resp.headers.get("Content-Security-Policy")
+        assert len(resp.headers.getlist("X-Frame-Options")) == 1, "set in one place only"
 
     @pytest.mark.parametrize("path", ["/create_org/pay/1", "/create_org/setup_trial/1",
                                       "/pay_overdue_bill", "/settings/seats", "/settings"])
@@ -757,7 +776,7 @@ class TestSecurityHeaders:
         resp = client.get(path, follow_redirects=False)
         assert resp.headers.get("Cross-Origin-Opener-Policy") == "same-origin-allow-popups"
 
-    @pytest.mark.parametrize("path", ["/login", "/", "/settings/other", "/create_org"])
+    @pytest.mark.parametrize("path", ["/login", "/", "/settings/other", "/signup"])
     def test_other_pages_stay_same_origin(self, client, path):
         resp = client.get(path, follow_redirects=False)
         assert resp.headers.get("Cross-Origin-Opener-Policy") == "same-origin"
@@ -777,7 +796,7 @@ class TestSecurityHeaders:
         csp = resp.headers.get("Content-Security-Policy", "")
         assert "script-src" in csp or "default-src" in csp or csp == ""
 
-    @pytest.mark.parametrize("path", ["/", "/login", "/create_org", "/super_admin/login"])
+    @pytest.mark.parametrize("path", ["/", "/login", "/signup", "/super_admin/login"])
     def test_csp_sets_directives_without_a_fallback(self, client, path):
         """form-action and base-uri don't fall back to default-src, so a CSP
         without them allows any form target / <base> URL (ZAP 10055)."""
@@ -785,7 +804,7 @@ class TestSecurityHeaders:
         assert "form-action 'self'" in csp
         assert "base-uri 'self'" in csp
 
-    @pytest.mark.parametrize("path", ["/", "/login", "/create_org", "/super_admin/login"])
+    @pytest.mark.parametrize("path", ["/", "/login", "/signup", "/super_admin/login"])
     def test_csp_reports_via_report_to_with_report_uri_fallback(self, client, path):
         """report-to for browsers that support it (its endpoint name must match
         a Reporting-Endpoints entry); report-uri kept as Firefox's fallback."""

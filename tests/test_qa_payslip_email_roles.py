@@ -18,7 +18,6 @@ def mail(monkeypatch, db_engine, seed_employee):
     sent = []
     monkeypatch.setattr(payroll, "get_email_config", lambda: SMTP)
     monkeypatch.setattr(payroll, "send_email_smtp", lambda to, *a, **k: sent.append(to))
-    monkeypatch.setattr(payroll, "send_email_async", lambda to, *a, **k: sent.append(to))
     cur = db_engine.cursor()
     cur.execute("UPDATE employees SET email='tst001@test.local' WHERE employee_id=%s", (seed_employee["employee_id"],))
     cur.close()
@@ -40,7 +39,7 @@ def test_hr_cannot_send_payslip_emails_on_the_web(client, seed_hr_admin, seed_em
     from utils.auth import HR_ROLE
     _session(client, seed_hr_admin["username"], HR_ROLE)
     resp = client.post("/send_salary_email", data={"emp_id": seed_employee["employee_id"], "year": 2026, "month": 9})
-    assert resp.status_code == 403 and mail == []
+    assert resp.status_code == 302 and resp.headers["Location"].endswith("/admin") and mail == []
 
 
 def test_hr_token_cannot_send_payslip_emails(client, seed_hr_admin, seed_employee, mail):
@@ -53,6 +52,7 @@ def test_admin_still_sends_them(client, seed_admin, seed_employee, mail):
     _session(client, seed_admin["username"], "admin")
     assert client.post("/send_salary_email", data={"emp_id": seed_employee["employee_id"], "year": 2026,
                                                    "month": 9}).get_json()["ok"] is True
-    resp = client.post("/api/send_salary_email", json={"emp_id": seed_employee["employee_id"], "year": 2026, "month": 9},
+    resp = client.post("/api/send_salary_email",
+                       json={"emp_id": seed_employee["employee_id"], "year": 2026, "month": 9, "force": True},
                        headers={"Authorization": f"Bearer {_token(client, seed_admin)}"})
     assert resp.get_json()["ok"] is True and len(mail) == 2

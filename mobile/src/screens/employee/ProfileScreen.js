@@ -24,7 +24,11 @@ import ProfileImageCard from "../../components/profile/ProfileImageCard";
 import ProfileCompletionCard from "../../components/profile/ProfileCompletionCard";
 import ProfileMenuCard from "../../components/profile/ProfileMenuCard";
 import DigitalIdCardModal from "../../components/employee/DigitalIdCardModal";
+import { reportError } from "../../utils/crashReporting";
 
+import { errorMessage } from "../../api/errors";
+import { checkPickedPhoto } from "../../utils/photoRules";
+import { NETWORK_MSG } from "../../api/errors";
 export default function ProfileScreen() {
   const navigation = useNavigation();
   const { user, updateUser } = useAuth();
@@ -32,7 +36,6 @@ export default function ProfileScreen() {
   const styles = React.useMemo(() => makeStyles(colors), [colors]);
 
   const [refreshing, setRefreshing] = useState(false);
-  const [loading, setLoading] = useState(false);
   const [editModalVisible, setEditModalVisible] = useState(false);
   const [showIdCard, setShowIdCard] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -141,9 +144,8 @@ export default function ProfileScreen() {
         setEditEmergency(updated.emergencyContact);
         if (updateUser) updateUser(updated);
       }
-    } catch (_) {}
+    } catch (e) { reportError(e, { where: "ProfileScreen" }); }
     setRefreshing(false);
-    setLoading(false);
   };
 
   useFocusEffect(
@@ -174,7 +176,7 @@ export default function ProfileScreen() {
         Alert.alert("Save Failed", res?.data?.msg || "Could not update your profile.");
       }
     } catch (e) {
-      Alert.alert("Save Failed", e?.response?.data?.msg || "Could not update your profile.");
+      Alert.alert("Save Failed", errorMessage(e, "Could not update your profile."));
     }
     setSubmitting(false);
   };
@@ -194,6 +196,12 @@ export default function ProfileScreen() {
       });
 
       if (!result.canceled && result.assets?.[0]?.uri) {
+        // Too large or too small: say so now, with its size, not after uploading.
+        const problem = checkPickedPhoto(result.assets[0]);
+        if (problem) {
+          Alert.alert(problem.title, problem.message);
+          return;
+        }
         const photoUri = result.assets[0].uri;
         setSubmitting(true);
         const formData = new FormData();
@@ -214,7 +222,8 @@ export default function ProfileScreen() {
           Alert.alert("Face Photo Registered 🎉", "Your official face photo has been registered successfully for Face Verification!");
           setProfileData((prev) => ({ ...prev, photo: photoUri }));
         } else {
-          Alert.alert("Upload Failed", res?.data?.msg || "Could not upload your photo. Check your connection and try again.");
+          Alert.alert("Upload Failed", res?.data?.msg ||
+            (res ? "Upload failed: the server didn't accept the photo. Please try again." : NETWORK_MSG));
         }
       }
     } catch (_) {
@@ -394,7 +403,7 @@ export default function ProfileScreen() {
           <View style={{ backgroundColor: colors.card, borderRadius: 24, padding: 24 }}>
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
               <Text style={{ fontSize: 15, fontWeight: "800", color: colors.text }}>Edit Profile Details</Text>
-              <TouchableOpacity onPress={() => setEditModalVisible(false)}>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close" onPress={() => setEditModalVisible(false)}>
                 <Ionicons name="close-circle" size={24} color={colors.textSecondary} />
               </TouchableOpacity>
             </View>
@@ -429,7 +438,7 @@ export default function ProfileScreen() {
               onChangeText={setEditAddress}
             />
 
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={styles.saveBtn}
               onPress={handleSaveProfile}
               disabled={submitting}

@@ -3,20 +3,27 @@
 import datetime
 import hashlib
 import html as _html
-import secrets
 import uuid
 from io import BytesIO
 from flask import Blueprint, request, session, redirect, render_template, render_template_string, flash, jsonify, send_file
 from database import get_db_connection
 from werkzeug.utils import secure_filename
-from utils.auth import admin_required, employee_required, api_required, employee_api_required, any_user_required
+from utils.attendance_utils import standard_working_days_per_month
+from utils.auth import (
+    admin_required, employee_required, api_required, employee_api_required, any_user_required, require_access,
+    api_require_access,
+)
+from utils.csp import trusted_html
 from utils.helpers import (
     tpath, get_company_settings, company_url, _db, hr_scope_column, hr_scope_denied, _validate_upload,
     company_today, company_now, _create_notification, int_param, encrypt_amount, amount,
+    self_service_emp_id, self_service_return_path, audit_read, can_access,
 )
 from utils.storage import save_private, open_private
 from utils.email_utils import get_email_config, send_email_smtp, send_email_async
 from extensions import limiter, app_log, app, log_security_event
+from utils.tokens import waf_safe_token
+from utils.data_cache import data_cache
 
 onboarding_bp = Blueprint("onboarding", __name__)
 
@@ -82,7 +89,9 @@ def download_onboarding_document(task_id):
     doc_emp_id, stored_ref, task_title = row
 
     if is_admin:
-        if hr_scope_denied(doc_emp_id):
+        # Someone else's file needs the Onboarding module; their own is theirs.
+        _others = doc_emp_id != session.get("admin_username")
+        if (_others and not can_access("onboarding")) or hr_scope_denied(doc_emp_id):
             flash("Document not found.", "danger")
             return redirect(tpath("/employees"))
     elif doc_emp_id != emp_session:
@@ -103,15 +112,20 @@ def download_onboarding_document(task_id):
     # extension intact, unlike building a name from task_title alone.
     import os as _os
     download_name = f"{secure_filename(task_title or 'document')}{_os.path.splitext(stored_ref)[1]}"
+    if is_admin:
+        audit_read("download_onboarding_document", "employee_onboarding_tasks", task_id, employee=doc_emp_id)
     return send_file(BytesIO(data), as_attachment=True, download_name=download_name)
 
 
 @onboarding_bp.route("/api/onboarding", methods=["GET"])
 @api_required
+@api_require_access("onboarding", "view")
+@data_cache("onboarding")
 def api_onboarding():
     """API endpoint to fetch real onboarding records from database."""
-    with _db() as (cursor, conn):
-        cursor.execute("""
+    _scope_sql, _scope_args = hr_scope_column("e")   # team-scoped token: its team only
+    with _db() as (cursor, _conn):
+        cursor.execute(f"""
             SELECT eo.id, e.employee_id, e.name, COALESCE(e.role,'Role'), COALESCE(e.department,'General'),
                    ot.name AS template_name, eo.assigned_date, eo.due_date, COALESCE(eo.status,'In Progress'),
                    COUNT(eot.id) AS total_tasks,
@@ -120,9 +134,10 @@ def api_onboarding():
             JOIN employees e ON e.employee_id = eo.employee_id
             LEFT JOIN onboarding_templates ot ON ot.id = eo.template_id
             LEFT JOIN employee_onboarding_tasks eot ON eot.onboarding_id = eo.id
+            WHERE 1=1 {_scope_sql}
             GROUP BY eo.id, e.employee_id, e.name, e.role, e.department, ot.name, eo.assigned_date, eo.due_date, eo.status
             ORDER BY eo.assigned_date DESC
-        """)
+        """, _scope_args)  # nosec B608 -- fixed fragment
         rows = cursor.fetchall()
         records = []
         for r in rows:
@@ -146,12 +161,21 @@ def api_onboarding():
 
 @onboarding_bp.route("/api/onboarding/<int:ob_id>/tasks", methods=["GET"])
 @api_required
+@api_require_access("onboarding", "view")
+@data_cache("onboarding")
 def api_onboarding_tasks(ob_id):
     """Bearer-token twin of the task list half of onboarding_detail() below
     -- lets mobile show and update an individual onboarding's checklist,
     which api_onboarding() above (the list view) deliberately only
     summarizes as tasksCompleted/totalTasks counts."""
-    with _db() as (cursor, conn):
+    # Same team scope as the web page (onboarding_detail): a team-scoped
+    # token only reads its own people's checklists.
+    with _db() as (cursor, _conn):
+        cursor.execute("SELECT employee_id FROM employee_onboarding WHERE id=%s", (ob_id,))
+        owner = cursor.fetchone()
+    if not owner or hr_scope_denied(owner[0]):
+        return jsonify({"ok": False, "msg": "Onboarding not found."}), 404
+    with _db() as (cursor, _conn):
         cursor.execute("""
             SELECT id, task_title, task_description, requires_document, due_days,
                    status, completed_at, admin_notes, employee_note
@@ -173,6 +197,7 @@ def api_onboarding_tasks(ob_id):
 
 @onboarding_bp.route("/api/onboarding/task/<int:task_id>/update", methods=["POST"])
 @api_required
+@api_require_access("onboarding", "edit")
 def api_onboarding_task_update(task_id):
     """Bearer-token twin of onboarding_admin_task_update() below -- same
     two effects (set the task's status/notes, and auto-complete the parent
@@ -180,18 +205,29 @@ def api_onboarding_task_update(task_id):
     behaves identically to doing it on web. ob_id is looked up from the
     task row itself rather than required from the caller, since it's not
     something the caller needs to already know."""
-    data = request.get_json(silent=True) or {}
-    new_status = (data.get("status") or "").strip()
-    notes = (data.get("admin_notes") or "").strip()
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    new_status, notes = data.get("status"), data.get("admin_notes") or ""
+    new_status = new_status.strip() if isinstance(new_status, str) else new_status
     if new_status not in ("Pending", "Done", "Skipped"):
         return jsonify({"ok": False, "msg": "status must be 'Pending', 'Done', or 'Skipped'."}), 400
+    if not isinstance(notes, str):
+        return jsonify({"ok": False, "msg": "admin_notes must be text."}), 400
+    notes = notes.strip()
+
+    # The employee comes from the task row itself, and a team-scoped token
+    # may only touch its own people's tasks -- the same check the web twin
+    # (onboarding_admin_task_update) got in the 2026-11 route audit.
+    with _db() as (cursor, conn):
+        cursor.execute(
+            "SELECT o.id, o.employee_id FROM employee_onboarding_tasks t "
+            "JOIN employee_onboarding o ON o.id = t.onboarding_id WHERE t.id=%s", (task_id,))
+        row = cursor.fetchone()
+    if not row or hr_scope_denied(row[1]):
+        return jsonify({"ok": False, "msg": "Task not found."}), 404
+    ob_id = row[0]
 
     with _db() as (cursor, conn):
-        cursor.execute("SELECT onboarding_id FROM employee_onboarding_tasks WHERE id=%s", (task_id,))
-        row = cursor.fetchone()
-        if not row:
-            return jsonify({"ok": False, "msg": "Task not found."}), 404
-        ob_id = row[0]
 
         completed = company_now().replace(tzinfo=None) if new_status == "Done" else None
         cursor.execute(
@@ -212,6 +248,7 @@ def api_onboarding_task_update(task_id):
 
 @onboarding_bp.route("/onboarding")
 @admin_required
+@require_access("onboarding")
 def onboarding():
     db = get_db_connection()
     cursor = db.cursor()
@@ -290,6 +327,7 @@ def onboarding():
 
 @onboarding_bp.route("/onboarding_template_save", methods=["POST"])
 @admin_required
+@require_access("onboarding", "edit")
 def onboarding_template_save():
     tid = request.form.get("template_id")
     name = request.form.get("name", "").strip()
@@ -316,6 +354,7 @@ def onboarding_template_save():
 
 @onboarding_bp.route("/bulk_assign_onboarding", methods=["POST"])
 @admin_required
+@require_access("onboarding", "edit")
 def bulk_assign_onboarding():
     db = get_db_connection()
     cursor = db.cursor()
@@ -333,8 +372,14 @@ def bulk_assign_onboarding():
     template_tasks = cursor.fetchall()
     cursor.execute("SELECT name FROM onboarding_templates WHERE id=%s", (tid,))
     _tr = cursor.fetchone()
+    if not _template_exists(cursor, tid):
+        cursor.close()
+        db.close()
+        flash("Onboarding template not found.", "error")
+        return redirect(tpath("/onboarding?tab=active"))
     for emp_id in emp_ids:
-        if hr_scope_denied(emp_id):
+        emp_id = (emp_id or "").strip()
+        if not _assignable_employee(cursor, emp_id) or hr_scope_denied(emp_id):
             continue
         cursor.execute(
             "SELECT id FROM employee_onboarding WHERE employee_id=%s AND template_id=%s AND status='In Progress'",
@@ -375,6 +420,7 @@ def bulk_assign_onboarding():
 
 @onboarding_bp.route("/export_onboarding_csv")
 @admin_required
+@require_access("onboarding")
 @limiter.limit("10 per minute")
 def export_onboarding_csv():
     import csv
@@ -404,8 +450,11 @@ def export_onboarding_csv():
                     "Due Date", "Status", "Total Tasks", "Done Tasks", "Progress %"])
     for r in rows:
         pct = round(int(r[8] or 0) / int(r[7] or 1) * 100) if r[7] else 0
-        writer.writerow([r[0], r[1], r[2] or "", r[3], r[4], r[5], r[6], r[7], r[8] or 0, f"{pct}%"])
+        from utils.csv_export import spreadsheet_safe
+        writer.writerow([spreadsheet_safe(v) for v in
+                         (r[0], r[1], r[2] or "", r[3], r[4], r[5], r[6], r[7], r[8] or 0, f"{pct}%")])
     output.seek(0)
+    audit_read("export_onboarding", "employee_onboarding", None, rows=len(rows), format="csv")
     from flask import Response
     return Response(output.getvalue(), mimetype="text/csv",
                     headers={"Content-Disposition": f"attachment;filename=onboarding_export_{company_today()}.csv"})
@@ -413,6 +462,7 @@ def export_onboarding_csv():
 
 @onboarding_bp.route("/onboarding_template_duplicate", methods=["POST"])
 @admin_required
+@require_access("onboarding", "edit")
 def onboarding_template_duplicate():
     db = get_db_connection()
     cursor = db.cursor()
@@ -449,6 +499,7 @@ def onboarding_template_duplicate():
 
 @onboarding_bp.route("/onboarding_template_delete", methods=["POST"])
 @admin_required
+@require_access("onboarding", "edit")
 def onboarding_template_delete():
     db = get_db_connection()
     cursor = db.cursor()
@@ -464,6 +515,7 @@ def onboarding_template_delete():
 
 @onboarding_bp.route("/onboarding_task_save", methods=["POST"])
 @admin_required
+@require_access("onboarding", "edit")
 def onboarding_task_save():
     task_id = request.form.get("task_id")
     tid = int_param(request.form.get("template_id"))
@@ -497,6 +549,7 @@ def onboarding_task_save():
 
 @onboarding_bp.route("/onboarding_task_delete", methods=["POST"])
 @admin_required
+@require_access("onboarding", "edit")
 def onboarding_task_delete():
     db = get_db_connection()
     cursor = db.cursor()
@@ -514,6 +567,7 @@ def onboarding_task_delete():
 
 @onboarding_bp.route("/onboarding_template_detail/<int:tid>")
 @admin_required
+@require_access("onboarding")
 def onboarding_template_detail(tid):
     db = get_db_connection()
     cursor = db.cursor()
@@ -532,20 +586,47 @@ def onboarding_template_detail(tid):
                            )
 
 
+def _assignable_employee(cursor, emp_id):
+    """True if emp_id is an active employee of this company (the tenant
+    schema the cursor runs in). Roadmap HR-06 (2026-11-21): an unknown ID
+    used to reach the INSERT and fail with a ForeignKeyViolation (a 500)."""
+    if not emp_id:
+        return False
+    cursor.execute("SELECT 1 FROM employees WHERE employee_id=%s AND COALESCE(is_active, 1)=1", (emp_id,))
+    return cursor.fetchone() is not None
+
+
+def _template_exists(cursor, tid):
+    try:
+        tid = int(tid)
+    except (TypeError, ValueError):
+        return False
+    cursor.execute("SELECT 1 FROM onboarding_templates WHERE id=%s", (tid,))
+    return cursor.fetchone() is not None
+
+
 @onboarding_bp.route("/onboarding_assign", methods=["POST"])
 @admin_required
+@require_access("onboarding", "edit")
 def onboarding_assign():
     db = get_db_connection()
     cursor = db.cursor()
-    emp_id = request.form.get("employee_id")
+    emp_id = (request.form.get("employee_id") or "").strip()
     tid = request.form.get("template_id")
     due_date = request.form.get("due_date") or None
     today = company_today()
 
-    if hr_scope_denied(emp_id):
+    # Unknown, inactive, other-company or out-of-team IDs all get the same
+    # controlled answer -- never a database error (roadmap HR-06).
+    if not _assignable_employee(cursor, emp_id) or hr_scope_denied(emp_id):
         cursor.close()
         db.close()
         flash("Employee not found.", "error")
+        return redirect(tpath("/onboarding?tab=active"))
+    if not _template_exists(cursor, tid):
+        cursor.close()
+        db.close()
+        flash("Onboarding template not found.", "error")
         return redirect(tpath("/onboarding?tab=active"))
 
     # Check not already assigned same template
@@ -609,6 +690,7 @@ def onboarding_assign():
 
 @onboarding_bp.route("/onboarding_detail/<int:ob_id>")
 @admin_required
+@require_access("onboarding")
 def onboarding_detail(ob_id):
     db = get_db_connection()
     cursor = db.cursor()
@@ -644,16 +726,23 @@ def onboarding_detail(ob_id):
 
 @onboarding_bp.route("/onboarding_admin_task_update", methods=["POST"])
 @admin_required
+@require_access("onboarding", "edit")
 def onboarding_admin_task_update():
     db = get_db_connection()
     cursor = db.cursor()
-    task_id = request.form.get("task_id")
+    task_id = int_param(request.form.get("task_id"))
     new_status = request.form.get("status")
     notes = request.form.get("admin_notes", "")
-    ob_id = int_param(request.form.get("ob_id"))
-    cursor.execute("SELECT employee_id FROM employee_onboarding WHERE id=%s", (ob_id,))
+    # The onboarding (and so the employee) comes from the task row itself,
+    # not from the form's ob_id: checking scope on the form's ob_id while
+    # updating the form's task_id let a team-scoped role edit another
+    # person's task (security review route audit, 2026-11).
+    cursor.execute(
+        "SELECT o.id, o.employee_id FROM employee_onboarding_tasks t "
+        "JOIN employee_onboarding o ON o.id = t.onboarding_id WHERE t.id=%s", (task_id,))
     _ob_owner = cursor.fetchone()
-    if not _ob_owner or hr_scope_denied(_ob_owner[0]):
+    ob_id = _ob_owner[0] if _ob_owner else None
+    if not _ob_owner or hr_scope_denied(_ob_owner[1]):
         cursor.close()
         db.close()
         return "Onboarding record not found", 404
@@ -675,6 +764,7 @@ def onboarding_admin_task_update():
 
 @onboarding_bp.route("/onboarding_close", methods=["POST"])
 @admin_required
+@require_access("onboarding", "edit")
 def onboarding_close():
     db = get_db_connection()
     cursor = db.cursor()
@@ -695,6 +785,7 @@ def onboarding_close():
 
 @onboarding_bp.route("/offer_letter/<int:ob_id>")
 @admin_required
+@require_access("onboarding", "edit")
 def offer_letter(ob_id):
     db = get_db_connection()
     cursor = db.cursor()
@@ -706,7 +797,8 @@ def offer_letter(ob_id):
         WHERE eo.id = %s
     """, (ob_id,))
     ob = cursor.fetchone()
-    if not ob:
+    # Team scope (security review 2026-11-20): offer letters carry the CTC.
+    if not ob or hr_scope_denied(ob[1]):
         cursor.close()
         db.close()
         flash("Onboarding record not found.", "danger")
@@ -714,7 +806,7 @@ def offer_letter(ob_id):
     cursor.execute(
         "SELECT monthly_ctc, salary_per_day FROM salary_config WHERE employee_id=%s", (ob[1],))
     sal = cursor.fetchone() or (None, None)
-    monthly_ctc = float(amount(sal[0])) or round(float(amount(sal[1])) * 26, 2)
+    monthly_ctc = float(amount(sal[0])) or round(float(amount(sal[1])) * standard_working_days_per_month(), 2)
     cursor.execute("SELECT * FROM offer_letters WHERE onboarding_id=%s ORDER BY id DESC LIMIT 1", (ob_id,))
     existing = cursor.fetchone()
     co = get_company_settings()
@@ -729,9 +821,18 @@ def offer_letter(ob_id):
 
 @onboarding_bp.route("/offer_letter_save", methods=["POST"])
 @admin_required
+@require_access("onboarding", "edit")
 def offer_letter_save():
     ob_id = request.form.get("ob_id")
-    employee_id = request.form.get("employee_id")
+    # The employee comes from the onboarding record, never from the form, so a
+    # letter can't be forged for someone else (security review 2026-11-20).
+    with _db() as (_c, _conn):
+        _c.execute("SELECT employee_id FROM employee_onboarding WHERE id=%s", (ob_id,))
+        _ob_row = _c.fetchone()
+    if not _ob_row or hr_scope_denied(_ob_row[0]):
+        flash("Onboarding record not found.", "danger")
+        return redirect(tpath("/onboarding"))
+    employee_id = _ob_row[0]
     designation = request.form.get("designation", "")
     department = request.form.get("department", "")
     work_location = request.form.get("work_location", "")
@@ -778,6 +879,7 @@ def offer_letter_save():
 
 @onboarding_bp.route("/offer_letter_view/<int:letter_id>")
 @admin_required
+@require_access("onboarding", "view")
 def offer_letter_view(letter_id):
     db = get_db_connection()
     cursor = db.cursor()
@@ -796,7 +898,7 @@ def offer_letter_view(letter_id):
     co = get_company_settings()
     cursor.close()
     db.close()
-    if not letter:
+    if not letter or hr_scope_denied(letter[2]):
         flash("Offer letter not found.", "error")
         return redirect(tpath("/onboarding"))
     return render_template("offer_letter_view.html", letter=letter, co=co)
@@ -834,6 +936,15 @@ def _generate_offer_letter_pdf(letter, co):
     company = co.get("company_name", "Company")
     co_address = co.get("address", "")
     co_email_val = co.get("email", "")
+    # Every value below goes into ReportLab Paragraph markup, which reads
+    # tags such as <img src="/local/file"/>: escaped, so admin-entered text
+    # can't inject markup into a PDF served through the public candidate link
+    # (security review 2026-11-20).
+    from xml.sax.saxutils import escape as _rl_escape
+    (emp_name, designation, department, work_location, reporting_to, notes, company, co_address,
+     co_email_val, ref_num) = (_rl_escape(str(v or "")) for v in (
+        emp_name, designation, department, work_location, reporting_to, notes, company, co_address,
+        co_email_val, ref_num))
 
     def ps(name, **kw):
         base = dict(fontName="Helvetica", fontSize=10, leading=14, textColor=DARK)
@@ -877,7 +988,7 @@ def _generate_offer_letter_pdf(letter, co):
     # ── To block ───────────────────────────────────────────────────────────
     story.append(Paragraph("<b>To,</b>", sNormal))
     story.append(Paragraph(emp_name, sNormal))
-    story.append(Paragraph(f"Employee ID: {letter[2]}", sNormal))
+    story.append(Paragraph(f"Employee ID: {_rl_escape(str(letter[2] or ''))}", sNormal))
     story.append(Spacer(1, 8))
 
     # ── Subject ────────────────────────────────────────────────────────────
@@ -1026,6 +1137,7 @@ def _generate_offer_letter_pdf(letter, co):
 
 @onboarding_bp.route("/offer_letter_send/<int:letter_id>", methods=["POST"])
 @admin_required
+@require_access("onboarding", "edit")
 def offer_letter_send(letter_id):
     db = get_db_connection()
     cursor = db.cursor()
@@ -1042,6 +1154,8 @@ def offer_letter_send(letter_id):
     """, (letter_id,))
     letter = cursor.fetchone()
     co = get_company_settings()
+    if letter and hr_scope_denied(letter[2]):
+        letter = None
     if not letter or not letter[18]:
         flash("Employee email not found.", "error")
         cursor.close()
@@ -1073,7 +1187,7 @@ def offer_letter_send(letter_id):
         co_email = co.get("email", "")
 
         # Secure one-time token (shared by accept/reject AND pdf view)
-        token = secrets.token_urlsafe(32)
+        token = waf_safe_token(32)
         token_hash = hashlib.sha256(token.encode()).hexdigest()
         # The token lives in this company's database: the links name the
         # company (company_url), or they'd open in none and say "invalid".
@@ -1351,7 +1465,7 @@ def offer_letter_send(letter_id):
             attachment_filename=f"Offer_Letter_{safe_name}.pdf",
         )
 
-        token_expiry = datetime.datetime.utcnow() + datetime.timedelta(days=30)
+        token_expiry = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) + datetime.timedelta(days=30)
         cursor.execute(
             "UPDATE offer_letters SET sent_at=NOW(), status='sent', response_token=%s, "
             "response_token_expiry=%s, candidate_response=NULL, responded_at=NULL WHERE id=%s",
@@ -1360,7 +1474,11 @@ def offer_letter_send(letter_id):
         db.commit()
         flash(f"Offer letter emailed to {emp_email}.", "success")
     except Exception as ex:
-        flash(f"Email failed: {ex}", "error")
+        # The exception's own text (SMTP server replies, file paths) goes to
+        # the log, not the page.
+        app_log.warning("Offer letter %s email failed (%s): %s", letter_id, type(ex).__name__, ex, exc_info=True)
+        flash("Email not sent: the offer letter couldn't be emailed. The mail server refused it or couldn't be "
+              "reached. Check Settings → Email and try again.", "error")
     cursor.close()
     db.close()
     return redirect(tpath(f"/offer_letter_view/{letter_id}"))
@@ -1387,9 +1505,10 @@ def offer_letter_pdf(token):
     cursor.close()
     db.close()
     if not letter:
-        return "<html><body style='font-family:Segoe UI,sans-serif;padding:60px;text-align:center;'>" \
-               "<h2 style='color:#dc2626;'>Invalid or expired link.</h2>" \
-               "<p>Please contact HR for a copy of your offer letter.</p></body></html>", 404
+        return trusted_html(
+            "<html><body style='font-family:Segoe UI,sans-serif;padding:60px;text-align:center;'>"
+            "<h2 style='color:#dc2626;'>Invalid or expired link.</h2>"
+            "<p>Please contact HR for a copy of your offer letter.</p></body></html>"), 404
     co = get_company_settings()
     pdf_bytes = _generate_offer_letter_pdf(letter, co)
     emp_name = letter[17]
@@ -1423,18 +1542,18 @@ def offer_letter_respond(token, action):
     if not row:
         cursor.close()
         db.close()
-        return """<html><body style="font-family:Segoe UI,sans-serif;text-align:center;padding:60px;color:#374151;">
+        return trusted_html("""<html><body style="font-family:Segoe UI,sans-serif;text-align:center;padding:60px;color:#374151;">
           <h2 style="color:#dc2626;">Invalid or expired link.</h2>
-          <p>This offer letter link is not valid. Please contact HR.</p></body></html>""", 404
-    letter_id, emp_id, existing_response, status = row
+          <p>This offer letter link is not valid. Please contact HR.</p></body></html>"""), 404
+    letter_id, _emp_id, existing_response, _status = row
     if existing_response:
         label = "accepted" if existing_response == "accept" else "declined"
         color = "#16a34a" if existing_response == "accept" else "#dc2626"
         cursor.close()
         db.close()
-        return f"""<html><body style="font-family:Segoe UI,sans-serif;text-align:center;padding:60px;color:#374151;">
+        return trusted_html(f"""<html><body style="font-family:Segoe UI,sans-serif;text-align:center;padding:60px;color:#374151;">
           <h2 style="color:{color};">You have already {label} this offer.</h2>
-          <p>Please contact HR if you wish to change your response.</p></body></html>"""
+          <p>Please contact HR if you wish to change your response.</p></body></html>""")
     if request.method == "GET":
         cursor.close()
         db.close()
@@ -1459,23 +1578,25 @@ def offer_letter_respond(token, action):
     cursor.close()
     db.close()
     if action == "accept":
-        return """<html><body style="font-family:Segoe UI,sans-serif;text-align:center;padding:60px;color:#374151;">
+        return trusted_html("""<html><body style="font-family:Segoe UI,sans-serif;text-align:center;padding:60px;color:#374151;">
           <div style="font-size:56px;">&#127881;</div>
           <h2 style="color:#16a34a;margin-top:16px;">Offer Accepted!</h2>
           <p style="font-size:15px;margin-top:8px;">Thank you for accepting the offer. HR will reach out to you with next steps.</p>
-          <p style="margin-top:24px;font-size:13px;color:#9ca3af;">You may close this window.</p></body></html>"""
+          <p style="margin-top:24px;font-size:13px;color:#9ca3af;">You may close this window.</p></body></html>""")
     else:
-        return """<html><body style="font-family:Segoe UI,sans-serif;text-align:center;padding:60px;color:#374151;">
+        return trusted_html("""<html><body style="font-family:Segoe UI,sans-serif;text-align:center;padding:60px;color:#374151;">
           <div style="font-size:56px;">&#128533;</div>
           <h2 style="color:#dc2626;margin-top:16px;">Offer Declined</h2>
           <p style="font-size:15px;margin-top:8px;">We have noted your decision. Thank you for considering us. We wish you the best.</p>
-          <p style="margin-top:24px;font-size:13px;color:#9ca3af;">You may close this window.</p></body></html>"""
+          <p style="margin-top:24px;font-size:13px;color:#9ca3af;">You may close this window.</p></body></html>""")
 
 
-@onboarding_bp.route("/my_onboarding")
-@employee_required
-def my_onboarding():
-    emp_id = session.get("employee_id")
+def _build_onboarding_context(emp_id):
+    """Builds the my_onboarding.html template context for emp_id, or None if
+    that employee_id has no employees row. Shared by the plain-employee
+    /my_onboarding route below AND my_workspace.html's "Onboarding" tab (a
+    role-holder viewing their own checklist inside the admin shell) -- same
+    query path, two shells."""
     db = get_db_connection()
     cursor = db.cursor()
     cursor.execute("""
@@ -1511,34 +1632,60 @@ def my_onboarding():
     cursor.close()
     db.close()
     if not emp:
+        return None
+    return {
+        # NOT "emp" -- the shared employee-portal context my_workspace.html
+        # also uses already owns that key, as a much longer list (33
+        # elements, indexed well past 4) -- merging would truncate it and
+        # break every emp[10+] reference in that other content.
+        "ob_emp": emp, "emp_id": emp_id, "onboardings": onboardings, "tasks": tasks,
+        "selected_ob": selected_ob, "selected_ob_id": int(selected_ob_id) if selected_ob_id else None,
+        # NOT "today" -- the shared employee-portal context my_workspace.html
+        # also uses already owns that key, as a formatted display string
+        # ("10 Nov 2026"); this one is a plain date object compared against
+        # task due-dates.
+        "ob_today": company_today(),
+    }
+
+
+@onboarding_bp.route("/my_onboarding")
+@employee_required
+def my_onboarding():
+    """Plain-employee entry point: builds the shared context and renders the
+    standalone onboarding page (own header/sidebar)."""
+    emp_id = session.get("employee_id")
+    ctx = _build_onboarding_context(emp_id)
+    if ctx is None:
         # Session outlived the employee row (e.g. deleted by an admin while
-        # still logged in elsewhere) -- the template assumes emp is never
-        # None, so send them back to login instead of a 500.
+        # still logged in elsewhere) -- send them back to login instead of a 500.
         session.clear()
         return redirect(tpath("/login"))
-    return render_template("my_onboarding.html",
-                           emp=emp, emp_id=emp_id, onboardings=onboardings, tasks=tasks,
-                           selected_ob=selected_ob, selected_ob_id=int(selected_ob_id) if selected_ob_id else None,
-                           today=company_today(),
-                           )
+    return render_template("my_onboarding.html", portal_base_path=tpath("/my_onboarding"), **ctx)
 
 
 @onboarding_bp.route("/my_onboarding_task_done", methods=["POST"])
-@employee_required
+@any_user_required
 def my_onboarding_task_done():
-    emp_id = session.get("employee_id")
+    emp_id = self_service_emp_id()
+    if not emp_id:
+        return redirect(tpath("/login"))
     db = get_db_connection()
     cursor = db.cursor()
     task_id = request.form.get("task_id")
-    ob_id = int_param(request.form.get("ob_id")) if request.form.get("ob_id") else ""
     employee_note = request.form.get("employee_note", "").strip()[:500]
 
-    cursor.execute("SELECT employee_id, requires_document FROM employee_onboarding_tasks WHERE id=%s", (task_id,))
+    cursor.execute("SELECT employee_id, requires_document, onboarding_id FROM employee_onboarding_tasks "
+                   "WHERE id=%s", (task_id,))
     row = cursor.fetchone()
+    # ob_id comes from the employee's own task, never the form, so the
+    # auto-complete below can only close their own onboarding.
+    ob_id = row[2] if row else ""
     if not row or row[0] != emp_id:
         flash("Not authorised.", "error")
         cursor.close()
         db.close()
+        if session.get("admin_logged_in"):
+            return redirect(self_service_return_path("#onboarding"))
         return redirect(tpath("/my_onboarding"))
 
     doc_path = None
@@ -1550,6 +1697,8 @@ def my_onboarding_task_done():
                 cursor.close()
                 db.close()
                 flash(upload_err, "error")
+                if session.get("admin_logged_in"):
+                    return redirect(self_service_return_path(f"?ob_id={ob_id}#onboarding"))
                 return redirect(tpath(f"/my_onboarding?ob_id={ob_id}"))
 
     if doc_path:
@@ -1590,11 +1739,14 @@ def my_onboarding_task_done():
     cursor.close()
     db.close()
     flash("Task marked as done!", "success")
+    if session.get("admin_logged_in"):
+        return redirect(self_service_return_path(f"?ob_id={ob_id}#onboarding"))
     return redirect(tpath(f"/my_onboarding?ob_id={ob_id}"))
 
 
 @onboarding_bp.route("/api/employee/onboarding", methods=["GET"])
 @employee_api_required
+@data_cache("onboarding")
 def api_my_onboarding():
     """Bearer-token twin of my_onboarding() -- same query shape, JSON
     instead of a rendered template. Optional ?ob_id= selects a specific
@@ -1668,15 +1820,16 @@ def api_my_onboarding_task_done(task_id):
     emp_id = _g.api_emp_id
     db = get_db_connection()
     cursor = db.cursor()
-    ob_id = request.form.get("ob_id")
     employee_note = request.form.get("employee_note", "").strip()[:500]
 
-    cursor.execute("SELECT employee_id, requires_document FROM employee_onboarding_tasks WHERE id=%s", (task_id,))
+    cursor.execute("SELECT employee_id, requires_document, onboarding_id FROM employee_onboarding_tasks "
+                   "WHERE id=%s", (task_id,))
     row = cursor.fetchone()
     if not row or row[0] != emp_id:
         cursor.close()
         db.close()
         return jsonify({"ok": False, "msg": "Not authorised."}), 403
+    ob_id = row[2]  # from the employee's own task, never the form
 
     doc_path = None
     if 'document' in request.files:

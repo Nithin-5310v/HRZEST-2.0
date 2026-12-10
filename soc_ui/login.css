@@ -39,7 +39,12 @@
 
 html,
 body {
+<<<<<<< HEAD
   height: 100%;
+=======
+  margin: 0; background: var(--bg); color: var(--text); overflow-x: hidden; /* the code step's glass ribbons */
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+>>>>>>> origin/main
 }
 
 body {
@@ -136,6 +141,7 @@ body::before {
 }
 
 /* HRZest mark on a white tile so its navy stays visible on the dark panel */
+<<<<<<< HEAD
 .hz-tile {
   width: 32px;
   height: 32px;
@@ -147,6 +153,16 @@ body::before {
   justify-content: center;
   flex-shrink: 0;
   box-shadow: 0 0 0 1px var(--line), 0 0 18px -4px color-mix(in srgb, var(--accent) 70%, transparent);
+=======
+.hz-tile { width: 32px; height: 32px; border-radius: 9px; background: #fff; padding: 3px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; box-shadow: 0 0 0 1px var(--line); }
+.hz-tile img { width: 100%; height: 100%; object-fit: contain; }
+h1 { font-size: 22px; margin: 0 0 6px; }
+.sub { color: var(--muted); margin: 0 0 18px; overflow-wrap: anywhere; }
+label { display: block; font-size: 13px; color: var(--muted); margin: 14px 0 6px; }
+input[type=text], input[type=email], input[type=password] {
+  width: 100%; padding: 11px 12px; border-radius: 9px; border: 1px solid var(--line);
+  background: var(--input); color: var(--text); font: inherit;
+>>>>>>> origin/main
 }
 
 .hz-tile img {
@@ -228,6 +244,7 @@ button {
   box-shadow: 0 4px 16px -6px color-mix(in srgb, var(--accent) 75%, transparent);
   transition: transform .12s, filter .12s;
 }
+<<<<<<< HEAD
 
 button:hover {
   filter: brightness(1.08);
@@ -285,3 +302,24 @@ button.link {
     transition: none;
   }
 }
+=======
+button:hover { filter: brightness(1.08); }
+button.link { background: none; color: var(--muted); width: auto; margin: 0; padding: 4px 0; font-weight: 500; text-decoration: underline; }
+.restart { margin-top: 16px; text-align: center; }
+.restart + .restart { margin-top: 4px; }
+.alert, .notice {
+  background: color-mix(in srgb, var(--danger) 14%, transparent); border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
+  color: var(--text); padding: 10px 12px; border-radius: 9px; margin-bottom: 8px; font-size: 14px;
+}
+.notice {
+  background: color-mix(in srgb, var(--accent) 12%, transparent); border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+}
+.hint { color: var(--muted); font-size: 13px; text-align: center; margin: 12px 0 0; }
+/* "Sign in with a passkey" (soc-login.js) */
+.passkey[hidden], .passkey .alert[hidden] { display: none; }
+.or { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; margin: 18px 0 0; }
+.or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+button.secondary { margin-top: 12px; background: transparent; color: var(--text); border: 1px solid var(--line); }
+button.secondary:disabled { opacity: .6; cursor: progress; }
+.passkey .alert { margin: 12px 0 0; }
+>>>>>>> origin/main

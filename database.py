@@ -586,6 +586,9 @@ def _seed_sqlite_db(raw_conn):
             compoff_min_ot_minutes INTEGER DEFAULT 120,
             late_deduction_pct REAL DEFAULT 10.00,
             half_day_deduction_pct REAL DEFAULT 50.00,
+            half_day_min_hours REAL DEFAULT 3.00,
+            early_logout_hourly INTEGER DEFAULT 1,
+            early_logout_from DATE,
             grace_minutes INTEGER DEFAULT 15,
             holiday_pay TEXT DEFAULT 'paid',
             leave_pay TEXT DEFAULT 'exclude',
@@ -848,16 +851,95 @@ def _create_pool(retries=1, delay=0.1):
     _pool = _SqlitePool()
 
 
+# A pooled connection outlives the PostgreSQL server process it was opened
+# to: when PostgreSQL restarts (automatic security updates do that) every
+# idle connection in the pool is dead, and the next request to borrow one
+# failed with "SSL connection has been closed unexpectedly". Borrowers now
+# close such a connection and take another (a fresh one once the dead ones
+# are used up). The cap is only a backstop: a pool never holds more than
+# minconn idle connections, so a real outage ends the loop much sooner
+# (opening a fresh connection raises).
+_DEAD_CONNECTION_ERRORS = (psycopg2.OperationalError, psycopg2.InterfaceError)
+_DEAD_CONNECTION_RETRIES = 25
+
+
+def _alive(conn):
+    """False when a pooled connection's server end is known to be gone.
+    No round trip: poll() only reads what the server already sent (an idle
+    connection normally has nothing waiting), so this costs a healthy
+    connection nothing. A death poll() can't see yet is caught when the
+    borrower's first statement fails (see _borrow_for)."""
+    if not isinstance(conn, psycopg2.extensions.connection):
+        return True                     # the SQLite stand-in, test doubles
+    if conn.closed:
+        return False
+    try:
+        conn.poll()
+    except psycopg2.Error:
+        return False
+    return not conn.closed
+
+
+def _discard(pool, conn):
+    """Close a dead connection and give its slot back to the pool."""
+    try:
+        pool.putconn(conn, close=True)
+    except Exception as exc:
+        _log.debug("discarding a dead pooled connection failed: %s", exc)
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
 def _borrow():
     """-> (pool, conn). Honours owner_privileges(): inside the block the
-    connection (and the pool it must be returned to) is the owner's."""
-    if _in_owner_context() and not isinstance(_pool, _SqlitePool):
-        pool = _get_owner_pool()
-        conn = pool.getconn()
-        conn.autocommit = True
-        return pool, conn
-    conn = _borrow_connection()
-    return _pool, conn
+    connection (and the pool it must be returned to) is the owner's.
+    Connections whose server end is gone are closed and skipped."""
+    discarded = 0
+    for _ in range(_DEAD_CONNECTION_RETRIES):
+        if _in_owner_context() and not isinstance(_pool, _SqlitePool):
+            pool = _get_owner_pool()
+            conn = pool.getconn()
+            if _alive(conn):
+                conn.autocommit = True
+                return pool, conn
+        else:
+            conn = _borrow_connection()
+            pool = _pool
+            if _alive(conn):
+                return pool, conn
+        _discard(pool, conn)
+        discarded += 1
+        if discarded == 1:
+            _log.warning("Database connection lost (PostgreSQL restarted?) -- replacing pooled connections")
+    raise DatabaseUnavailable("no live database connection")
+
+
+def _borrow_for(schema_name):
+    """_borrow() with the connection's search_path set to schema_name.
+
+    The SET is the connection's first round trip, so it is also where a
+    death _alive() couldn't see shows up: that connection is closed and the
+    borrow retried. Whatever else goes wrong (an invalid schema name), the
+    connection goes back to the pool -- it used to be left out of it, and
+    every such failure shrank the pool by one until the process restarted."""
+    error = None
+    for _ in range(_DEAD_CONNECTION_RETRIES):
+        pool, conn = _borrow()
+        try:
+            _set_search_path(conn, schema_name)
+            return pool, conn
+        except _DEAD_CONNECTION_ERRORS as exc:
+            if not getattr(conn, "closed", False):  # the server answered: not a dead connection
+                pool.putconn(conn)
+                raise
+            _discard(pool, conn)
+            error = exc
+        except BaseException:
+            pool.putconn(conn)
+            raise
+    raise error
 
 
 def _borrow_connection():
@@ -929,8 +1011,7 @@ def get_db_connection():
         # Outside of a Flask application context -- skip g lookup
         pass
 
-    pool, conn = _borrow()
-    _set_search_path(conn, tenant_db or "public")
+    pool, conn = _borrow_for(tenant_db or "public")
     return _PooledConnection(pool, conn)
 
 
@@ -956,18 +1037,9 @@ def get_master_db():
         tenant_db = getattr(_flask_g, "tenant_db", None)
     except RuntimeError:
         pass
-    pool, conn = _borrow()
-    _set_search_path(conn, _MASTER_SCHEMA)
+    pool, conn = _borrow_for(_MASTER_SCHEMA)
     _set_session_tenant(conn, tenant_db)
     return _PooledConnection(pool, conn)
-
-
-def get_owner_db_connection():
-    """get_db_connection() on the owner role (== get_db_connection() when no
-    owner role is configured). For the rare runtime operation that is
-    genuinely DDL: nothing in request handling should need it."""
-    with owner_privileges():
-        return get_db_connection()
 
 
 def get_owner_master_db():
@@ -984,8 +1056,7 @@ def get_tenant_db(schema_name: str):
     schema_name is validated against ^[a-zA-Z0-9_]+$ before use (in
     _set_search_path) to prevent injection via the SET search_path statement.
     """
-    pool, conn = _borrow()
-    _set_search_path(conn, schema_name)
+    pool, conn = _borrow_for(schema_name)
     return _PooledConnection(pool, conn)
 
 
@@ -994,9 +1065,8 @@ def get_tenant_db(schema_name: str):
 def create_tenant_schema(schema_name: str):
     """Create a new tenant schema in the shared Postgres database.
 
-    Validates schema_name before use. Replaces the old create_tenant_database()
-    -- tenants are now schemas within one database, not separate MySQL
-    databases (Postgres can't switch databases mid-connection the way MySQL's
+    Validates schema_name before use. Tenants are schemas within one
+    database, not separate MySQL databases (Postgres can't switch databases mid-connection the way MySQL's
     USE did, so schema-per-tenant is the equivalent isolation model).
     """
     if not re.match(r'^[a-zA-Z0-9_]+$', schema_name):
@@ -1011,15 +1081,6 @@ def create_tenant_schema(schema_name: str):
             _log.info('"Created tenant schema: %s"', schema_name)
         finally:
             pool.putconn(conn)
-
-
-# Kept as an alias so any not-yet-updated call sites fail loudly and
-# obviously rather than silently doing the wrong thing.
-def create_tenant_database(db_name: str):
-    raise RuntimeError(
-        "create_tenant_database() was replaced by create_tenant_schema() -- "
-        "tenants are Postgres schemas now, not separate databases."
-    )
 
 
 @contextmanager

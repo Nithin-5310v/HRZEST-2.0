@@ -20,6 +20,7 @@ import AdminSearchBar from "../../components/admin/AdminSearchBar";
 import { fetchAllTickets, ticketAction } from "../../api/client";
 import { useTheme } from "../../store/ThemeContext";
 
+import { errorMessage } from "../../api/errors";
 const STATUSES = ["Open", "In Progress", "Resolved", "Closed"];
 
 const getStatusBadge = (status) => {
@@ -71,7 +72,7 @@ function TicketCard({ ticket, onUpdate }) {
         Alert.alert("Error", res?.data?.msg || "Failed to update ticket.");
       }
     } catch (e) {
-      Alert.alert("Error", e?.response?.data?.msg || "Failed to update ticket. Check your connection.");
+      Alert.alert("Error", errorMessage(e, "Failed to update ticket. Check your connection."));
     } finally {
       setSaving(false);
     }
@@ -83,7 +84,7 @@ function TicketCard({ ticket, onUpdate }) {
   return (
     <View style={styles.card}>
       {/* Card Header Tap Area */}
-      <TouchableOpacity
+      <TouchableOpacity accessibilityRole="button"
         activeOpacity={0.7}
         onPress={() => setExpanded((e) => !e)}
         style={styles.cardHeader}
@@ -163,7 +164,7 @@ function TicketCard({ ticket, onUpdate }) {
             {STATUSES.map((s) => {
               const active = status === s;
               return (
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   key={s}
                   activeOpacity={0.7}
                   style={[styles.chip, active && styles.chipActive]}
@@ -190,7 +191,7 @@ function TicketCard({ ticket, onUpdate }) {
           />
 
           {/* Save Button */}
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="button"
             activeOpacity={0.8}
             style={styles.btnSave}
             onPress={save}
@@ -312,7 +313,7 @@ export default function AdminTicketsScreen() {
             {["All", "Open", "In Progress", "Resolved", "Closed"].map((f) => {
               const active = filter === f;
               return (
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   key={f}
                   activeOpacity={0.7}
                   style={[styles.filterChip, active && styles.filterChipActive]}

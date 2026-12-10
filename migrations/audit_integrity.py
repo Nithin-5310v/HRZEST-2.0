@@ -136,6 +136,12 @@ def init_audit_integrity(cursor, db):
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """)
+    # Retention (utils/event_retention.py): once old rows are archived and removed,
+    # the chain starts at the last archived row's hash instead of the genesis value.
+    # NULL = nothing archived. Owner-only, like the head (grant_runtime_privileges).
+    cursor.execute("ALTER TABLE audit_chain_head ADD COLUMN IF NOT EXISTS start_hash VARCHAR(64)")
+    cursor.execute("ALTER TABLE audit_chain_head ADD COLUMN IF NOT EXISTS start_id BIGINT")
+    cursor.execute("ALTER TABLE audit_chain_head ADD COLUMN IF NOT EXISTS archived_rows BIGINT NOT NULL DEFAULT 0")
     for tbl in present:
         cursor.execute(f"ALTER TABLE {tbl} ADD COLUMN IF NOT EXISTS prev_hash VARCHAR(64)")
         cursor.execute(f"ALTER TABLE {tbl} ADD COLUMN IF NOT EXISTS row_hash VARCHAR(64)")

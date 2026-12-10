@@ -19,7 +19,12 @@ blueprints/auth.py's admin_login() now enforces.
 Three possible outcomes per application, applied via the same
 _approve_application_reviewed()/_reject_application_reviewed() helpers
 blueprints/platform_admin.py's human-reviewer routes call:
-  - Confident pass, no duplicate -> approved automatically.
+  - Confident pass, no duplicate -> approved automatically. A pass means
+    the documents confirm the company, not merely that nothing on them
+    contradicts it: they must show its name and at least one well-formed
+    GSTIN, PAN or CIN, plus the GSTIN the company gave if it gave one
+    (_not_confirmed). A suspended company is never approved here, since
+    approving reinstates it.
   - Confident duplicate (exact GST/PAN/CIN match against a DIFFERENT
     tenant) -> rejected automatically, same suspend+re-upload-link
     recovery path a human rejection already uses.
@@ -49,12 +54,6 @@ _DOC_KIND_COLUMNS = {
     "visiting_card": "doc_visiting_card",
     "name_board_photo": "doc_name_board_photo",
 }
-_DOC_KIND_LABELS = {
-    "registration_cert": "Company Registration Certificate",
-    "address_proof": "Company Address Proof",
-    "visiting_card": "Company Visiting Card",
-    "name_board_photo": "Office Name-Board Photo",
-}
 # Claude's vision input supports these -- notably NOT .bmp (a real allowed
 # upload extension for visiting_card/name_board_photo per
 # utils/helpers.py's _ALLOWED_IMG_EXT); a .bmp document is simply skipped
@@ -66,6 +65,12 @@ _CLAUDE_VISION_MEDIA_TYPES = {
     ".png": "image/png",
     ".webp": "image/webp",
 }
+
+# The shapes the extracted identifiers must have. Anything else the model
+# returns ("N/A", a number with a character missing) counts as not found.
+_GSTIN_RE = re.compile(r"[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]")
+_PAN_RE = re.compile(r"[A-Z]{5}[0-9]{4}[A-Z]")
+_CIN_RE = re.compile(r"[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}")
 
 _EXTRACTION_PROMPT = """You are reviewing scanned business-registration documents submitted by a company during signup to an HR platform. \
 You are given, in order: the Company Registration Certificate, Company Address Proof, Company Visiting Card, and Office Name-Board Photo \
@@ -93,7 +98,8 @@ def _fetch_application_for_verification(application_id):
     cur = conn.cursor(buffered=True)
     cur.execute(
         "SELECT id, company_name, admin_email, gst_number, doc_registration_cert, doc_address_proof, "
-        "doc_visiting_card, doc_name_board_photo, doc_review_status, tenant_id, verification_attempts "
+        "doc_visiting_card, doc_name_board_photo, doc_review_status, tenant_id, verification_attempts, "
+        "(SELECT status FROM tenants WHERE tenants.id=tenant_applications.tenant_id) "
         "FROM tenant_applications WHERE id=%s",
         (application_id,)
     )
@@ -103,7 +109,8 @@ def _fetch_application_for_verification(application_id):
     if not row:
         return None
     cols = ["id", "company_name", "admin_email", "gst_number", "doc_registration_cert", "doc_address_proof",
-            "doc_visiting_card", "doc_name_board_photo", "doc_review_status", "tenant_id", "verification_attempts"]
+            "doc_visiting_card", "doc_name_board_photo", "doc_review_status", "tenant_id", "verification_attempts",
+            "tenant_status"]
     return dict(zip(cols, row))
 
 
@@ -158,7 +165,8 @@ def _names_roughly_match(typed_name, extracted_name):
     check_duplicate_name() already uses for legal-suffix-insensitive
     company-name comparison -- reused here rather than reimplemented, to
     keep "does this look like the same company" defined in exactly one
-    place."""
+    place. A name missing on either side isn't a mismatch here; approving
+    still needs the documents to show one (_not_confirmed)."""
     from blueprints.org import _normalize_company_name
     import difflib
     a, b = _normalize_company_name(typed_name or ""), _normalize_company_name(extracted_name or "")
@@ -167,6 +175,50 @@ def _names_roughly_match(typed_name, extracted_name):
     if a == b:
         return True
     return difflib.SequenceMatcher(None, a, b).ratio() >= 0.85
+
+
+def _identifier(value, pattern):
+    """An extracted GSTIN/PAN/CIN without spaces and in capitals, or None
+    unless it has exactly that identifier's shape."""
+    if not isinstance(value, str):
+        return None
+    value = re.sub(r"\s+", "", value).upper()
+    return value if pattern.fullmatch(value) else None
+
+
+def _not_confirmed(application, result, gst, pan, cin):
+    """Why the documents don't confirm this application well enough to
+    approve it without a person, or None when they do.
+
+    Every check before this one only looks for a contradiction, and skips
+    anything not read off the documents. So with nothing read off them,
+    any legible picture used to pass, and approving it also reinstated a
+    suspended company."""
+    from blueprints.org import _normalize_company_name
+    if application.get("tenant_status") == "suspended":
+        # Approving reinstates a suspended company
+        # (_approve_application_reviewed). It was suspended by a rejected
+        # review or by a platform admin; either way a person decides
+        # whether it comes back.
+        return "company is suspended"
+    if not _normalize_company_name(result.get("company_name") or ""):
+        return "documents don't show the company name"
+    if not (gst or pan or cin):
+        return "no GSTIN, PAN or CIN found on the documents"
+    if application["gst_number"] and not gst:
+        return "documents don't show the GSTIN the company gave"
+    return None
+
+
+def _left_for_review(application_id, why, level="INFO"):
+    """Leaves the application at 'pending_review', which is the platform
+    admin's queue, and records why. Returns the worker's outcome."""
+    log_security_event(
+        "org.automated_verification_inconclusive",
+        f"Automated document verification left application {application_id} for a person: {why}",
+        level=level, application_id=application_id,
+    )
+    return f"inconclusive ({why})"
 
 
 def run_automated_verification(application_id):
@@ -202,43 +254,30 @@ def run_automated_verification(application_id):
     conn.close()
 
     if error or not result:
-        log_security_event(
-            "org.automated_verification_inconclusive",
-            f"Automated document verification could not extract data for application {application_id}: {error}",
-            level="INFO", application_id=application_id,
-        )
-        return f"inconclusive (extraction failed: {error})"
+        return _left_for_review(application_id, f"extraction failed: {error}")
 
-    if not result.get("legible") or result.get("confidence") == "low":
-        log_security_event(
-            "org.automated_verification_inconclusive",
-            f"Automated document verification low-confidence/illegible for application {application_id}",
-            level="INFO", application_id=application_id,
-        )
-        return "inconclusive (low confidence / illegible)"
+    # Exactly true / a known level: a model answering "false" as a string,
+    # or leaving confidence out, is not a confident read.
+    if result.get("legible") is not True or result.get("confidence") not in ("high", "medium"):
+        return _left_for_review(application_id, "low confidence / illegible")
 
-    extracted_gst = (result.get("gst_number") or "").strip().upper() or None
-    extracted_pan = (result.get("pan") or "").strip().upper() or None
-    extracted_cin = (result.get("cin") or "").strip().upper() or None
+    extracted_gst = _identifier(result.get("gst_number"), _GSTIN_RE)
+    extracted_pan = _identifier(result.get("pan"), _PAN_RE)
+    extracted_cin = _identifier(result.get("cin"), _CIN_RE)
 
     # Typed-vs-extracted cross-check: a mismatch is a signal for a human,
     # not an auto-reject -- a real applicant's own typo, or a legibly
     # slightly-different rendering (e.g. abbreviation) of their own real
     # company, shouldn't be treated the same as a confirmed duplicate.
     if application["gst_number"] and extracted_gst and application["gst_number"] != extracted_gst:
-        log_security_event(
-            "org.automated_verification_inconclusive",
-            f"Application {application_id}: typed GST does not match document-extracted GST",
-            level="WARNING", application_id=application_id,
-        )
-        return "inconclusive (typed vs. extracted GST mismatch)"
+        return _left_for_review(application_id, "typed vs. extracted GST mismatch", level="WARNING")
+    # A GSTIN carries its holder's PAN (characters 3-12), so a GSTIN and a
+    # different PAN didn't come from one business's documents.
+    if extracted_gst and extracted_pan and extracted_gst[2:12] != extracted_pan:
+        return _left_for_review(application_id, "extracted PAN is not the one in the extracted GSTIN",
+                                level="WARNING")
     if not _names_roughly_match(application["company_name"], result.get("company_name")):
-        log_security_event(
-            "org.automated_verification_inconclusive",
-            f"Application {application_id}: typed company name does not match document-extracted name",
-            level="WARNING", application_id=application_id,
-        )
-        return "inconclusive (typed vs. extracted company name mismatch)"
+        return _left_for_review(application_id, "typed vs. extracted company name mismatch", level="WARNING")
 
     # Hard duplicate detection -- exact match only, against a DIFFERENT
     # tenant than the one this application already provisioned (comparing
@@ -263,7 +302,12 @@ def run_automated_verification(application_id):
             )
             return f"auto-rejected (duplicate {match_type}): {msg}" if ok else f"auto-reject failed: {msg}"
 
-    # Passed extraction, cross-check, and duplicate detection.
+    # No contradiction and no duplicate; approve only if the documents
+    # also confirm the company.
+    why = _not_confirmed(application, result, extracted_gst, extracted_pan, extracted_cin)
+    if why:
+        return _left_for_review(application_id, why)
+
     ok, msg = _approve_application_reviewed(application, "system:automated_verification")
     if ok and application["tenant_id"]:
         conn = get_master_db()

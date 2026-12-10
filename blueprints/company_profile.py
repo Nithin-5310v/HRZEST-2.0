@@ -22,17 +22,33 @@ from flask import (
 )
 from PIL import Image, UnidentifiedImageError
 
-from database import get_db_connection, get_master_db
-from utils.auth import role_required, api_required, api_role_required
+import secrets
+
+import psycopg2
+
+from database import get_db_connection, get_master_db, transaction
+from qr_generator import generate_qr
+from utils.auth import generate_password_hash
+from utils.helpers.crypto import encrypt_contact
+from utils.helpers.db import _audit, _db
+from utils.leave_utils import assign_leave_balances_for_employee
+from utils.own_profile import OWNER_ROLE, linked_employee_id
+from utils import account_email, employee_ids
+from extensions import app_log
+from utils.storage import save_upload
+from utils.tenant_files import face_photo_path
+from utils.auth import role_required, api_required, api_role_required, admin_required, require_access
 from utils.helpers import (
-    tpath, get_company_settings,
+    tpath, get_company_settings, company_today,
     TRIAL_EMPLOYEE_CAP, _tenant_is_trialing, invalidate_settings_cache,
     _validate_image_file, save_uploaded_logo,
 )
-from utils.payment_history import get_payment_history, get_payment_row
-from utils.receipt_pdf import build_receipt_pdf
+from utils.payment_history import get_payment_history, get_payment_row, get_plan_details
+from utils.tax_invoice import build_tax_invoice_pdf, invoice_filename, issue_invoice, tenant_invoices
 from utils.ticket_constants import TICKET_STATUSES, TICKET_PRIORITIES
+from utils import support_tickets
 from utils.csv_export import csv_response
+from utils.data_cache import data_cache
 from blueprints.org import _MOBILE_RE, _clean_mobile, _load_own_tenant_application
 from migrations.column_migrations import _POLICY_SEED_CONTENT
 
@@ -242,6 +258,39 @@ def org_details():
     return details
 
 
+@company_profile_bp.route("/profile/convert_employee_ids", methods=["POST"])
+@role_required("admin")
+def profile_convert_employee_ids():
+    """Move the employees still on an earlier code onto the current one,
+    keeping their numbers (utils/employee_ids.py). The Organization page
+    offers it when some IDs don't carry the code yet -- made before the code
+    was set, or before a code change renumbered them."""
+    db = get_db_connection()
+    cursor = db.cursor()
+    try:
+        with transaction(db):
+            code = employee_ids.current_code(cursor)
+            renames = employee_ids.pending_ids(cursor, code)
+            employee_ids.rename_employees(cursor, renames)
+        emailed = employee_ids.after_rename(cursor, renames, "", code)
+    except employee_ids.EmployeeIdClash as exc:
+        flash(f"Employee IDs not changed. {exc}", "error")
+        return redirect(tpath("/profile"))
+    except Exception:
+        app_log.error("Converting employee IDs failed", exc_info=True)
+        flash("Employee IDs not changed. Save failed: nothing was changed. Please try again.", "error")
+        return redirect(tpath("/profile"))
+    finally:
+        cursor.close()
+        db.close()
+    if renames:
+        flash(f"Employee IDs moved to {employee_ids.prefix_for(code)}." + employee_ids.renamed_message(renames, emailed),
+              "success")
+    else:
+        flash(f"Every employee ID already uses {employee_ids.prefix_for(code)}.", "success")
+    return redirect(tpath("/profile"))
+
+
 @company_profile_bp.route("/profile/details", methods=["POST"])
 @role_required("admin")
 def profile_details_save():
@@ -249,9 +298,11 @@ def profile_details_save():
     the admin's own details. The address's city, state, PIN and country, the
     organization code, website, logo and photo are optional; everything else
     is mandatory. All of it stays editable: a
-    file field left empty keeps what's already saved. The code prefixes new
-    employee IDs only; existing IDs keep theirs. Everything is checked before anything is written, so a bad
-    file can't leave the form half saved."""
+    file field left empty keeps what's already saved. The code prefixes
+    employee IDs: changing it renumbers the employees whose ID is the old code
+    plus a number, keeping the number (utils/employee_ids.py). Everything is
+    checked before anything is written, so a bad file can't leave the form
+    half saved."""
     code = (request.form.get("company_code") or "").strip().upper()
     name = " ".join((request.form.get("display_name") or "").split())[:100]
     text = {key: " ".join((request.form.get(key) or "").split())[:limit] for key, limit in (
@@ -293,20 +344,38 @@ def profile_details_save():
     if error:
         flash(error, "error")
         return redirect(tpath("/profile"))
+    # A new code renumbers the employees: refuse before anything is saved if
+    # their new IDs would clash with existing ones.
+    with _db() as (cursor, _conn):
+        try:
+            employee_ids.plan_code_change(cursor, employee_ids.current_code(cursor), code)
+        except employee_ids.EmployeeIdClash as exc:
+            flash(f"Organization profile not saved. {exc}", "error")
+            return redirect(tpath("/profile"))
+        old_email = account_email.current(cursor, session.get("admin_username"))
+    # Your work email is where sign-in codes and password resets go: changing it
+    # needs your password, and the old address is told (utils/account_email.py).
+    email_changed = account_email.is_change(old_email, text["email"])
+    if email_changed and not account_email.confirm_password(session.get("admin_username"),
+                                                            request.form.get("current_password", "")):
+        flash("Organization profile not saved. To change your work email, also enter your current password or "
+              "a code from your authenticator app (it is where sign-in codes and password resets go).", "error")
+        return redirect(tpath("/profile"))
     photo_path = admin_photo_path()
 
     img = None
     if has_photo:
-        ok, err = _validate_image_file(photo_file)
+        ok, err = _validate_image_file(photo_file, person_photo=True)
         if not ok:
-            flash(f"Profile photo: {err}", "error")
+            flash(f"Profile photo not saved. {err}", "error")
             return redirect(tpath("/profile"))
         try:
             img = Image.open(photo_file.stream)
             img.thumbnail((400, 400))
             img = img.convert("RGB")
         except (UnidentifiedImageError, OSError):
-            flash("Profile photo: that file isn't a readable image.", "error")
+            flash("Profile photo not saved. Unreadable photo: the file is damaged or isn't a complete image. "
+                  "Please choose a different photo.", "error")
             return redirect(tpath("/profile"))
 
     if has_logo:
@@ -321,28 +390,46 @@ def profile_details_save():
         save_image(img, photo_path, "JPEG", quality=88)
     db = get_db_connection()
     cursor = db.cursor()
-    cursor.execute("UPDATE admin_users SET display_name=%s, job_title=%s, email=%s, mobile=%s WHERE username=%s",
-                   (name, text["job_title"], text["email"], mobile, session.get("admin_username")))
-    # Every mandatory field is in place by here, so this unlocks the dashboard
-    # for a new company (app.py's _enforce_org_profile).
-    cursor.execute(
-        "UPDATE company_settings SET company_code=%s, industry=%s, company_size=%s, address=%s, city=%s, "
-        "state=%s, postal_code=%s, country=%s, org_profile_pending=0",
-        (code or None, industry, company_size, text["address"], text["city"] or None,
-         text["state"] or None, text["postal_code"] or None, text["country"] or None),
-    )
-    db.commit()
-    cursor.close()
-    db.close()
+    renames, emailed, old_code = [], 0, ""
+    try:
+        with transaction(db):
+            old_code = employee_ids.current_code(cursor)
+            renames = employee_ids.plan_code_change(cursor, old_code, code)
+            cursor.execute("UPDATE admin_users SET display_name=%s, job_title=%s, email=%s, mobile=%s "
+                           "WHERE username=%s",
+                           (name, text["job_title"], text["email"], mobile, session.get("admin_username")))
+            # Every mandatory field is in place by here, so this unlocks the
+            # dashboard for a new company (app.py's _enforce_org_profile).
+            cursor.execute(
+                "UPDATE company_settings SET company_code=%s, industry=%s, company_size=%s, address=%s, city=%s, "
+                "state=%s, postal_code=%s, country=%s, org_profile_pending=0",
+                (code or None, industry, company_size, text["address"], text["city"] or None,
+                 text["state"] or None, text["postal_code"] or None, text["country"] or None),
+            )
+            employee_ids.rename_employees(cursor, renames)
+        emailed = employee_ids.after_rename(cursor, renames, old_code, code)
+    except employee_ids.EmployeeIdClash as exc:
+        flash(f"Organization profile not saved. {exc}", "error")
+        return redirect(tpath("/profile"))
+    except Exception:
+        app_log.error("Organization profile save failed", exc_info=True)
+        flash("Organization profile not saved. Save failed: nothing was changed. Please try again.", "error")
+        return redirect(tpath("/profile"))
+    finally:
+        cursor.close()
+        db.close()
+    if email_changed:
+        account_email.after_change(session.get("admin_username"), old_email, text["email"])
     save_org_fields(org_updates)
     invalidate_settings_cache()
-    flash("Organization profile saved.", "success")
+    flash("Organization profile saved." + employee_ids.renamed_message(renames, emailed), "success")
     return redirect(tpath("/admin" if was_pending else "/profile"))
 
 
 # ── Company Info tab ─────────────────────────────────────────────────────────
 @company_profile_bp.route("/profile", methods=["GET"])
-@role_required("admin")
+@admin_required
+@require_access("organization")
 def profile_company_info():
     co = get_company_settings()
     db = get_db_connection()
@@ -354,9 +441,32 @@ def profile_company_info():
     department_count = cursor.fetchone()[0]
     cursor.execute("SELECT COUNT(*) FROM company_policies WHERE is_published=1")
     published_policy_count = cursor.fetchone()[0]
+    # The code as saved -- get_company_settings() shows "COMP" when none is
+    # set, and the form must not save that back: a new code renumbers the
+    # employees (utils/employee_ids.py), so the form says how many.
+    company_code = employee_ids.current_code(cursor)
+    code_id_count = len(employee_ids.code_style_ids(cursor, company_code))
+    # Employees still on an earlier code (made before the code was set or
+    # last changed): the page offers to move them onto the current one.
+    pending_ids = employee_ids.pending_ids(cursor, company_code)
     cursor.execute("SELECT job_title, email, mobile FROM admin_users WHERE username=%s",
                    (session.get("admin_username"),))
     job_title, admin_email, admin_mobile = cursor.fetchone() or (None, None, None)
+    own_profile = None
+    departments = []
+    if session.get("admin_role") == OWNER_ROLE:
+        own_id = linked_employee_id(cursor, session.get("admin_username"))
+        if own_id:
+            cursor.execute("SELECT employee_id, department, role, date_of_joining, face_image "
+                           "FROM employees WHERE employee_id=%s", (own_id,))
+            row = cursor.fetchone()
+            if row:
+                own_profile = {"employee_id": row[0], "department": row[1] or "", "designation": row[2] or "",
+                               "date_of_joining": row[3], "has_photo": bool(row[4])}
+        else:
+            cursor.execute("SELECT DISTINCT department FROM employees "
+                           "WHERE department IS NOT NULL AND department <> '' ORDER BY department")
+            departments = [r[0] for r in cursor.fetchall()]
     cursor.close()
     db.close()
 
@@ -374,7 +484,128 @@ def profile_company_info():
         # starts with them filled in.
         admin_job_title=job_title or "", admin_email=admin_email or "",
         admin_mobile=admin_mobile or co.get("contact_phone") or "",
+        is_owner_admin=session.get("admin_role") == OWNER_ROLE, own_profile=own_profile,
+        company_code=company_code, code_prefix=employee_ids.prefix_for(company_code), code_id_count=code_id_count,
+        pending_ids=pending_ids,
+        own_departments=departments, today_iso=company_today().isoformat(),
     )
+
+
+def _next_own_employee_id(cursor):
+    """The next ID in the company's series (Organization code, else EMP) --
+    the same one Add Employee would suggest."""
+    from blueprints.employees.registration import _max_emp_seq
+    cursor.execute("SELECT COALESCE(company_code, '') FROM company_settings LIMIT 1")
+    row = cursor.fetchone()
+    prefix = ((row[0] if row else "") or "").strip().upper() or "EMP"
+    return f"{prefix}{_max_emp_seq(cursor, prefix) + 1:03d}"
+
+
+@company_profile_bp.route("/profile/my_employee", methods=["POST"])
+@role_required("admin")
+def my_employee_profile_create():
+    """Organization -> Your details -> "Create my employee profile": an
+    ordinary employees row for the owner admin, linked to their admin login
+    (utils/own_profile.py), so My Workspace and the app's Me tab let them
+    mark their own attendance with the same login and 2-step check. It is
+    not a paid seat and doesn't count toward the trial's employee limit
+    (BILLABLE_EMPLOYEES_SQL), so there's no seat check here. Its employee
+    password is random and never shown: the admin login is the only way in."""
+    # Posted from My Workspace's setup card (templates/my_workspace_setup.html)
+    # or the Organization page's own card: answer back on the same page.
+    from_workspace = request.form.get("next") == "workspace"
+    back = tpath("/my_workspace") if from_workspace else tpath("/profile") + "#my-employee-profile"
+    username = session.get("admin_username")
+    if session.get("admin_role") != OWNER_ROLE:
+        flash("Only the company's admin can create a profile here. HR and managers already have My Workspace.",
+              "error")
+        return redirect(back)
+
+    department = " ".join((request.form.get("department") or "").split())[:100] or None
+    designation = " ".join((request.form.get("designation") or "").split())[:100] or None
+    work_mode = request.form.get("work_mode") if request.form.get("work_mode") in ("office", "wfh") else "office"
+    doj_raw = (request.form.get("date_of_joining") or "").strip()
+    try:
+        date_of_joining = datetime.date.fromisoformat(doj_raw).isoformat() if doj_raw else None
+    except ValueError:
+        flash("Please enter a valid date of joining.", "error")
+        return redirect(back)
+    photo = request.files.get("face")
+    if photo and photo.filename:
+        ok, err = _validate_image_file(photo, person_photo=True)
+        if not ok:
+            flash(err, "error")
+            return redirect(back)
+    else:
+        photo = None
+
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    try:
+        if linked_employee_id(cursor, username):
+            flash("Your employee profile already exists.", "info")
+            return redirect(back)
+        cursor.execute("SELECT display_name, email, mobile, job_title FROM admin_users WHERE username=%s",
+                       (username,))
+        row = cursor.fetchone()
+        if not row:
+            flash("Your admin account wasn't found. Please sign in again.", "error")
+            return redirect(back)
+        name, email, mobile, job_title = row
+        if not (name or "").strip():
+            flash("Add your full name under Your details first; your employee profile uses it.", "error")
+            return redirect(back)
+
+        emp_id = None
+        photo_path = None
+        for _attempt in range(5):
+            candidate = _next_own_employee_id(cursor)
+            if photo is not None and photo_path is None:
+                photo_path = face_photo_path(candidate)
+                save_upload(photo, photo_path)
+            elif photo_path is not None and photo_path != face_photo_path(candidate):
+                new_path = face_photo_path(candidate)
+                try:
+                    os.replace(photo_path, new_path)
+                    photo_path = new_path
+                except OSError:
+                    pass
+            enc_email, email_bidx = encrypt_contact("email", email or None)
+            enc_phone, phone_bidx = encrypt_contact("phone", mobile or None)
+            try:
+                with transaction(db):
+                    cursor.execute(
+                        "INSERT INTO employees (name, employee_id, email, email_bidx, phone, phone_bidx, role, "
+                        "department, date_of_joining, work_mode, face_image, qr_code, password, force_pin_change) "
+                        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,0)",
+                        (name.strip(), candidate, enc_email, email_bidx, enc_phone, phone_bidx,
+                         designation or job_title, department, date_of_joining, work_mode, photo_path,
+                         generate_qr(candidate), generate_password_hash(secrets.token_urlsafe(32))))
+                    cursor.execute("UPDATE admin_users SET linked_employee_id=%s WHERE username=%s",
+                                   (candidate, username))
+                emp_id = candidate
+                break
+            except psycopg2.IntegrityError:
+                db.rollback()   # someone took that ID meanwhile: try the next one
+        if not emp_id:
+            if photo_path and os.path.exists(photo_path):
+                os.remove(photo_path)
+            flash("Your profile couldn't be created. Please try again.", "error")
+            return redirect(back)
+        assign_leave_balances_for_employee(cursor, emp_id)
+        db.commit()
+    finally:
+        cursor.close()
+        db.close()
+
+    _audit("create_own_employee_profile", "employees", emp_id,
+           f"Admin {username} created their own employee profile {emp_id}")
+    if from_workspace:
+        flash(f"Your workspace is ready (Employee ID {emp_id}). You can mark your attendance now.", "success")
+    else:
+        flash(f"Your employee profile is ready (Employee ID {emp_id}). Use 'Open my employee "
+              "dashboard' below to mark your attendance.", "success")
+    return redirect(back)
 
 
 @company_profile_bp.route("/profile/company_info", methods=["POST"])
@@ -411,6 +642,7 @@ def profile_update_organization():
 @company_profile_bp.route("/api/admin/organization", methods=["GET"])
 @api_required
 @api_role_required("admin")
+@data_cache("company_profile")
 def api_admin_organization():
     application = _load_own_tenant_application()
     return jsonify({
@@ -517,6 +749,7 @@ def profile_payments():
         "profile.html", active_nav="profile", active_tab="payments",
         co=get_company_settings(), payments=result["payments"], total_payments=result["total"],
         page=page, total_pages=total_pages, filters=filters,
+        plan=get_plan_details(g.tenant_db), invoice_nos=tenant_invoices(g.tenant_db),
     )
 
 
@@ -539,20 +772,23 @@ def profile_payments_export_csv():
     )
 
 
+@company_profile_bp.route("/profile/payments/<kind_key>/<int:row_id>/invoice.pdf", methods=["GET"])
 @company_profile_bp.route("/profile/payments/<kind_key>/<int:row_id>/receipt.pdf", methods=["GET"])
 @role_required("admin")
 def profile_payment_receipt(kind_key, row_id):
+    """The GST tax invoice for one of this company's successful payments
+    (utils/tax_invoice.py), issued on first download for payments made
+    before invoices existed. get_payment_row() scopes the lookup to this
+    company first, so another company's row id is a plain 404."""
     tenant_id = _resolve_own_tenant_id()
     row = get_payment_row(kind_key, row_id, tenant_id=tenant_id, tenant_schema=g.tenant_db)
     if not row:
-        return "Receipt not found.", 404
-    kind_label = {"signup": "Signup Payment", "seat_topup": "Seat Top-up",
-                  "invoice": "Monthly Auto-Debit Charge"}.get(kind_key, "Payment")
-    pdf_bytes = build_receipt_pdf(
-        row["company_name"], row["amount_paise"], row["paid_at"], row["reference_id"], kind_label,
-    )
-    resp = Response(pdf_bytes, mimetype="application/pdf")
-    resp.headers["Content-Disposition"] = f'attachment; filename="receipt_{kind_key}_{row_id}.pdf"'
+        return "Invoice not found.", 404
+    inv = issue_invoice(kind_key, row_id)
+    if not inv:  # pending or failed: nothing was paid, so there's no invoice
+        return "Invoice not found.", 404
+    resp = Response(build_tax_invoice_pdf(inv), mimetype="application/pdf")
+    resp.headers["Content-Disposition"] = f'attachment; filename="{invoice_filename(inv)}"'
     return resp
 
 
@@ -578,6 +814,7 @@ def profile_tickets():
         "profile.html", active_nav="profile", active_tab="tickets",
         co=get_company_settings(), tickets=tickets,
         ticket_statuses=TICKET_STATUSES, ticket_priorities=TICKET_PRIORITIES,
+        ticket_file_accept=support_tickets.ACCEPT_ATTR, ticket_max_files=support_tickets.MAX_FILES,
     )
 
 
@@ -597,6 +834,11 @@ def profile_create_ticket():
     if not subject or not description:
         flash("Subject and description are required.", "error")
         return redirect(tpath("/profile/tickets"))
+    files = support_tickets.chosen_files(request)
+    file_error = support_tickets.check_files(files)
+    if file_error:
+        flash(file_error, "error")
+        return redirect(tpath("/profile/tickets"))
 
     linked_ticket_id = request.form.get("linked_ticket_id", type=int)
     conn = get_master_db()
@@ -611,13 +853,18 @@ def profile_create_ticket():
 
     cur.execute(
         "INSERT INTO tenant_support_tickets (tenant_id, subject, description, priority, created_by, linked_ticket_id) "
-        "VALUES (%s,%s,%s,%s,%s,%s)",
+        "VALUES (%s,%s,%s,%s,%s,%s) RETURNING id",
         (tenant_id, subject, description, priority, session.get("admin_username"), linked_ticket_id),
     )
+    ticket_id = cur.fetchone()[0]
     conn.commit()
     cur.close()
     conn.close()
-    flash("Support ticket raised.", "success")
+    saved = support_tickets.save_files(files, ticket_id, None, session.get("admin_username"), "company_admin")
+    if saved < len(files):
+        flash("Support ticket raised, but some files couldn't be attached. Try adding them in a reply.", "error")
+    else:
+        flash("Support ticket raised.", "success")
     return redirect(tpath("/profile/tickets"))
 
 
@@ -645,12 +892,12 @@ def _fetch_own_ticket(ticket_id, tenant_id):
         row,
     ))
     cur.execute(
-        "SELECT author, comment, author_kind, created_at FROM tenant_ticket_comments "
+        "SELECT author, comment, author_kind, created_at, id FROM tenant_ticket_comments "
         "WHERE ticket_id=%s ORDER BY created_at ASC",
         (ticket_id,)
     )
     ticket["comments"] = [
-        dict(zip(["author", "comment", "author_kind", "created_at"], r)) for r in cur.fetchall()
+        dict(zip(["author", "comment", "author_kind", "created_at", "id"], r)) for r in cur.fetchall()
     ]
     cur.close()
     conn.close()
@@ -665,7 +912,19 @@ def profile_ticket_detail(ticket_id):
     if not ticket:
         return "Ticket not found.", 404
     return render_template("profile_ticket_detail.html", active_nav="profile", ticket=ticket,
-                           co=get_company_settings())
+                           co=get_company_settings(), attachments=support_tickets.attachments_for(ticket_id),
+                           ticket_file_accept=support_tickets.ACCEPT_ATTR, ticket_max_files=support_tickets.MAX_FILES)
+
+
+@company_profile_bp.route("/profile/tickets/<int:ticket_id>/files/<int:attachment_id>", methods=["GET"])
+@role_required("admin")
+def profile_ticket_file(ticket_id, attachment_id):
+    """A file attached to one of this company's own tickets -- never another
+    company's, whatever ids are typed."""
+    if not _fetch_own_ticket(ticket_id, _resolve_own_tenant_id()):
+        return "Not found.", 404
+    resp = support_tickets.send_attachment(ticket_id, attachment_id, inline=request.args.get("view") == "1")
+    return resp or ("Not found.", 404)
 
 
 @company_profile_bp.route("/profile/tickets/<int:ticket_id>/reply", methods=["POST"])
@@ -677,22 +936,38 @@ def profile_reply_ticket(ticket_id):
         return "Ticket not found.", 404
 
     comment = (request.form.get("comment") or "").strip()[:2000]
-    if not comment:
-        flash("Reply cannot be empty.", "error")
+    files = support_tickets.chosen_files(request)
+    if not comment and not files:
+        flash("Write a reply or attach a file.", "error")
         return redirect(tpath(f"/profile/tickets/{ticket_id}"))
     if ticket["status"] == "closed":
         flash("This ticket is closed. Raise a new ticket linked to it instead.", "error")
+        return redirect(tpath(f"/profile/tickets/{ticket_id}"))
+    file_error = support_tickets.check_files(files)
+    if file_error:
+        flash(file_error, "error")
         return redirect(tpath(f"/profile/tickets/{ticket_id}"))
 
     conn = get_master_db()
     cur = conn.cursor(buffered=True)
     cur.execute(
-        "INSERT INTO tenant_ticket_comments (ticket_id, author, comment, author_kind) VALUES (%s,%s,%s,'company_admin')",
-        (ticket_id, session.get("admin_username"), comment),
+        "INSERT INTO tenant_ticket_comments (ticket_id, author, comment, author_kind) "
+        "VALUES (%s,%s,%s,'company_admin') RETURNING id",
+        (ticket_id, session.get("admin_username"), comment or "Attached files."),
     )
+    comment_id = cur.fetchone()[0]
     cur.execute("UPDATE tenant_support_tickets SET updated_at=NOW() WHERE id=%s", (ticket_id,))
     conn.commit()
     cur.close()
     conn.close()
-    flash("Reply sent.", "success")
+    saved = support_tickets.save_files(files, ticket_id, comment_id, session.get("admin_username"), "company_admin")
+    if saved < len(files):
+        flash("Reply sent, but some files couldn't be attached.", "error")
+    else:
+        flash("Reply sent.", "success")
     return redirect(tpath(f"/profile/tickets/{ticket_id}"))
+
+
+# Delete my admin account -- after handing over to a new Administrator --
+# adds its routes to this blueprint (a module of its own).
+from blueprints import admin_handover  # noqa: E402,F401

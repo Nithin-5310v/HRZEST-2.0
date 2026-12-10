@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """platform_admin: dashboard, tenant list/status/delete, costs, rate, leads, CSV exports"""
+import math
 import os
 import re
 import time
@@ -284,6 +285,21 @@ def _filter_tenants(tenants, q, status_filter):
     return out
 
 
+@platform_admin_bp.route("/super_admin/payments/<kind_key>/<int:row_id>/invoice.pdf")
+@_platform_admin_required
+def platform_admin_payment_invoice(kind_key, row_id):
+    """Any company's tax invoice for a successful payment (utils/
+    tax_invoice.py), issued on first download if it has none yet."""
+    from flask import Response
+    from utils.tax_invoice import build_tax_invoice_pdf, invoice_filename, issue_invoice
+    inv = issue_invoice(kind_key, row_id)
+    if not inv:
+        return "Invoice not found.", 404
+    resp = Response(build_tax_invoice_pdf(inv), mimetype="application/pdf")
+    resp.headers["Content-Disposition"] = f'attachment; filename="{invoice_filename(inv)}"'
+    return resp
+
+
 @platform_admin_bp.route("/super_admin")
 @_platform_admin_required
 def platform_admin_dashboard():
@@ -347,12 +363,6 @@ def platform_admin_dashboard():
         # else just gets a connection timeout, same as typing the URL in
         # directly would.
         grafana_url=os.environ.get("GRAFANA_URL", "").rstrip("/") or None,
-        # Gates the "SOC Dashboard" nav button -- points at the standalone
-        # cross-app SOC service (soc-dashboard/, see its README) that
-        # aggregates security events from the 4 separate apps into one
-        # MongoDB collection. Distinct from this table's own
-        # security_events (Postgres, platform-admin-only audit log above).
-        soc_dashboard_configured=bool(os.environ.get("SOC_DASHBOARD_URL")),
     )
 
 
@@ -472,6 +482,9 @@ def platform_admin_set_rate():
     try:
         rupees = float(raw)
     except ValueError:
+        flash("Enter a valid rate in rupees.", "error")
+        return redirect("/super_admin")
+    if not math.isfinite(rupees):  # "nan" / "inf" parse, then round() raised: a 500
         flash("Enter a valid rate in rupees.", "error")
         return redirect("/super_admin")
     if rupees <= 0:

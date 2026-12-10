@@ -9,6 +9,9 @@ monkeypatched — those are exercised directly in tests/test_webauthn_utils.py.
 """
 import base64
 import datetime
+
+import pytest
+
 import blueprints.auth as auth_bp_module
 from utils.auth import _clear_login_failures, _record_login_failure, _LOGIN_MAX_ATTEMPTS
 from utils.async_writer import _write_queue
@@ -126,60 +129,62 @@ class TestAdminLoginEdgeBranches:
                         (seed_employee["employee_id"],))
             cur.close()
 
-    def test_hr_role_employee_login_redirects_to_employees_admin_panel(self, client, seed_employee, db_engine):
+    @pytest.mark.parametrize("job_title", ["HR", "hr", "Manager", "manager"])
+    def test_hr_or_manager_job_title_alone_gets_the_employee_portal(
+            self, client, seed_employee, db_engine, job_title):
+        """Only Administrator and Employee are fixed dashboards: a job title
+        -- even exactly "HR" or "Manager" -- is a label, and grants no role
+        dashboard until the admin assigns a role in Settings -> Roles &
+        Access."""
         cur = db_engine.cursor()
-        cur.execute("UPDATE employees SET role='HR' WHERE employee_id=%s", (seed_employee["employee_id"],))
+        cur.execute("UPDATE employees SET role=%s WHERE employee_id=%s", (job_title, seed_employee["employee_id"]))
         try:
             resp = client.post("/login", data={
                 "identifier": seed_employee["employee_id"], "password": seed_employee["password"],
             }, follow_redirects=False)
             assert resp.status_code == 302
-            assert resp.headers["Location"].endswith("/hr_dashboard")
+            assert "/employee_portal" in resp.headers["Location"]
             with client.session_transaction() as sess:
-                assert sess.get("admin_logged_in") is True
-                assert sess.get("admin_username") == seed_employee["employee_id"]
-                assert sess.get("admin_role") == "hr"
-                assert "employee_id" not in sess
-            cur.execute("SELECT role, is_active FROM admin_users WHERE username=%s", (seed_employee["employee_id"],))
-            row = cur.fetchone()
-            assert row is not None
-            assert row[0] == "hr" and row[1] == 1
+                assert sess.get("employee_id") == seed_employee["employee_id"]
+                assert not sess.get("admin_logged_in")
+            cur.execute("SELECT 1 FROM admin_users WHERE username=%s", (seed_employee["employee_id"],))
+            assert cur.fetchone() is None
         finally:
             cur.execute("UPDATE employees SET role=NULL WHERE employee_id=%s", (seed_employee["employee_id"],))
-            cur.execute("DELETE FROM admin_users WHERE username=%s", (seed_employee["employee_id"],))
             cur.close()
 
-    def test_hr_role_employee_login_is_idempotent(self, client, seed_employee, db_engine):
-        """Logging in twice must not try to INSERT a second admin_users row
-        for the same employee_id (which would 500 on the UNIQUE username
-        constraint) -- the second login should just reuse the first."""
+    def test_assigned_role_employee_login_is_idempotent(self, client, seed_employee, db_engine):
+        """An employee assigned a role in Roles & Access lands on that role's
+        dashboard, and logging in twice must not try to INSERT a second
+        admin_users row for the same employee_id (which would 500 on the
+        UNIQUE username constraint) -- the second login reuses the first."""
         cur = db_engine.cursor()
-        cur.execute("UPDATE employees SET role='hr' WHERE employee_id=%s", (seed_employee["employee_id"],))
+        cur.execute("INSERT INTO roles (role_key, display_name, base_type, is_system) "
+                    "VALUES ('hr','HR','hr',FALSE) ON CONFLICT (role_key) DO NOTHING")
+        cur.execute("UPDATE employees SET access_role='hr' WHERE employee_id=%s", (seed_employee["employee_id"],))
         try:
             for _ in range(2):
                 # Log out first -- admin_login() redirects an already
                 # admin_logged_in session straight to /admin without ever
-                # reaching credential checking (pre-existing behavior,
-                # unrelated to this change), so a fresh session is needed
+                # reaching credential checking, so a fresh session is needed
                 # to actually re-exercise _finish_employee_login() each time.
                 client.post("/logout")
                 resp = client.post("/login", data={
                     "identifier": seed_employee["employee_id"], "password": seed_employee["password"],
                 }, follow_redirects=False)
                 assert resp.status_code == 302
-                assert resp.headers["Location"].endswith("/hr_dashboard")
-                # _clear_login_failures() (blueprints/auth.py) enqueues its
-                # DB write onto the shared background writer thread rather
-                # than running it synchronously (see utils/auth.py's own
-                # docstring on that queue) -- back-to-back login attempts
-                # with zero delay between them can otherwise race that
-                # write. Not specific to this feature; settling here is
-                # just what this suite's existing helper is for.
+                assert resp.headers["Location"].endswith("/admin")
+                with client.session_transaction() as sess:
+                    assert sess.get("admin_role") == "hr" and sess.get("admin_base_type") == "hr"
+                    assert "employee_id" not in sess
+                # _clear_login_failures() enqueues its DB write onto the
+                # shared background writer thread -- back-to-back logins can
+                # otherwise race it.
                 _wait_for_async_writes()
             cur.execute("SELECT COUNT(*) FROM admin_users WHERE username=%s", (seed_employee["employee_id"],))
             assert cur.fetchone()[0] == 1
         finally:
-            cur.execute("UPDATE employees SET role=NULL WHERE employee_id=%s", (seed_employee["employee_id"],))
+            cur.execute("UPDATE employees SET access_role=NULL WHERE employee_id=%s", (seed_employee["employee_id"],))
             cur.execute("DELETE FROM admin_users WHERE username=%s", (seed_employee["employee_id"],))
             cur.close()
 
@@ -222,51 +227,6 @@ class TestAdminLoginEdgeBranches:
         finally:
             cur.execute("UPDATE employees SET role=NULL, force_pin_change=0 WHERE employee_id=%s",
                         (seed_employee["employee_id"],))
-            cur.close()
-
-    def test_manager_role_employee_login_redirects_to_leave_holidays(self, client, seed_employee, db_engine):
-        cur = db_engine.cursor()
-        cur.execute("UPDATE employees SET role='Manager' WHERE employee_id=%s", (seed_employee["employee_id"],))
-        try:
-            resp = client.post("/login", data={
-                "identifier": seed_employee["employee_id"], "password": seed_employee["password"],
-            }, follow_redirects=False)
-            assert resp.status_code == 302
-            assert resp.headers["Location"].endswith("/leave_holidays")
-            with client.session_transaction() as sess:
-                assert sess.get("admin_logged_in") is True
-                assert sess.get("admin_username") == seed_employee["employee_id"]
-                assert sess.get("admin_role") == "manager"
-                assert "employee_id" not in sess
-            cur.execute("SELECT role, is_active FROM admin_users WHERE username=%s", (seed_employee["employee_id"],))
-            row = cur.fetchone()
-            assert row is not None
-            assert row[0] == "manager" and row[1] == 1
-        finally:
-            cur.execute("UPDATE employees SET role=NULL WHERE employee_id=%s", (seed_employee["employee_id"],))
-            cur.execute("DELETE FROM admin_users WHERE username=%s", (seed_employee["employee_id"],))
-            cur.close()
-
-    def test_manager_role_employee_login_is_idempotent(self, client, seed_employee, db_engine):
-        """Same UNIQUE-constraint concern as the HR case above -- a second
-        login must reuse the first auto-provisioned row, not try to
-        INSERT a duplicate."""
-        cur = db_engine.cursor()
-        cur.execute("UPDATE employees SET role='manager' WHERE employee_id=%s", (seed_employee["employee_id"],))
-        try:
-            for _ in range(2):
-                client.post("/logout")
-                resp = client.post("/login", data={
-                    "identifier": seed_employee["employee_id"], "password": seed_employee["password"],
-                }, follow_redirects=False)
-                assert resp.status_code == 302
-                assert resp.headers["Location"].endswith("/leave_holidays")
-                _wait_for_async_writes()
-            cur.execute("SELECT COUNT(*) FROM admin_users WHERE username=%s", (seed_employee["employee_id"],))
-            assert cur.fetchone()[0] == 1
-        finally:
-            cur.execute("UPDATE employees SET role=NULL WHERE employee_id=%s", (seed_employee["employee_id"],))
-            cur.execute("DELETE FROM admin_users WHERE username=%s", (seed_employee["employee_id"],))
             cur.close()
 
     def test_manager_substring_role_does_not_grant_admin_access(self, client, seed_employee, db_engine):
@@ -417,14 +377,14 @@ class TestChangeAdminPassword:
         _admin_session(client, seed_admin["username"])
         resp = client.post("/change_admin_password", data={
             "current_password": seed_admin["password"],
-            "new_password": "NewPass1", "confirm_password": "Different1",
+            "new_password": "NewPass12345", "confirm_password": "Different1",
         }, follow_redirects=False)
         assert "pwd_error=mismatch" in resp.headers["Location"]
 
     def test_wrong_current_password_redirects_with_error(self, client, seed_admin):
         _admin_session(client, seed_admin["username"])
         resp = client.post("/change_admin_password", data={
-            "current_password": "NotTheRealOne1", "new_password": "NewPass1", "confirm_password": "NewPass1",
+            "current_password": "NotTheRealOne1", "new_password": "NewPass12345", "confirm_password": "NewPass12345",
         }, follow_redirects=False)
         assert "pwd_error=wrong" in resp.headers["Location"]
 
@@ -445,7 +405,8 @@ class TestChangeAdminPassword:
 class TestAdminSetRecoveryEmail:
     def test_sets_email(self, client, seed_admin, db_engine):
         _admin_session(client, seed_admin["username"])
-        resp = client.post("/admin_set_recovery_email", data={"recovery_email": "recover@test.local"},
+        resp = client.post("/admin_set_recovery_email", data={"recovery_email": "recover@test.local",
+                                                              "current_password": seed_admin["password"]},
                            follow_redirects=False)
         assert "email_ok=1" in resp.headers["Location"]
         cur = db_engine.cursor()
@@ -458,10 +419,10 @@ class TestAdminForgotPassword:
     def test_get_renders_form(self, client):
         assert client.get("/admin_forgot_password").status_code == 200
 
-    def test_unknown_email_gives_generic_response(self, client):
+    def test_unknown_email_says_no_account(self, client):
         resp = client.post("/admin_forgot_password", data={"email": "nobody@nowhere.test"})
         assert resp.status_code == 200
-        assert b"check your inbox" in resp.data.lower() or resp.status_code == 200
+        assert b"If an account matches" in resp.data
 
     def test_known_email_without_smtp_config_shows_error(self, client, seed_admin, db_engine, monkeypatch):
         cur = db_engine.cursor()
@@ -470,7 +431,7 @@ class TestAdminForgotPassword:
         monkeypatch.setattr(auth_bp_module, "get_email_config", lambda: None)
         try:
             resp = client.post("/admin_forgot_password", data={"email": "fp_admin@test.local"})
-            assert b"Email service not configured" in resp.data
+            assert b"If an account matches" in resp.data
         finally:
             cur.execute("UPDATE admin_users SET email=NULL WHERE username=%s", (seed_admin["username"],))
             cur.close()
@@ -506,7 +467,7 @@ class TestAdminForgotPassword:
         monkeypatch.setattr(auth_bp_module, "send_email_smtp", _boom)
         try:
             resp = client.post("/admin_forgot_password", data={"email": "fp_admin3@test.local"})
-            assert b"Failed to send email" in resp.data
+            assert b"If an account matches" in resp.data
         finally:
             cur.execute("UPDATE admin_users SET email=NULL, reset_token=NULL, reset_token_expiry=NULL "
                         "WHERE username=%s", (seed_admin["username"],))
@@ -545,12 +506,12 @@ class TestAdminResetPassword:
         token = self._make_token(db_engine, seed_admin)
         resp = client.post(f"/admin_reset_password/{token}", data={
             "new_password": "short", "confirm_password": "short"})
-        assert b"at least 8 characters" in resp.data
+        assert b"at least 12 characters" in resp.data
 
     def test_mismatched_passwords_rejected(self, client, seed_admin, db_engine):
         token = self._make_token(db_engine, seed_admin)
         resp = client.post(f"/admin_reset_password/{token}", data={
-            "new_password": "LongEnough1", "confirm_password": "Different1"})
+            "new_password": "LongEnough12", "confirm_password": "Different1"})
         assert b"do not match" in resp.data
 
     def test_valid_reset_updates_password(self, client, seed_admin, db_engine):
@@ -573,7 +534,7 @@ class TestEmployeeForgotPassword:
 
     def test_empty_employee_id_rejected(self, client):
         resp = client.post("/employee_forgot_password", data={"employee_id": ""})
-        assert b"enter your Employee ID" in resp.data
+        assert b"Please enter your email address." in resp.data
 
     def test_unknown_employee_id_generic_response(self, client):
         resp = client.post("/employee_forgot_password", data={"employee_id": "NOPE_XYZ"})
@@ -590,7 +551,7 @@ class TestEmployeeForgotPassword:
         monkeypatch.setattr(auth_bp_module, "get_email_config", lambda: None)
         try:
             resp = client.post("/employee_forgot_password", data={"employee_id": seed_employee["employee_id"]})
-            assert b"contact HR" in resp.data
+            assert b"If an account matches" in resp.data
         finally:
             cur.close()
 
@@ -635,17 +596,17 @@ class TestEmployeeResetPassword:
         token = self._make_token(db_engine, seed_employee)
         resp = client.post(f"/employee_reset_password/{token}", data={
             "new_password": "short", "confirm_password": "short"})
-        assert b"at least 8 characters" in resp.data
+        assert b"at least 12 characters" in resp.data
 
     def test_valid_reset_updates_password_and_audits(self, client, seed_employee, db_engine):
         from utils.auth import check_password_hash
         token = self._make_token(db_engine, seed_employee)
         resp = client.post(f"/employee_reset_password/{token}", data={
-            "new_password": "EmpReset123", "confirm_password": "EmpReset123"})
+            "new_password": "EmpReset12345", "confirm_password": "EmpReset12345"})
         assert resp.status_code == 200
         cur = db_engine.cursor()
         cur.execute("SELECT password FROM employees WHERE employee_id=%s", (seed_employee["employee_id"],))
-        assert check_password_hash(cur.fetchone()[0], "EmpReset123")
+        assert check_password_hash(cur.fetchone()[0], "EmpReset12345")
         cur.close()
 
 
@@ -662,7 +623,7 @@ class TestChangePassword:
     def test_wrong_current_password(self, client, seed_employee):
         _employee_session(client, seed_employee["employee_id"])
         resp = client.post("/change_password", data={
-            "current_password": "WrongOne1", "new_password": "NewPass123", "confirm_password": "NewPass123",
+            "current_password": "WrongOne1", "new_password": "NewPass12345", "confirm_password": "NewPass12345",
         }, follow_redirects=False)
         assert "pwd_error=wrong" in resp.headers["Location"]
 
@@ -676,7 +637,7 @@ class TestChangePassword:
     def test_mismatched_new_password(self, client, seed_employee):
         _employee_session(client, seed_employee["employee_id"])
         resp = client.post("/change_password", data={
-            "current_password": seed_employee["password"], "new_password": "NewPass123",
+            "current_password": seed_employee["password"], "new_password": "NewPass12345",
             "confirm_password": "Different123",
         }, follow_redirects=False)
         assert "pwd_error=mismatch" in resp.headers["Location"]
@@ -703,19 +664,21 @@ class TestForceChangePin:
     def test_short_password_rejected(self, client, seed_employee):
         _employee_session(client, seed_employee["employee_id"])
         resp = client.post("/force_change_pin", data={"new_password": "short", "confirm_password": "short"})
-        assert b"at least 8 characters" in resp.data
+        assert b"at least 12 characters" in resp.data
 
     def test_mismatched_rejected(self, client, seed_employee):
         _employee_session(client, seed_employee["employee_id"])
         resp = client.post("/force_change_pin", data={
-            "new_password": "LongEnough1", "confirm_password": "Different1"})
+            "new_password": "LongEnough12", "confirm_password": "Different1"})
         assert b"do not match" in resp.data
 
     def test_common_password_rejected(self, client, seed_employee):
         _employee_session(client, seed_employee["employee_id"])
         resp = client.post("/force_change_pin", data={
             "new_password": "password", "confirm_password": "password"})
-        assert b"too common" in resp.data
+        # Common passwords are refused by length (12+) and the breached-password
+        # check in validate_new_password (security audit P4.2).
+        assert b"at least 12 characters" in resp.data
 
     def test_valid_change_clears_flag_and_redirects(self, client, seed_employee, db_engine):
         _employee_session(client, seed_employee["employee_id"])
@@ -734,8 +697,7 @@ class TestWebauthnStatus:
     def test_returns_expected_shape(self, client):
         resp = client.get("/webauthn/status")
         data = resp.get_json()
-        assert "webauthn_available" in data
-        assert "expected_origins" in data
+        assert set(data) == {"webauthn_available"}
 
 
 class TestWebauthnAuthenticationOptions:
@@ -1106,11 +1068,11 @@ class TestManagerRoleWebAccess:
         assert resp.status_code == 200
 
     def test_manager_denied_settings(self, client, seed_admin):
-        """/settings is role_required("admin") -- manager gets a real 403,
-        not a redirect."""
+        """/settings is role_required("admin") -- a manager opening it is sent
+        back to their own dashboard (JSON/AJAX callers still get 403)."""
         _admin_session(client, seed_admin["username"], role="manager")
         resp = client.get("/settings", follow_redirects=False)
-        assert resp.status_code == 403
+        assert resp.status_code == 302 and resp.headers["Location"].endswith("/admin")
 
     def test_manager_can_reach_logout(self, client, seed_admin):
         _admin_session(client, seed_admin["username"], role="manager")

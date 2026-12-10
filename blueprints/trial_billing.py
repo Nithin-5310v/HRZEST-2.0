@@ -20,7 +20,7 @@ import datetime
 from extensions import app, app_log, log_security_event
 from database import get_master_db
 from utils.plan_limits import get_tenant_employee_count, get_per_employee_paise, format_price_inr
-from utils.helpers import coerce_datetime
+from utils.helpers import coerce_datetime, platform_today
 
 # Trial length, in days, from first login (not from approval/provisioning --
 # see app.py's inject_billing_lock_status(), which is what actually stamps
@@ -125,8 +125,14 @@ def _run_ended_trial_grace_check(now=None):
     Paying the overdue bill or switching on auto-debit lifts it
     (billing_dunning._mark_invoice_paid_and_unlock / auto_debit.confirm)."""
     from blueprints.billing_dunning import _GRACE_DAYS
-    now = now or datetime.datetime.now()
-    today = now.date()
+    # `now` is compared with grace_period_ends_at, a naive server-clock
+    # timestamp; `today` is the calendar day a reminder belongs to, on the
+    # platform's clock like billing_dunning's own reminders (QA BUG-27).
+    # A `now` passed in (tests stepping through the grace days) sets both.
+    if now is None:
+        now, today = datetime.datetime.now(), platform_today()
+    else:
+        today = now.date()
     conn = get_master_db()
     cur = conn.cursor(buffered=True)
     cur.execute(
@@ -196,7 +202,7 @@ def _convert_one_trial(tenant_id, company_name, db_name):
         from blueprints.billing_dunning import _GRACE_DAYS
         _set_subscription_status(tenant_id, "past_due")
         grace_ends = datetime.datetime.now() + datetime.timedelta(days=_GRACE_DAYS)
-        _set_grace(tenant_id, grace_ends, datetime.date.today())
+        _set_grace(tenant_id, grace_ends, platform_today())
         log_security_event(
             "trial_billing.no_mandate_at_expiry",
             f"Trial ended for '{db_name}' with no payment mandate on file",
@@ -217,9 +223,12 @@ def _convert_one_trial(tenant_id, company_name, db_name):
     # a signup-time label, not a permanent billing category.
     conn = get_master_db()
     cur = conn.cursor()
+    # The paid plan starts now: its bill renews on the day Auto-Debit
+    # charges (utils/billing_cycle.py), so the two never disagree.
     cur.execute(
-        "UPDATE tenants SET subscription_status='active', payment_option='online' WHERE id=%s",
-        (tenant_id,)
+        "UPDATE tenants SET subscription_status='active', payment_option='online', "
+        "billing_anchor_date=COALESCE(billing_anchor_date, %s) WHERE id=%s",
+        (_auto_debit_charge_date(subscription_id), tenant_id)
     )
     conn.commit()
     cur.close()
@@ -230,6 +239,27 @@ def _convert_one_trial(tenant_id, company_name, db_name):
         level="INFO", tenant_id=tenant_id,
     )
     _notify_trial_tenant(db_name, company_name, "converted", employee_count=employee_count)
+
+
+def _auto_debit_charge_date(subscription_id):
+    """The day this subscription next charges (Razorpay's charge_at), or
+    today -- demo subscriptions, a lookup that fails, or a date that's
+    already passed."""
+    from utils.helpers import platform_today
+    today = platform_today()
+    if not subscription_id or subscription_id.startswith("demo_sub_"):
+        return today
+    from utils.razorpay_utils import fetch_subscription
+    from utils.helpers.settings import PLATFORM_TZ
+    sub, error = fetch_subscription(subscription_id)
+    charge_at = (sub or {}).get("charge_at") if not error else None
+    if not charge_at:
+        return today
+    try:
+        day = datetime.datetime.fromtimestamp(int(charge_at), PLATFORM_TZ).date()
+    except (TypeError, ValueError, OverflowError, OSError):
+        return today
+    return day if day >= today else today
 
 
 def _set_subscription_status(tenant_id, status):

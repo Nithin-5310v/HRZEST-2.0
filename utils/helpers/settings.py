@@ -170,6 +170,12 @@ def get_company_settings():
                 "address": row_dict.get("address") or "",
                 "contact_email": row_dict.get("contact_email") or "",
                 "website": row_dict.get("website") or "",
+                # Which weekdays this company treats as working days (Settings
+                # -> Company Profile -> Working Days). Read by utils/
+                # attendance_utils.py's company_working_weekdays(), which
+                # drives attendance/payroll day-counting -- see that function's
+                # own docstring for why this used to be silently ignored.
+                "working_days": (row_dict.get("working_days") or "Mon,Tue,Wed,Thu,Fri").split(","),
                 # Per-company shift and payroll rules, read via utils/config.py's
                 # shift_rules()/salary_rules(). Stored as plain JSON-safe values
                 # (times as "HH:MM:SS") so the Redis cache path can hold them.
@@ -189,7 +195,17 @@ def get_company_settings():
             "company_logo": None, "currency_symbol": "₹", "timezone": "Asia/Kolkata",
             "setup_done": False, "company_code": "", "session_timeout": 30, "logo_url": "", "plan": "basic",
             "email_domain": "", "paid_employee_slots": None, "contact_phone": "", "address": "",
-            "contact_email": "", "website": "", **_rule_settings({})}
+            "contact_email": "", "website": "", "working_days": ["Mon", "Tue", "Wed", "Thu", "Fri"],
+            **_rule_settings({})}
+
+
+def _iso_date(value):
+    """A DATE column as "YYYY-MM-DD" (the settings cache holds JSON-safe values), or None."""
+    if value is None or value == "":
+        return None
+    if hasattr(value, "isoformat"):
+        return value.isoformat()[:10]
+    return str(value)[:10]
 
 
 def _rule_settings(row_dict):
@@ -211,6 +227,11 @@ def _rule_settings(row_dict):
         "grace_minutes": int(grace) if grace is not None else cfg.DEFAULT_GRACE_MINUTES,
         "late_deduction_pct": _num("late_deduction_pct", cfg.DEFAULT_LATE_DEDUCTION_PCT),
         "half_day_deduction_pct": _num("half_day_deduction_pct", cfg.DEFAULT_HALF_DAY_DEDUCTION_PCT),
+        "half_day_min_hours": _num("half_day_min_hours", cfg.DEFAULT_HALF_DAY_MIN_HOURS),
+        # Early logout paid by the hour, and the first day it applies (ISO).
+        "early_logout_hourly": (cfg.DEFAULT_EARLY_LOGOUT_HOURLY if row_dict.get("early_logout_hourly") is None
+                                else bool(int(row_dict["early_logout_hourly"]))),
+        "early_logout_from": _iso_date(row_dict.get("early_logout_from")),
         "holiday_pay": row_dict.get("holiday_pay") or cfg.DEFAULT_HOLIDAY_PAY,
         "leave_pay": row_dict.get("leave_pay") or cfg.DEFAULT_LEAVE_PAY,
     }

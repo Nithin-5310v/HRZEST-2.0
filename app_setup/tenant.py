@@ -14,6 +14,27 @@ from urllib.parse import urlsplit
 from utils.helpers import _error_page, wants_json_response
 from app_setup.config import _TENANT_STATUS_RECHECK_SEC
 
+# What a sign-in leaves in the session, finished or still waiting for its
+# emailed code. Every one is checked against the company the request runs
+# under, so a sign-in must only ever be used in the company it was made in.
+_SIGN_IN_KEYS = ("admin_logged_in", "admin_username", "employee_id", "mfa_pending", "mfa_user", "mfa_challenge_id")
+
+
+def _default_tenant_db():
+    return os.environ.get("DB_NAME", "employee_attendance")
+
+
+def _session_company_db():
+    """The company database this session belongs to: the one it is bound
+    to, else, for a sign-in with no binding, the default database -- where
+    a bare /login signs in when LOGIN_ASKS_FOR_COMPANY is off. None for a
+    session that hasn't signed in or visited a company yet."""
+    if session.get("tenant_db"):
+        return session["tenant_db"]
+    if any(session.get(key) for key in _SIGN_IN_KEYS):
+        return _default_tenant_db()
+    return None
+
 
 @app.before_request
 def _normalize_loopback_host():
@@ -42,8 +63,10 @@ def _normalize_loopback_host():
 @app.before_request
 def _resolve_tenant():
     """Determine the tenant database for this request and store it in
-    g.tenant_db. Registered second -- right after the perf timer, before
-    every other hook -- because get_db_connection() (database.py) reads
+    g.tenant_db. Registered early -- app_setup/tenant.py is imported right
+    after telemetry/config/templating, so this runs before the security hooks
+    (only the request-ID, rate-limiter, telemetry and loopback-host hooks come
+    first) -- because get_db_connection() (database.py) reads
     g.tenant_db and silently falls back to the "public" schema if it isn't
     set yet. _enforce_ip_ban and _enforce_admin_mfa_enrollment both call
     get_db_connection() directly; running this hook after either of them
@@ -64,13 +87,13 @@ def _resolve_tenant():
     # tenant slug in it; that route resolves its own tenant from the
     # server-side oauth_signup_states row instead. "/create_org" already
     # covers the OAuth *signup* entry points (/create_org/<provider>[/callback]),
-    # since no tenant exists yet at that point.
-    skip_prefixes = ("/static/", "/healthz", "/create_org", "/super_admin", "/oauth/callback")
+    # since no tenant exists yet at that point; "/signup" is the sign-up page.
+    skip_prefixes = ("/static/", "/healthz", "/create_org", "/signup", "/super_admin", "/oauth/callback")
     if any(request.path.startswith(p) for p in skip_prefixes):
         return
     # The SOC console is a platform surface, never tenant-scoped. Exact segment
-    # match so a company slug that merely starts with "soc" is unaffected.
-    if request.path == "/soc" or request.path.startswith("/soc/"):
+    # match so a company slug that merely starts with "socperson" is unaffected.
+    if request.path == "/socperson" or request.path.startswith("/socperson/"):
         return
 
     url_slug = request.environ.get("hrz.tenant_slug")
@@ -92,20 +115,26 @@ def _resolve_tenant():
     # Requests that carry no slug at all (marketing/platform-admin routes,
     # and token-based API/mobile-app calls, which never addressed tenants
     # by URL even in the subdomain era) are untouched by this check.
-    if url_slug and session.get("tenant_db"):
+    #
+    # A sign-in with no binding belongs to the default database (security
+    # review 2026-11-27, item 5). It used to be bound to whichever company
+    # the next URL named (step 2 below), and the guards only check that an
+    # account with the same username or employee ID is active there -- so
+    # EMP001 of the default database became that company's EMP001.
+    if url_slug:
+        session_db = _session_company_db()
         session_slug = session.get("tenant_slug")
-        if session_slug and session_slug != url_slug:
+        if session_db and (session_db != url_tenant_db or (session_slug and session_slug != url_slug)):
             log_security_event(
                 "tenant.session_mismatch",
-                f"Session bound to tenant slug '{session_slug}' saw a request "
+                f"Session bound to company '{session_slug or session_db}' saw a request "
                 f"for '{url_slug}' -- session cleared.",
                 level="WARNING",
                 identifier=session.get("admin_username") or session.get("employee_id"),
             )
             session.clear()
-        elif not session_slug:
-            # Legacy session predating this migration (or a first-touch
-            # backfill) -- trust it, just record which slug it's bound to.
+        elif session.get("tenant_db") and not session_slug:
+            # Bound to this same company before slugs were recorded.
             session["tenant_slug"] = url_slug
 
     # 1. Already resolved in this session -- but re-validate status every
@@ -170,7 +199,7 @@ def _resolve_tenant():
     # 3. Default single-tenant fallback (local dev/test, or any request
     # that never carried a company slug: marketing pages, token-based
     # API/mobile-app calls, the platform-admin console).
-    _g.tenant_db = os.environ.get("DB_NAME", "employee_attendance")
+    _g.tenant_db = _default_tenant_db()
     _g.billing_locked = False
 
 
@@ -221,11 +250,20 @@ def _flag_login_success(response):
     static/login-loader.js shows the HRZest loader on the dashboard it lands
     on -- and never after a rejected attempt, which re-renders the form (200)
     or redirects back to login/MFA. Readable by JS on purpose (the script
-    deletes it); it carries no data."""
-    if (request.method == "POST" and response.status_code in (301, 302, 303)
+    deletes it); it carries no data. The glass code page (static/glass-otp.js)
+    verifies with fetch() and gets {"ok": true, "redirect": ...} instead of
+    the redirect: that counts the same."""
+    if (request.method == "POST"
             and request.path.rstrip("/").rsplit("/", 1)[-1] in ("login", "mfa_verify")
             and (session.get("admin_logged_in") or session.get("employee_id"))):
-        landing = urlsplit(response.headers.get("Location", "")).path.rstrip("/").rsplit("/", 1)[-1]
+        target = ""
+        if response.status_code in (301, 302, 303):
+            target = response.headers.get("Location", "")
+        elif response.status_code == 200 and response.is_json:
+            body = response.get_json(silent=True)
+            if isinstance(body, dict) and body.get("ok") is True:
+                target = str(body.get("redirect") or "")
+        landing = urlsplit(target).path.rstrip("/").rsplit("/", 1)[-1]
         if landing in _LOGIN_LOADER_LANDINGS:
             response.set_cookie("hrz_login_ok", "1", max_age=30, path="/", samesite="Lax",
                                 secure=request.is_secure)

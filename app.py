@@ -55,7 +55,7 @@ from extensions import app, app_log, limiter, log_security_event  # noqa: E402,F
 # Import ORDER matters: Flask runs before_request hooks in registration order
 # (and after_request hooks in reverse), and each module registers its hooks
 # on the shared app as it is imported.
-from app_setup import config, templating, tenant, security, csrf_csp, errors  # noqa: E402,F401
+from app_setup import telemetry, config, templating, tenant, security, session_watch, csrf_csp, cache_control, errors  # noqa: E402,F401,E501
 
 # Re-exported so existing `from app import X` call sites and tests keep working.
 from app_setup.csrf_csp import _add_csrf_fields, _csrf_exempt, _CSRF_METHODS  # noqa: E402,F401
@@ -95,13 +95,13 @@ def _register_api_v1_aliases():
 
 
 # ── Self-register blueprints when app.py is the entrypoint ────────────────────
-# wsgi.py and tests/conftest.py both register every blueprint on the shared
-# `app` instance BEFORE importing this module (documented in conftest.py) --
-# in that case core.home is already present and this is a no-op. Only a bare
-# `python app.py` reaches this branch, so it's the one path where app.py must
-# register the blueprints itself before _register_api_v1_aliases() runs,
-# otherwise every route (including "/") would 404 and v1 aliases would be
-# built from an empty url_map.
+# tests/conftest.py registers every blueprint on the shared `app` BEFORE
+# importing this module, so there core.home is already present and this is a
+# no-op. Everywhere else -- production (wsgi.py imports this module and never
+# registers blueprints itself), run_dev.py and a bare `python app.py` -- this is
+# where the blueprints get registered, and it must happen before
+# _register_api_v1_aliases() runs, otherwise every route (including "/") would
+# 404 and v1 aliases would be built from an empty url_map.
 if "core.home" not in app.view_functions:
     from blueprints import register_all
     register_all(app)
@@ -123,6 +123,15 @@ def inject_billing_context():
         )
     except Exception:
         return dict(employee_count=0, per_employee_paise=9900, monthly_bill_display="₹0")
+
+
+@app.context_processor
+def inject_rbac():
+    """Expose can_access() to every template so menus/sections can be shown or
+    hidden by the logged-in role's configured per-module access (Settings ->
+    Roles & Access). admin/superadmin always pass; see utils.helpers.rbac."""
+    from utils.helpers.rbac import can_access
+    return dict(can_access=can_access)
 
 
 _register_api_v1_aliases()
@@ -154,6 +163,10 @@ if __name__ == "__main__":
     from werkzeug.middleware.proxy_fix import ProxyFix
     if not isinstance(app.wsgi_app, ProxyFix):
         app.wsgi_app = apply_proxy_fix(app.wsgi_app)
+    # www -> canonical host, outermost like in wsgi.py (OBS-09).
+    from utils.canonical_host import CanonicalHostMiddleware
+    if not isinstance(app.wsgi_app, CanonicalHostMiddleware):
+        app.wsgi_app = CanonicalHostMiddleware(app.wsgi_app)
     # Only started here -- when app.py is run directly (`python app.py`,
     # local dev). wsgi.py (the real production entrypoint) already starts
     # this exact worker itself before importing app.py; starting it again

@@ -21,6 +21,7 @@ import EmptyState from "../../components/ui/EmptyState";
 import { useTheme } from "../../store/ThemeContext";
 import { fetchMyExperience, addMyExperience, deleteMyExperience } from "../../api/client";
 
+import { errorMessage } from "../../api/errors";
 export default function ExperienceScreen() {
   const { colors } = useTheme();
   const styles = React.useMemo(() => makeStyles(colors), [colors]);
@@ -86,7 +87,7 @@ export default function ExperienceScreen() {
         Alert.alert("Could Not Add", res?.data?.msg || "Please check the details and try again.");
       }
     } catch (e) {
-      Alert.alert("Could Not Add", e?.response?.data?.msg || "Please check the details and try again.");
+      Alert.alert("Could Not Add", errorMessage(e, "Please check the details and try again."));
     }
     setSaving(false);
   };
@@ -106,7 +107,7 @@ export default function ExperienceScreen() {
               Alert.alert("Could Not Remove", res?.data?.msg || "Please try again.");
             }
           } catch (e) {
-            Alert.alert("Could Not Remove", e?.response?.data?.msg || "Please try again.");
+            Alert.alert("Could Not Remove", errorMessage(e, "Please try again."));
           }
         },
       },
@@ -119,7 +120,7 @@ export default function ExperienceScreen() {
         title="Experience"
         showBack
         rightAction={
-          <TouchableOpacity onPress={() => setModalVisible(true)}>
+          <TouchableOpacity accessibilityRole="button" onPress={() => setModalVisible(true)}>
             <Ionicons name="add-circle-outline" size={26} color={colors.primary} />
           </TouchableOpacity>
         }
@@ -164,7 +165,7 @@ export default function ExperienceScreen() {
                   </View>
                   {!!entry.description && <Text style={styles.cardDesc}>{entry.description}</Text>}
                 </View>
-                <TouchableOpacity style={styles.deleteBtn} onPress={() => handleDelete(entry)}>
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Delete" style={styles.deleteBtn} onPress={() => handleDelete(entry)}>
                   <Ionicons name="trash-outline" size={18} color={colors.danger} />
                 </TouchableOpacity>
               </View>
@@ -178,7 +179,7 @@ export default function ExperienceScreen() {
           <ScrollView style={styles.modalContent} contentContainerStyle={{ paddingBottom: 8 }}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Add Experience</Text>
-              <TouchableOpacity onPress={() => setModalVisible(false)}>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close" onPress={() => setModalVisible(false)}>
                 <Ionicons name="close-circle" size={24} color={colors.textSecondary} />
               </TouchableOpacity>
             </View>
@@ -213,7 +214,7 @@ export default function ExperienceScreen() {
               placeholder="What did you work on?"
             />
 
-            <TouchableOpacity style={styles.saveModalBtn} onPress={handleAdd} disabled={saving}>
+            <TouchableOpacity accessibilityRole="button" style={styles.saveModalBtn} onPress={handleAdd} disabled={saving}>
               {saving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.saveModalBtnText}>Add Experience</Text>}
             </TouchableOpacity>
           </ScrollView>

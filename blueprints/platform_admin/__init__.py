@@ -20,25 +20,17 @@ Package layout (split from one module; routes register in this order):
   dashboard      dashboard, tenant list/status/delete, costs, rate, leads, CSV exports
   applications   gated company-signup review queue (approve/reject, documents)
   alerts         duplicate-signup alerts
-  audit          audit log over security_events, SOC dashboard link
+  audit          audit log over security_events
   crm            mini-CRM: company profile, notes, ticket creation
   tickets        support ticket queue, detail, updates, comments
   chat           internal chat with a company's admin/HR
 """
 import functools
-import os
 import time
 from database import get_master_db
-from flask import Blueprint, flash, redirect, session
+from flask import Blueprint, abort, flash, redirect, session
 
 platform_admin_bp = Blueprint("platform_admin", __name__)
-
-
-@platform_admin_bp.context_processor
-def _inject_soc_flag():
-    """templates/_platform_sidebar.html is on every console page, and only
-    links the SOC page when it's configured."""
-    return {"soc_dashboard_configured": bool(os.environ.get("SOC_DASHBOARD_URL"))}
 
 
 _MFA_OTP_TTL_SEC = 300  # 5 minutes, same window every other emailed-OTP login uses
@@ -73,11 +65,59 @@ def _paginate(items, page, per_page):
     return items[start:start + per_page], page, total_pages
 
 
+def platform_admin_password_version(username):
+    """The operator's password_changed_at as an opaque string: '' if it was
+    never reset, None if there is no such operator. Raises on a DB error.
+    Compared as a value read from the same column, never against the app's
+    clock, so clock skew can't sign anyone out."""
+    conn = get_master_db()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT password_changed_at FROM platform_admins WHERE username=%s", (username,))
+        row = cur.fetchone()
+        cur.close()
+    finally:
+        conn.close()
+    if row is None:
+        return None
+    return row[0].isoformat() if row[0] else ""
+
+
+def _platform_admin_session_current(username, session_version):
+    """False once the operator is deleted or their password was reset after
+    this session signed in. Fails open on a DB error, like the other
+    per-request account checks, so an outage doesn't lock the console."""
+    if not username:
+        return False
+    try:
+        current = platform_admin_password_version(username)
+    except Exception:
+        return True
+    return current is not None and current == (session_version or "")
+
+
 def _platform_admin_required(view):
     @functools.wraps(view)
     def wrapped(*args, **kwargs):
         if not session.get("platform_admin_logged_in"):
-            return redirect("/super_admin/login")
+            # 404, not a login redirect (security review OBS-07): to anyone
+            # without a super-admin session -- anonymous visitors, tenant
+            # admins, employees -- the console's pages don't exist. The
+            # operator signs in at /super_admin/login directly.
+            abort(404)
+        # A session ended at logout (or flagged by the SOC) is dead even if
+        # someone kept a copy of its cookie (security review Section 9).
+        from utils.session_risk import is_session_compromised
+        if is_session_compromised(session.get("_sid")):
+            session.clear()
+            abort(404)
+        # A deleted operator's session ends on its next request, not at the
+        # 30-minute idle / 8-hour absolute timeout (security review
+        # 2026-11-20). So does one signed in before a password reset.
+        if not _platform_admin_session_current(session.get("platform_admin_username"),
+                                               session.get("platform_admin_pwv")):
+            session.clear()
+            abort(404)
         last_activity = session.get("platform_admin_last_activity", 0)
         if (time.time() - last_activity) > _IDLE_TIMEOUT_SEC:
             session.clear()
@@ -113,73 +153,11 @@ def _tenant_schema_for_id(tenant_id):
 from . import auth, dashboard, applications, alerts, audit, crm, tickets, chat  # noqa: E402,F401
 
 # Re-exported so `blueprints.platform_admin.<name>` keeps resolving for existing callers.
-from .auth import (  # noqa: E402,F401
-    _complete_platform_admin_login,
-    _discard_platform_challenge,
-    platform_admin_login,
-    platform_admin_logout,
-)
 from .dashboard import (  # noqa: E402,F401
-    _SAFE_SCHEMA_NAME_RE,
-    _SUGGESTED_MARGIN_PCT,
-    _SUGGESTED_ROUND_TO_PAISE,
-    _compute_pnl,
-    _filter_tenants,
-    _get_platform_costs,
-    _load_all_tenants,
-    _recent_feedback,
-    _recent_leads,
-    _recent_payments,
     _recent_platform_activity,
-    _self_signup_tenant_ids,
-    _tenant_employee_count,
-    platform_admin_bulk_set_status,
     platform_admin_dashboard,
-    platform_admin_delete_tenant,
-    platform_admin_export_payments_csv,
-    platform_admin_export_tenants_csv,
-    platform_admin_set_costs,
-    platform_admin_set_lead_status,
-    platform_admin_set_rate,
-    platform_admin_set_status,
 )
 from .applications import (  # noqa: E402,F401
-    _APPLICATION_COLS,
     _APPLICATION_DOC_KINDS,
     _APPLICATION_DOC_SQL,
-    _APPLICATION_STATUS_COLS,
-    _fetch_application,
-    platform_admin_application_detail,
-    platform_admin_applications_queue,
-    platform_admin_approve_application,
-    platform_admin_reject_application,
-    platform_admin_view_document,
-)
-from .alerts import (  # noqa: E402,F401
-    platform_admin_acknowledge_duplicate_alert,
-    platform_admin_bulk_acknowledge_duplicate_alerts,
-    platform_admin_duplicate_alerts,
-)
-from .audit import (  # noqa: E402,F401
-    platform_admin_audit_log,
-    platform_admin_soc_dashboard,
-)
-from .crm import (  # noqa: E402,F401
-    _fetch_tenant,
-    _load_tenant_admins,
-    _load_tenant_notes,
-    platform_admin_add_tenant_note,
-    platform_admin_company_profile,
-    platform_admin_create_ticket,
-)
-from .tickets import (  # noqa: E402,F401
-    _fetch_ticket,
-    platform_admin_add_ticket_comment,
-    platform_admin_ticket_detail,
-    platform_admin_tickets_queue,
-    platform_admin_update_ticket,
-)
-from .chat import (  # noqa: E402,F401
-    platform_admin_chat_messages,
-    platform_admin_chat_send,
 )

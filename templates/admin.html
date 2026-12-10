@@ -215,12 +215,15 @@
 {% if registration_checklist %}{% include "_registration_popup.html" %}{% endif %}
 
   {# PAGE HEADER #}
+  <h1 class="u-sr-only">Admin Dashboard</h1>
   <div class="page-header page-header--toolbar">
     {# Dashboard search (top of the content, below the blue banner): sidebar
          menus, every feature / tab / setting inside them, and live employees /
          tickets / leave requests from /api/admin/search
          (engine: static/portal-search.js). #}
-    {% set _srch_role = 'hr' if session.admin_role == 'hr' else ('manager' if session.admin_role == 'manager' else 'admin') %}
+    {# Only the Administrator is offered Administrator-only pages; a custom
+       role used to count as "admin" here. #}
+    {% set _srch_role = 'admin' if is_administrator() else ('manager' if 'manager' in (session.admin_role, session.admin_base_type) else 'hr') %}
     <div class="admin-search-wrap dash-search" id="adminSearchWrap" role="search">
       <i class="ti ti-search admin-search-icon" aria-hidden="true"></i>
       <input type="text" id="adminSearchInput" class="admin-search-input"
@@ -232,52 +235,73 @@
       <div class="admin-search-results" id="adminSearchResults" role="listbox"></div>
     </div>
     <script src="{{ static_url('portal-search.js') }}" defer></script>
+    {# Every section below shows only what the logged-in role can use
+       (Settings -> Roles & Access); the owner Administrator passes every
+       can_access() check. Holiday and salary quick actions post to
+       /admin_action, which checks the same Leaves / Salary edit access. #}
+    {% set _admin_type = session.admin_role in ['admin', 'superadmin'] %}
+    {% if can_access('attendance') %}
     <div class="header-actions">
-      <a href="/monthly_report_export?month={{ now_month }}&year={{ now_year }}" class="hbtn hbtn-green"><i class="ti ti-download"></i> Export Month</a>
+      <a href="{{ tpath('/monthly_report_export') }}?month={{ now_month }}&year={{ now_year }}" class="hbtn hbtn-green"><i class="ti ti-download"></i> Export Month</a>
+      {% if can_access('attendance', 'edit') %}
       <button type="button" data-on-click="sendAbsenteeReport()" class="hbtn hbtn-blue"><i class="ti ti-mail"></i> Email Absentees</button>
+      {% endif %}
     </div>
+    {% endif %}
   </div>
 
   {# STAT CARDS #}
+  {% if can_access('employees') or can_access('attendance') or can_access('overtime') %}
   <div class="stats">
-    <a class="stat-card" href="{{ tpath('/employees') }}">
+    {% if can_access('employees') %}
+    <a class="stat-card" href="{{ tpath('/employees') }}" data-card-nav="total">
       <div class="stat-icon si-blue"><i class="ti ti-users" style="color:#2563eb"></i></div>
       <div>
-        <div class="stat-num sn-blue" id="statTotal">{{ total }}</div>
+        <div class="stat-num sn-blue" id="statTotal" data-live-stat>{{ total }}</div>
         <div class="stat-lbl">Total Employees</div>
       </div>
     </a>
-    <a class="stat-card" href="{{ tpath('/today_present') }}">
+    {% endif %}
+    {% if can_access('attendance') %}
+    <a class="stat-card" href="{{ tpath('/today_present') }}" data-card-nav="present">
       <div class="stat-icon si-green"><i class="ti ti-check" style="color:#16a34a"></i></div>
       <div>
-        <div class="stat-num sn-green" id="statPresent">{{ present }}</div>
+        <div class="stat-num sn-green" id="statPresent" data-live-stat>{{ present }}</div>
         <div class="stat-lbl">Present Today</div>
       </div>
     </a>
-    <a class="stat-card" href="{{ tpath('/today_absent') }}">
+    <a class="stat-card" href="{{ tpath('/today_absent') }}" data-card-nav="absent">
       <div class="stat-icon si-red"><i class="ti ti-x" style="color:#dc2626"></i></div>
       <div>
-        <div class="stat-num sn-red" id="statAbsent">{{ absent }}</div>
+        <div class="stat-num sn-red" id="statAbsent" data-live-stat>{{ absent }}</div>
         <div class="stat-lbl">Absent Today</div>
       </div>
     </a>
-    <a class="stat-card" href="{{ tpath('/today_late') }}">
+    <a class="stat-card" href="{{ tpath('/today_late') }}" data-card-nav="late">
       <div class="stat-icon si-yellow"><i class="ti ti-alert-triangle" style="color:#d97706"></i></div>
       <div>
-        <div class="stat-num sn-yellow" id="statLate">{{ late }}</div>
+        <div class="stat-num sn-yellow" id="statLate" data-live-stat>{{ late }}</div>
         <div class="stat-lbl">Late Logins</div>
       </div>
     </a>
-    <a class="stat-card" href="{{ tpath('/overtime') }}" style="border-color:{% if pending_ot|default(0) > 0 %}#fca5a5{% endif %};">
+    {% endif %}
+    {% if can_access('overtime') %}
+    <a class="stat-card" href="{{ tpath('/overtime') }}" data-card-nav="ot" style="border-color:{% if pending_ot|default(0) > 0 %}#fca5a5{% endif %};">
       <div class="stat-icon u-bg-fff7ed"><i class="ti ti-clock-bolt u-fs-24 u-c-ea580c"></i></div>
       <div>
-        <div class="stat-num u-c-ea580c">{{ pending_ot|default(0) }}</div>
+        <div class="stat-num u-c-ea580c" id="statOt" data-live-stat>{{ pending_ot|default(0) }}</div>
         <div class="stat-lbl">OT Pending</div>
       </div>
     </a>
+    {% endif %}
   </div>
+  {% endif %}
+
+  {# PLAN & PAYMENTS (company admins only, like the billing emails) #}
+  {% if plan %}{% include "_plan_card.html" %}{% endif %}
 
   {# ONBOARDING WIDGET #}
+  {% if can_access('onboarding') %}
   <div class="section u-mb-20">
     <div class="section-title u-d-flex u-ai-center u-jc-space-between">
       <span><i class="ti ti-clipboard-list"></i> Onboarding Overview</span>
@@ -315,12 +339,16 @@
     </div>
     {% endif %}
   </div>
+  {% endif %}
 
   {# MODULE OVERVIEW #}
+  {% set _hub_access = can_access('leaves') or can_access('tickets') or can_access('resignations') %}
+  {% if can_access('employees') or can_access('attendance') or can_access('payroll') or _hub_access or can_access('announcements') %}
   <div class="section u-mb-20">
-    <div class="section-title"><i class="ti ti-apps"></i> Admin Modules</div>
+    <div class="section-title"><i class="ti ti-apps"></i> {{ 'Admin Modules' if _admin_type else 'Your Modules' }}</div>
     <div class="u-d-grid u-gtc-repeat3_1fr u-gap-14">
 
+      {% if can_access('employees') %}
       <a class="u-tdec-none" href="{{ tpath('/employees') }}">
         <div class="u-bg-eff6ff u-bd-1d5-solid-bfdbfe u-br-14 u-p-16-18 u-d-flex u-ai-center u-gap-14 u-trs-0d2s" data-hover-style="transform:translateY(-2px);box-shadow:0 6px 20px rgba(30,58,138,0.12)">
           <div class="u-w-26 u-h-26 u-bg-dbeafe u-br-8 u-d-flex u-ai-center u-jc-center u-fs-13 u-fxs-0"><i class="ti ti-users" style="color:#1e40af"></i></div>
@@ -330,7 +358,9 @@
           </div>
         </div>
       </a>
+      {% endif %}
 
+      {% if can_access('attendance') %}
       <a class="u-tdec-none" href="{{ tpath('/monthly_report') }}">
         <div class="u-bg-f0fdf4 u-bd-1d5-solid-86efac u-br-14 u-p-16-18 u-d-flex u-ai-center u-gap-14 u-trs-0d2s" data-hover-style="transform:translateY(-2px);box-shadow:0 6px 20px rgba(21,128,61,0.12)">
           <div class="u-w-26 u-h-26 u-bg-dcfce7 u-br-8 u-d-flex u-ai-center u-jc-center u-fs-13 u-fxs-0"><i class="ti ti-chart-bar" style="color:#15803d"></i></div>
@@ -340,7 +370,9 @@
           </div>
         </div>
       </a>
+      {% endif %}
 
+      {% if can_access('employees', 'edit') %}
       <a class="u-tdec-none" href="{{ tpath('/employees?tab=schedule') }}">
         <div class="u-bg-faf5ff u-bd-1d5-solid-d8b4fe u-br-14 u-p-16-18 u-d-flex u-ai-center u-gap-14 u-trs-0d2s" data-hover-style="transform:translateY(-2px);box-shadow:0 6px 20px rgba(124,58,237,0.12)">
           <div class="u-w-26 u-h-26 u-bg-ede9fe u-br-8 u-d-flex u-ai-center u-jc-center u-fs-13 u-fxs-0"><i class="ti ti-clock-hour-4" style="color:#7c3aed"></i></div>
@@ -350,7 +382,9 @@
           </div>
         </div>
       </a>
+      {% endif %}
 
+      {% if can_access('payroll') %}
       <a class="u-tdec-none" href="{{ tpath('/salary_report') }}">
         <div class="u-bg-fefce8 u-bd-1d5-solid-fde047 u-br-14 u-p-16-18 u-d-flex u-ai-center u-gap-14 u-trs-0d2s" data-hover-style="transform:translateY(-2px);box-shadow:0 6px 20px rgba(133,77,14,0.12)">
           <div class="u-w-26 u-h-26 u-bg-fef9c3 u-br-8 u-d-flex u-ai-center u-jc-center u-fs-13 u-fxs-0"><i class="ti ti-coin" style="color:#854d0e"></i></div>
@@ -360,8 +394,11 @@
           </div>
         </div>
       </a>
+      {% endif %}
 
-      <a class="u-tdec-none" href="{{ tpath('/leave_holidays?tab=leaves') }}">
+      {% if _hub_access %}
+      {# Opens the first of the three this role can use. #}
+      <a class="u-tdec-none" href="{{ tpath('/leave_holidays?tab=leaves') if can_access('leaves') else (tpath('/tickets') if can_access('tickets') else tpath('/resignations')) }}">
         <div class="u-bg-fff7ed u-bd-1d5-solid-fed7aa u-br-14 u-p-16-18 u-d-flex u-ai-center u-gap-14 u-trs-0d2s" data-hover-style="transform:translateY(-2px);box-shadow:0 6px 20px rgba(194,65,12,0.12)">
           <div class="u-w-26 u-h-26 u-bg-ffedd5 u-br-8 u-d-flex u-ai-center u-jc-center u-fs-13 u-fxs-0"><i class="ti ti-clipboard-list" style="color:#c2410c"></i></div>
           <div>
@@ -374,7 +411,9 @@
           </div>
         </div>
       </a>
+      {% endif %}
 
+      {% if can_access('announcements') %}
       <a class="u-tdec-none" href="{{ tpath('/announcements') }}">
         <div class="u-bg-fff1f2 u-bd-1d5-solid-fda4af u-br-14 u-p-16-18 u-d-flex u-ai-center u-gap-14 u-trs-0d2s" data-hover-style="transform:translateY(-2px);box-shadow:0 6px 20px rgba(190,18,60,0.12)">
           <div class="u-w-26 u-h-26 u-bg-ffe4e6 u-br-8 u-d-flex u-ai-center u-jc-center u-fs-13 u-fxs-0"><i class="ti ti-speakerphone" style="color:#be123c"></i></div>
@@ -384,15 +423,22 @@
           </div>
         </div>
       </a>
+      {% endif %}
 
     </div>
   </div>
+  {% endif %}
 
   {# QUICK ACTIONS #}
+  {% set _qa_holiday = can_access('leaves', 'edit') %}
+  {% set _qa_salary = can_access('payroll', 'edit') %}
+  {% set _qa_register = can_access('employees', 'edit') %}
+  {% if _qa_holiday or _qa_salary or _qa_register %}
   <div class="section">
     <div class="section-title"><i class="ti ti-bolt"></i> Quick Actions</div>
     <div class="action-grid">
 
+      {% if _qa_holiday %}
       <div class="action-card">
         <div class="ac-icon u-bg-dcfce7" style="color:#16a34a"><i class="ti ti-calendar-plus"></i></div>
         <h4>Add Holiday</h4>
@@ -404,7 +450,9 @@
           <button type="submit" class="btn btn-green">Add Holiday</button>
         </form>
       </div>
+      {% endif %}
 
+      {% if _qa_salary %}
       <div class="action-card">
         <div class="ac-icon u-bg-ede9fe" style="color:#7c3aed"><i class="ti ti-coin"></i></div>
         <h4>Set Daily Salary</h4>
@@ -416,18 +464,23 @@
           <button type="submit" class="btn btn-indigo">Update Salary</button>
         </form>
       </div>
+      {% endif %}
 
+      {% if _qa_register %}
       <div class="action-card">
         <div class="ac-icon u-bg-dbeafe" style="color:#2563eb"><i class="ti ti-user-plus"></i></div>
         <h4>Register Employee</h4>
         <div class="sub">Add a new employee to the system</div>
         <a href="{{ tpath('/employees?open=add') }}" class="btn btn-blue u-d-flex u-ai-center u-jc-center" style="text-decoration:none;">Register Employee</a>
       </div>
+      {% endif %}
 
     </div>
   </div>
+  {% endif %}
 
   {# ATTENDANCE CHARTS #}
+  {% if can_access('attendance') %}
   <div class="u-d-grid u-gtc-2fr-1fr u-gap-16 u-mb-20">
 
     <div class="section u-mb-0">
@@ -441,6 +494,7 @@
     </div>
 
   </div>
+  {% endif %}
 
   {# ═══ EDIT EMPLOYEE MODAL ═══ #}
   <div class="u-d-none u-pos-fixed u-ins-0 u-bg-rgba0_0_0_0d55 u-zi-1000 u-ai-center u-jc-center" id="editModal">
@@ -464,7 +518,7 @@
           <input aria-label="Email" name="email" id="edit_email" type="email" />
         </div>
         <div class="field">
-          <label>Role</label>
+          <label>Role / Designation</label>
           <input aria-label="Role" name="role" id="edit_role" type="text" />
         </div>
         <div class="field u-mb-16">
@@ -579,66 +633,23 @@
     document.getElementById("editModal").addEventListener("click", e => { if (e.target===e.currentTarget) closeEdit(); });
 
     /* ── LIVE REFRESH ── */
-    const REFRESH_INTERVAL = 30000;
-    let lastRefresh = Date.now(), prevRowKeys = new Set();
+    const REFRESH_INTERVAL = 15000;
+    let lastRefresh = Date.now();
 
-    function esc(s) { return String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#x27;'); }
-    function jsEsc(s) { return String(s??'').replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/</g,'\\x3c').replace(/>/g,'\\x3e'); }
-    function badge(cls, text) { return `<span class="badge ${cls}">${esc(text)}</span>`; }
-    function buildLoginBadge(s) {
-      if (s==="Full Day Login")  return badge("badge-green","Full Day Login");
-      if (s==="Late Login")      return badge("badge-yellow","Late Login");
-      if (s==="Half Day Login")  return badge("badge-red","Half Day Login");
-      return badge("badge-gray","Absent");
-    }
-    function buildLogoutBadge(r) {
-      if (r.logout_s==="Completed")       return badge("badge-green","Completed");
-      if (r.logout_s==="Early Logout")    return badge("badge-yellow","Early Logout");
-      if (r.logout_s==="Half Day Logout") return badge("badge-red","Half Day Logout");
-      if (r.login_t && !r.logout_t)       return badge("badge-blue","Still In");
-      return badge("badge-gray","—");
-    }
-    function buildAttTypeBadge(r) {
-      if (r.att_type==="Full Day")        return badge("badge-green","Full Day");
-      if (r.att_type==="Late - Full Day") return badge("badge-yellow","Late – Full");
-      if (r.att_type==="Half Day")        return badge("badge-red","Half Day");
-      if (r.login_t && !r.logout_t)       return badge("badge-blue","In Progress");
-      return badge("badge-gray","Absent");
-    }
-    function rowKey(r) { return `${r.emp_id}|${r.login_t}|${r.logout_t}|${r.status}|${r.logout_s}|${r.att_type}`; }
 
     function applyLiveData(data) {
-      document.getElementById("statTotal").textContent   = data.total;
-      document.getElementById("statPresent").textContent = data.present;
-      document.getElementById("statAbsent").textContent  = data.absent;
-      document.getElementById("statLate").textContent    = data.late;
-      const newKeys = new Set(data.rows.map(rowKey));
-      let html = "";
-      if (data.rows.length === 0) {
-        html = `<tr class="empty-row"><td colspan="9"><i class="ti ti-inbox"></i> No attendance records for today yet.</td></tr>`;
-      } else {
-        data.rows.forEach(r => {
-          const isNew = !prevRowKeys.has(rowKey(r));
-          const roleBadge = r.role ? badge("badge-blue",r.role) : badge("badge-gray","—");
-          html += `<tr${isNew?" class='row-new'":""}>
-            <td><span class="u-bg-dbeafe u-c-1e40af u-fw-700 u-fs-12 u-p-4-10 u-br-8 u-ls-0d3">${esc(r.emp_id)}</span></td>
-            <td>${esc(r.name)}</td>
-            <td>${roleBadge}</td>
-            <td>${esc(r.login_t||"—")}</td>
-            <td>${buildLoginBadge(r.status)}</td>
-            <td>${esc(r.logout_t||"—")}</td>
-            <td>${buildLogoutBadge(r)}</td>
-            <td>${buildAttTypeBadge(r)}</td>
-            <td>
-              <button class="tbl-btn tbl-btn-edit" data-on-click="openEdit('${jsEsc(r.emp_id)}')"><i class="ti ti-edit"></i> Edit</button>
-              <button class="tbl-btn tbl-btn-delete" data-on-click="confirmDelete('${jsEsc(r.emp_id)}','${jsEsc(r.name)}')"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;margin-right:4px;"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>Delete</button>
-            </td>
-          </tr>`;
-        });
-      }
-      const tbody = document.getElementById("attendanceTbody");
-      if (tbody) tbody.innerHTML = html;
-      prevRowKeys = newKeys;
+      // A stat card is left out when the role can't access its module.
+      // LiveCounts (static/live-counts.js) rolls the digits and shows "+1".
+      const setStat = (id, v) => {
+        const el = document.getElementById(id);
+        if (!el || v === undefined || v === null) return;
+        if (window.LiveCounts) window.LiveCounts.set(el, v); else el.textContent = v;
+      };
+      setStat("statTotal", data.total);
+      setStat("statPresent", data.present);
+      setStat("statAbsent", data.absent);
+      setStat("statLate", data.late);
+      setStat("statOt", data.pending_ot);
       lastRefresh = Date.now(); updateLastUpdated();
     }
 
@@ -672,7 +683,14 @@
       try { await refreshDashboard(); } catch(e) {}
       _dashboardTimer = setTimeout(scheduleDashboardRefresh, REFRESH_INTERVAL);
     }
-    setTimeout(scheduleDashboardRefresh, 5000);
+    {# Both feeds are Attendance data; without that access they'd only be refused. #}
+    {% if can_access('attendance') %}
+    setTimeout(scheduleDashboardRefresh, 3000);
+    // Back on the tab after a while: show today's numbers straight away.
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && Date.now() - lastRefresh > REFRESH_INTERVAL) scheduleDashboardRefresh();
+    });
+    {% endif %}
     setInterval(updateLastUpdated, 5000);
 
     /* ── ATTENDANCE CHARTS ── */
@@ -746,7 +764,9 @@
       try { await loadCharts(); } catch(e) {}
       _chartTimer = setTimeout(scheduleChartRefresh, 120000);
     }
+    {% if can_access('attendance') %}
     scheduleChartRefresh();
+    {% endif %}
   </script>
 
 {% endblock %}

@@ -152,8 +152,12 @@ def provision_tenant(company_name, subdomain, admin_username, admin_password_has
         tconn.commit()
         tcur.close()
         tconn.close()
-    except Exception as exc:
-        return False, f"Failed to seed tenant data: {exc}", None, None
+    except Exception:
+        # Details stay in the server log; database error text (table,
+        # column, key values) must never reach a client (security review
+        # 2026-11-20).
+        app_log.error("Tenant data seeding failed", exc_info=True)
+        return False, "We couldn't finish setting up your company", None, None
 
     try:
         from database import get_master_db
@@ -194,17 +198,22 @@ def provision_tenant(company_name, subdomain, admin_username, admin_password_has
                 (company_name, subdomain, db_name, admin_email, PLAN_LABEL, payment_option, gst_number)
             )
         else:
+            # The plan starts today: the bill renews on this day every
+            # month (utils/billing_cycle.py).
+            from utils.helpers import platform_today
             mcur.execute(
                 "INSERT INTO tenants (company_name, subdomain, db_name, admin_email, plan, payment_option, "
-                "status, gst_number) "
-                "VALUES (%s, %s, %s, %s, %s, %s, 'active', %s)",
-                (company_name, subdomain, db_name, admin_email, PLAN_LABEL, payment_option, gst_number)
+                "status, gst_number, billing_anchor_date) "
+                "VALUES (%s, %s, %s, %s, %s, %s, 'active', %s, %s)",
+                (company_name, subdomain, db_name, admin_email, PLAN_LABEL, payment_option, gst_number,
+                 platform_today())
             )
         mconn.commit()
         mcur.close()
         mconn.close()
-    except Exception as exc:
-        return False, f"Tenant registered in DB but master registry failed: {exc}", None, None
+    except Exception:
+        app_log.error("Tenant registered but the master registry write failed", exc_info=True)
+        return False, "We couldn't finish setting up your company", None, None
 
     # NOTE: the live tenant-admin login route is "/login" (auth.py's
     # admin_login() view) -- "/admin_login" hasn't been a real route since

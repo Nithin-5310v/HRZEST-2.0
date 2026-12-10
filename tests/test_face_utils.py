@@ -119,12 +119,11 @@ class TestGetKnownFaceEncoding:
 
 class TestModuleAvailabilityFlag:
     def test_face_recognition_available_flag_matches_import_state(self):
-        # The flag must always reflect whether the module-level import
-        # succeeded. When the library isn't installed in this environment
-        # (Windows dlib has no wheel; see conftest.py's shim) the shim marks
-        # the stub as available for the mocked test paths, which is exactly
-        # the state under test here -- not a failure.
-        assert isinstance(face_utils._face_recognition_available, bool)
-        assert (face_utils.face_recognition is None) == (
-            not face_utils._face_recognition_available and not face_utils._face_enc_cache
-        ) or face_utils.face_recognition is not None
+        # In this environment face_recognition imports successfully, so the
+        # module-level flag should reflect that. When dlib can't load on the
+        # machine (tests/conftest.py installs a PLACEHOLDER stub), the flag
+        # is False and face tests skip rather than fail.
+        if getattr(face_utils.face_recognition, "PLACEHOLDER", False):
+            pytest.skip("face_recognition can't load on this machine (tests/conftest.py)")
+        assert face_utils._face_recognition_available is True
+        assert face_utils.face_recognition is not None

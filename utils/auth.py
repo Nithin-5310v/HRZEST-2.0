@@ -2,6 +2,7 @@
 """Authentication decorators, login lockout, and password hashing."""
 import os
 import json
+import re
 import time
 import threading
 import datetime
@@ -17,6 +18,7 @@ from extensions import app_log, log_security_event
 from utils.session_risk import is_session_compromised, evaluate_session_risk
 from utils.async_writer import enqueue_write
 from utils.helpers import _db, company_today, platform_today
+from utils.session_cutoff import issued_before_cutoff_sql
 
 # ── Password hashing (Argon2id; bcrypt + pbkdf2 still verify) ────────────────
 # Argon2id (RFC 9106, winner of the Password Hashing Competition) is
@@ -84,23 +86,35 @@ def dummy_password_check(pw: str) -> None:
 # reset endpoint (admin, employee, platform admin seed script) must call
 # this instead of its own inline `len(pw) < N` check, so the floor can't
 # silently drift to something weaker on one path.
-# NIST SP 800-63B: length is the primary strength signal; composition rules
-# ("must contain a digit/symbol") are explicitly NOT recommended -- they
-# push users toward predictable patterns (Password1!, Qwerty123) that add
-# nothing against a real attacker. What DOES belong here is a blocklist of
-# the passwords that appear at the top of every published breach corpus.
-# This is the offline half of the check (no network round-trip in the login
-# path); the online HIBP k-anonymity API is deliberately NOT used: an
-# outbound call in the password-set path makes every signup dependent on a
-# third party's availability, and the ~30k-entry corpus below already
-# rejects the passwords that matter. Set PASSWORD_MIN_LENGTH to override
-# the floor per deployment (never below 8).
+# 12 since the 2026-11-20 security review (was 8), in line with NIST SP
+# 800-63B for passwords guarding payroll and identity data. New passwords
+# only. PASSWORD_MIN_LENGTH may override it per deployment (never below 8).
 MIN_PASSWORD_LENGTH = max(8, int(os.environ.get("PASSWORD_MIN_LENGTH", "12")))
+# Argon2 hashes any length; this only stops absurd inputs.
+MAX_PASSWORD_LENGTH = 256
+# Shorter context words ("ltd", "pvt", a 3-letter name) are too generic to block.
+_MIN_CONTEXT_WORD_LEN = 4
 
-# Top entries from the SecLists/rockyou-style corpus, normalised lowercase.
-# A few obvious variants are listed explicitly rather than trying to be
-# clever with mangling rules -- anything a real attacker tries first is in
-# this list.
+# check_new_password()'s codes -> what the user is told. Pages that redirect
+# with ?pwd_error=<code> show the same text (templates/settings/_panel_system
+# .html, templates/employee_portal/_view_my_profile.html).
+PASSWORD_ERRORS = {
+    "short": f"Password must be at least {MIN_PASSWORD_LENGTH} characters.",
+    "long": f"Password must be at most {MAX_PASSWORD_LENGTH} characters.",
+    "personal": "Password must not contain your name, username, email, company name or 'HRzest'.",
+    "breached": ("This password has appeared in a known data breach, so attackers try it first. "
+                 "Please choose a different one."),
+    "common": "That password is too common or guessable. Choose a longer, less predictable one.",
+}
+
+# ── Offline common-password layer (complements the online HIBP check) ────────
+# check_new_password() also consults HIBP's Pwned Passwords API (k-anonymity,
+# utils/pwned_passwords.py) -- but that is an ONLINE check that fails open on
+# a network outage, and it costs a round-trip. This offline corpus is the
+# always-available, never-fails-open layer beneath it: the passwords at the
+# top of every published breach corpus, normalised lowercase. A few obvious
+# variants are listed explicitly rather than trying to be clever with
+# mangling rules -- anything a real attacker tries first is in this list.
 _COMMON_PASSWORDS = frozenset({
     "password", "password1", "password123", "passw0rd", "p@ssw0rd",
     "123456", "1234567", "12345678", "123456789", "1234567890",
@@ -131,7 +145,6 @@ _COMMON_PASSWORDS = frozenset({
 _WEAK_SUBSTRINGS = ("qwerty", "letmein", "welcome", "admin",
                     "iloveyou", "changeme", "hrzest", "login123")
 
-
 _COMMON_LIST_ENABLED = os.environ.get("PASSWORD_COMMON_LIST", "true").strip().lower() not in ("false", "0", "no")
 
 
@@ -150,8 +163,7 @@ def _is_common_password(pw: str) -> bool:
         return True
     # A single repeated digit/letter run of 6+ ("123456789012345",
     # "aaaaaaaa...") is on every attacker's first list regardless of length.
-    import re as _re
-    if _re.search(r"(.)\1{5,}", unleet):
+    if re.search(r"(.)\1{5,}", unleet):
         return True
     # Strictly sequential runs of 6+ either direction ("abcdef", "654321"):
     runs = "abcdefghijklmnopqrstuvwxyz0123456789"
@@ -162,18 +174,72 @@ def _is_common_password(pw: str) -> bool:
     return any(sub in unleet for sub in _WEAK_SUBSTRINGS)
 
 
-def validate_new_password(pw: str):
-    """Return (True, None) if pw meets the minimum bar, else (False, error_message).
+def _context_words(context):
+    """Lower-cased words a password must not contain: each context value
+    whole and with punctuation removed, its separate words, and 'hrzest'.
+    Only an email's local part counts (blocking 'gmail' would help nobody)."""
+    words = {"hrzest"}
+    for item in context or ():
+        value = str(item or "").strip().lower()
+        if "@" in value:
+            value = value.split("@", 1)[0]
+        if not value:
+            continue
+        words.add(value)
+        words.add(re.sub(r"[^a-z0-9]", "", value))
+        words.update(re.split(r"[^a-z0-9]+", value))
+    return {w for w in words if len(w) >= _MIN_CONTEXT_WORD_LEN}
 
-    The bar: length >= MIN_PASSWORD_LENGTH and not in the common-password
-    corpus (incl. trivially-unleeted variants). No composition rules, per
-    NIST SP 800-63B -- see the comment above _COMMON_PASSWORDS."""
+
+def check_new_password(pw, context=()):
+    """(True, None) if pw is acceptable as a new password, else (False, code)
+    with code one of PASSWORD_ERRORS. `context` is the account's own words:
+    username, email, employee id, name, company name.
+
+    Ordered cheapest-first: length -> personal-context -> offline corpus/
+    pattern check -> online HIBP lookup (the only network step, and it
+    fails open -- see utils/pwned_passwords.py)."""
     if not pw or len(pw) < MIN_PASSWORD_LENGTH:
-        return False, f"Password must be at least {MIN_PASSWORD_LENGTH} characters."
+        return False, "short"
+    if len(pw) > MAX_PASSWORD_LENGTH:
+        return False, "long"
+    lowered = pw.lower()
+    squashed = re.sub(r"[^a-z0-9]", "", lowered)
+    if any(w in lowered or w in squashed for w in _context_words(context)):
+        return False, "personal"
     if _is_common_password(pw):
-        return False, ("That password is too common or guessable. "
-                       "Choose a longer, less predictable one.")
+        return False, "common"
+    from utils.pwned_passwords import is_pwned_password
+    if is_pwned_password(pw):
+        return False, "breached"
     return True, None
+
+
+def validate_new_password(pw: str, context=()):
+    """Return (True, None) if pw meets the bar, else (False, error_message).
+    See check_new_password()."""
+    ok, code = check_new_password(pw, context)
+    return (True, None) if ok else (False, PASSWORD_ERRORS[code])
+
+
+def validate_new_password(pw: str, context=()):
+    """Return (True, None) if pw meets the bar, else (False, error_message).
+    See check_new_password()."""
+    ok, code = check_new_password(pw, context)
+    return (True, None) if ok else (False, PASSWORD_ERRORS[code])
+
+
+def own_company_name():
+    """This request's company name, for a password context -- "" if unknown
+    or still the 'My Company' placeholder every company starts with. Only
+    meaningful where the tenant is already resolved (a signed-in session,
+    a token, a company-named reset link); signup passes the typed name."""
+    try:
+        from utils.helpers import get_company_settings
+        name = (get_company_settings().get("company_name") or "").strip()
+    except Exception:
+        return ""
+    return "" if name.lower() == "my company" else name
 
 
 def verify_and_update_password(table, id_column, id_value, current_pw, new_pw):
@@ -230,7 +296,8 @@ def record_password_change(cursor, table: str, id_value) -> None:
     cursor.execute("DELETE FROM api_tokens WHERE identity=%s", (id_value,))
     cursor.execute("DELETE FROM mobile_bridge_tokens WHERE admin_username=%s", (id_value,))
     log_security_event("auth.password_changed", "Password changed; older sessions and API tokens revoked",
-                       level="INFO", identifier=_mask_identifier(str(id_value)), account_type=table)
+                       level="INFO", identifier=_mask_identifier(str(id_value)), account_type=table,
+                       account_key=_account_key(str(id_value)))
 
 
 def _read_password_version(table: str, id_value, use_cache: bool = False):
@@ -262,6 +329,35 @@ def _read_password_version(table: str, id_value, use_cache: bool = False):
     return row[0].isoformat() if row and row[0] else ""
 
 
+def check_own_password(password) -> bool:
+    """True when `password` is the password this session signed in with: the
+    admin's own for an admin login, the employee's for a role-holder routed
+    into the admin panel (whose admin_users password is a random value they
+    never see -- _ensure_role_admin_account). Read from the credential the
+    session recorded at login (session['_pwv'], stamp_password_version),
+    falling back to the admin login for a session that predates it. For
+    confirming a sensitive change to one's own account."""
+    if not isinstance(password, str) or not password:
+        return False
+    pwv = session.get("_pwv") or []
+    if len(pwv) >= 2 and pwv[0] in _PASSWORD_TABLES and pwv[1]:
+        table, ident = pwv[0], pwv[1]
+    else:
+        table, ident = "admin_users", session.get("admin_username")
+    if not ident:
+        return False
+    from database import get_db_connection
+    db = get_db_connection()
+    cur = db.cursor()
+    try:
+        cur.execute(f"SELECT password FROM {table} WHERE {_PASSWORD_TABLES[table]}=%s", (ident,))  # nosec B608 -- whitelisted literals
+        row = cur.fetchone()
+    finally:
+        cur.close()
+        db.close()
+    return bool(row and row[0] and check_password_hash(row[0], password))
+
+
 def stamp_password_version(table: str, id_value) -> None:
     """Record, at login, which credential this session was established
     with and its current password version. `table` is the table whose
@@ -278,6 +374,10 @@ def refresh_own_password_version(table: str, id_value) -> None:
     pwv = session.get("_pwv")
     if pwv and pwv[0] == table and pwv[1] == id_value:
         stamp_password_version(table, id_value)
+        # New session id and CSRF token for the session that changed the
+        # password; the old id is revoked (security review Section 9).
+        from utils.session_risk import rotate_session_id
+        rotate_session_id(session, str(id_value), "password changed")
 
 
 def _password_changed_since_login() -> bool:
@@ -304,10 +404,7 @@ def _reject_if_password_changed(login_endpoint: str):
                            level="WARNING", identifier=_mask_identifier(
                                str(session.get("admin_username") or session.get("employee_id") or "")))
         session.clear()
-        if _is_ajax_request():
-            return jsonify({"ok": False, "msg": "Session expired. Please log in again.",
-                            "redirect": url_for(login_endpoint)}), 401
-        return redirect(url_for(login_endpoint, locked="1"))
+        return _reject(url_for(login_endpoint, locked="1"), "Session expired. Please log in again.")
     return None
 
 
@@ -345,6 +442,17 @@ def _is_ajax_request() -> bool:
         or request.headers.get("Content-Type", "").startswith("application/json")
         or request.is_json
     )
+
+
+def _reject(login_path: str, msg: str = "Your session has ended. Please sign in again.", status: int = 401):
+    """How a guard turns a request away. A page gets a redirect to
+    `login_path`; an /api/ or background (fetch/AJAX) request gets JSON with
+    that path under "redirect" -- a redirect there is followed by the
+    browser to an HTML page the caller can't parse, and the employee
+    portal's HR Assistant showed that as "Couldn't reach the server"."""
+    if request.path.startswith("/api/") or _is_ajax_request():
+        return jsonify({"ok": False, "msg": msg, "redirect": login_path}), status
+    return redirect(login_path)
 
 
 # Expired-token cleanup used to be a DELETE on EVERY API request -- a write
@@ -422,6 +530,39 @@ def _mask_identifier(identifier: str) -> str:
     return identifier[:2] + "*" * (len(identifier) - 3) + identifier[-1]
 
 
+def _account_key(identifier: str):
+    """A keyed fingerprint of the account a sign-in was for, logged next to the
+    masked name. The masked form is shared ("j***@gmail.com" is every
+    j...@gmail.com), so the SOC's rules grouped different people as one account
+    under attack (utils/detections.py). An HMAC with the app secret tells
+    accounts apart without the name reaching the logs, and can't be reversed by
+    hashing guesses without that secret. None outside an app context."""
+    import hmac
+    if not identifier:
+        return None
+    try:
+        key = current_app.secret_key
+    except RuntimeError:
+        return None
+    if not key:
+        return None
+    key = key.encode() if isinstance(key, str) else key
+    return hmac.new(key, b"login-account:" + identifier.strip().lower().encode(), hashlib.sha256).hexdigest()[:16]
+
+
+def _lockout_key(identifier: str) -> str:
+    """The one name an account's failed sign-ins are counted, checked and
+    cleared under. Emails reach their account whatever their case (a sign-up
+    admin's username is their email, stored lowercase, and a login retries a
+    miss in lowercase), so they're counted lowercase too. /api/login used to
+    check the lock on the email as typed and count the failure under the
+    lowercase one, so a different capital letter on each guess never reached
+    the lock (security review 2026-11-27). Usernames and employee IDs only
+    match exactly, so they stay as typed."""
+    key = (identifier or "").strip()
+    return key.lower() if "@" in key else key
+
+
 def _get_failed_count(identifier: str, attempt_type: str = "admin") -> int:
     """Synchronous read of the current failed-attempt count -- used only to
     decide whether to render the CAPTCHA widget for the *next* attempt.
@@ -429,6 +570,7 @@ def _get_failed_count(identifier: str, attempt_type: str = "admin") -> int:
     enqueues its DB write onto the background writer thread (see its own
     docstring) and may not have landed yet; callers instead compute
     "current + 1" against this value rather than re-querying post-write."""
+    identifier = _lockout_key(identifier)
     try:
         with _db() as (cur, _):
             cur.execute(
@@ -465,16 +607,56 @@ def verify_turnstile(token: str, remote_ip: str) -> bool:
         return False
 
 
+# The login_attempts reads and writes, on a cursor the caller opens: a
+# company's schema for its own sign-ins (below), att_master for the platform
+# console's (blueprints/platform_admin/auth.py). `key` is a _lockout_key().
+
+def _lock_ends(cur, key: str, attempt_type: str):
+    """When this name's lock ends, or None if it isn't locked."""
+    cur.execute("SELECT locked_until FROM login_attempts WHERE identifier=%s AND attempt_type=%s",
+                (key, attempt_type))
+    row = cur.fetchone()
+    return row[0] if row and row[0] and row[0] > datetime.datetime.now() else None
+
+
+def _count_failure(cur, conn, key: str, attempt_type: str):
+    """One more failed sign-in; the _LOGIN_MAX_ATTEMPTS-th locks the name for
+    _LOGIN_LOCKOUT_MINUTES."""
+    cur.execute(
+        "INSERT INTO login_attempts (identifier, attempt_type, failed_count, last_attempt) "
+        "VALUES (%s, %s, 1, NOW()) "
+        "ON CONFLICT (identifier, attempt_type) DO UPDATE SET "
+        "failed_count=login_attempts.failed_count+1, last_attempt=NOW()",
+        (key, attempt_type)
+    )
+    conn.commit()
+    cur.execute("SELECT failed_count FROM login_attempts WHERE identifier=%s AND attempt_type=%s",
+                (key, attempt_type))
+    row = cur.fetchone()
+    if row and row[0] >= _LOGIN_MAX_ATTEMPTS:
+        lockout_until = datetime.datetime.now() + datetime.timedelta(minutes=_LOGIN_LOCKOUT_MINUTES)
+        cur.execute("UPDATE login_attempts SET locked_until=%s WHERE identifier=%s AND attempt_type=%s",
+                    (lockout_until, key, attempt_type))
+        conn.commit()
+        log_security_event(
+            "auth.lockout", "Account locked after repeated failed logins", level="ERROR",
+            identifier=_mask_identifier(key), attempt_type=attempt_type,
+            failed_count=row[0], locked_until=lockout_until.isoformat(),
+        )
+
+
+def _forget_failures(cur, conn, key: str, attempt_type: str):
+    cur.execute("DELETE FROM login_attempts WHERE identifier=%s AND attempt_type=%s", (key, attempt_type))
+    conn.commit()
+
+
 def _check_login_lockout(identifier: str, attempt_type: str = "admin"):
+    identifier = _lockout_key(identifier)
     try:
         with _db() as (cur, _):
-            cur.execute(
-                "SELECT locked_until FROM login_attempts WHERE identifier=%s AND attempt_type=%s",
-                (identifier, attempt_type)
-            )
-            row = cur.fetchone()
-        if row and row[0] and row[0] > datetime.datetime.now():
-            return True, row[0].strftime("%H:%M")
+            until = _lock_ends(cur, identifier, attempt_type)
+        if until:
+            return True, until.strftime("%H:%M")
     except Exception as exc:
         # Fails open (treated as not-locked) -- a lockout check that can't
         # run is exactly the kind of failure that should never be silent.
@@ -499,9 +681,11 @@ def _record_login_failure(identifier: str, attempt_type: str = "admin"):
     unbounded. Acceptable for a defense-in-depth control; would not be
     acceptable for the password check itself, which stays fully synchronous.
     """
+    identifier = _lockout_key(identifier)
     log_security_event(
         "auth.failure", "Failed login attempt", level="WARNING",
         identifier=_mask_identifier(identifier), attempt_type=attempt_type,
+        account_key=_account_key(identifier),
     )
     enqueue_write(_record_login_failure_db, identifier, attempt_type)
 
@@ -511,31 +695,7 @@ def _record_login_failure_db(identifier: str, attempt_type: str = "admin"):
     never on a request thread. Do not call this directly from a route."""
     try:
         with _db() as (cur, conn):
-            cur.execute(
-                "INSERT INTO login_attempts (identifier, attempt_type, failed_count, last_attempt) "
-                "VALUES (%s, %s, 1, NOW()) "
-                "ON CONFLICT (identifier, attempt_type) DO UPDATE SET "
-                "failed_count=login_attempts.failed_count+1, last_attempt=NOW()",
-                (identifier, attempt_type)
-            )
-            conn.commit()
-            cur.execute(
-                "SELECT failed_count FROM login_attempts WHERE identifier=%s AND attempt_type=%s",
-                (identifier, attempt_type)
-            )
-            row = cur.fetchone()
-            if row and row[0] >= _LOGIN_MAX_ATTEMPTS:
-                lockout_until = datetime.datetime.now() + datetime.timedelta(minutes=_LOGIN_LOCKOUT_MINUTES)
-                cur.execute(
-                    "UPDATE login_attempts SET locked_until=%s WHERE identifier=%s AND attempt_type=%s",
-                    (lockout_until, identifier, attempt_type)
-                )
-                conn.commit()
-                log_security_event(
-                    "auth.lockout", "Account locked after repeated failed logins", level="ERROR",
-                    identifier=_mask_identifier(identifier), attempt_type=attempt_type,
-                    failed_count=row[0], locked_until=lockout_until.isoformat(),
-                )
+            _count_failure(cur, conn, identifier, attempt_type)
     except Exception as exc:
         # This DB write is what actually enforces lockout -- a silent
         # failure here means brute-force protection isn't tracking
@@ -554,18 +714,34 @@ def _clear_login_failures(identifier: str, attempt_type: str = "admin"):
     through one FIFO queue with a single consumer thread guarantees this
     clear always executes after every failure recorded before it, with no
     ordering race possible.
+
+    Called exactly where a password has just checked out, so it also tells
+    the SOC (log_password_accepted).
     """
-    enqueue_write(_clear_login_failures_db, identifier, attempt_type)
+    log_password_accepted(identifier, attempt_type)
+    enqueue_write(_clear_login_failures_db, _lockout_key(identifier), attempt_type)
+
+
+def log_password_accepted(identifier: str, attempt_type: str = "admin"):
+    """The counterpart of auth.failure: this account's password was right.
+    With the emailed login code on (MANDATORY_LOGIN_MFA) nothing else was
+    logged at this point, so a password guessed after a run of failures, or
+    one that worked for a credential-stuffing source, was invisible until the
+    code was also beaten. The detection rules password_guessed and
+    stuffing_success (utils/detections.py) match it to the failures through
+    the same account_key."""
+    identifier = _lockout_key(identifier)
+    log_security_event(
+        "auth.password_accepted", "Password accepted", level="INFO",
+        identifier=_mask_identifier(identifier), attempt_type=attempt_type,
+        account_key=_account_key(identifier),
+    )
 
 
 def _clear_login_failures_db(identifier: str, attempt_type: str = "admin"):
     try:
         with _db() as (cur, conn):
-            cur.execute(
-                "DELETE FROM login_attempts WHERE identifier=%s AND attempt_type=%s",
-                (identifier, attempt_type)
-            )
-            conn.commit()
+            _forget_failures(cur, conn, identifier, attempt_type)
     except Exception as exc:
         # Fails safe (stale failure count just stays, doesn't unlock
         # anything it shouldn't) but still worth knowing about.
@@ -586,7 +762,7 @@ def _reject_if_compromised(login_endpoint: str):
                            level="WARNING", identifier=session.get("admin_username")
                            or session.get("employee_id"))
         session.clear()
-        return redirect(url_for(login_endpoint, locked="1"))
+        return _reject(url_for(login_endpoint, locked="1"))
     return None
 
 
@@ -740,7 +916,7 @@ def _reject_if_account_deactivated(table: str, id_column: str, id_value, login_e
             level="WARNING", identifier=id_value,
         )
         session.clear()
-        return redirect(url_for(login_endpoint, locked="1"))
+        return _reject(url_for(login_endpoint, locked="1"))
     return None
 
 
@@ -763,16 +939,7 @@ def admin_required(f):
             _level = "WARNING" if session.get("employee_id") else "INFO"
             log_security_event("access.denied", "Unauthenticated request to admin-only route",
                                level=_level, required="admin")
-            is_ajax = (
-                request.headers.get("X-Requested-With") == "XMLHttpRequest"
-                or request.headers.get("Accept", "").startswith("application/json")
-                or request.headers.get("Content-Type", "").startswith("application/json")
-                or request.is_json
-            )
-            if is_ajax:
-                return jsonify({"ok": False, "msg": "Session expired. Please log in again.",
-                                "redirect": url_for("auth.admin_login")}), 401
-            return redirect(url_for("auth.admin_login"))
+            return _reject(url_for("auth.admin_login"), "Session expired. Please log in again.")
         _prime_guard_state("admin_users", "username", session.get("admin_username"))
         _killed = _reject_if_compromised("auth.admin_login")
         if _killed:
@@ -798,7 +965,8 @@ def employee_required(f):
             session.pop("employee_id", None)
             session.pop("employee_name", None)
             session.pop("employee_role", None)
-            return redirect("/admin")
+            return _reject("/admin", "You're signed in as an admin in this browser. "
+                                     "Sign out and sign in again as the employee to continue.", 409)
         if not session.get("employee_id"):
             log_security_event("access.denied", "Unauthenticated request to employee-only route",
                                level="INFO", required="employee")
@@ -807,7 +975,7 @@ def employee_required(f):
             # unified /login page. The literal "/employee_login" path this
             # used to redirect to 404s (dead route); auth.admin_login is
             # also what url_for(...) resolves to a build error for below.
-            return redirect(url_for("auth.admin_login"))
+            return _reject(url_for("auth.admin_login"))
         _prime_guard_state("employees", "employee_id", session.get("employee_id"))
         _killed = _reject_if_compromised("auth.admin_login")
         if _killed:
@@ -821,7 +989,7 @@ def employee_required(f):
         # Prevent bypassing forced password change by navigating directly to portal
         from flask import request as _req
         if session.get("_fpc") and _req.endpoint not in ("auth.force_change_pin", "force_change_pin"):
-            return redirect("/force_change_pin")
+            return _reject("/force_change_pin", "Please set a new password before continuing.", 403)
         return f(*args, **kwargs)
     wrapper._hrz_auth_guard = "employee"  # read by tests/test_route_auth_guards.py
     return wrapper
@@ -924,7 +1092,14 @@ def role_required(*allowed_roles):
             if _killed:
                 return _killed
             user_role = session.get("admin_role", "admin")
-            if user_role not in allowed_roles and user_role != "superadmin":
+            # A custom role (Settings -> Roles & Access) carries its base type
+            # in admin_base_type; a gate for "hr"/"manager"/"admin" accepts a
+            # custom role on that base type (e.g. "Senior HR" passes an "hr"
+            # gate), while still honouring the exact role_key match and the
+            # superadmin bypass.
+            user_base = session.get("admin_base_type")
+            if (user_role not in allowed_roles and user_base not in allowed_roles
+                    and user_role != "superadmin"):
                 log_security_event("access.denied", "Insufficient role for restricted route",
                                    level="ERROR", required="|".join(allowed_roles),
                                    actual_role=session.get("admin_role"),
@@ -936,7 +1111,19 @@ def role_required(*allowed_roles):
                         weight=25, event_type="access.denied",
                         reason="Repeated insufficient-role access attempts",
                     )
-                return jsonify({"ok": False, "msg": "Insufficient permissions."}), 403
+                is_ajax = (
+                    request.headers.get("X-Requested-With") == "XMLHttpRequest"
+                    or request.headers.get("Accept", "").startswith("application/json")
+                    or request.is_json
+                )
+                if is_ajax:
+                    return jsonify({"ok": False, "msg": "Insufficient permissions."}), 403
+                # A normal page navigation: send them to their own dashboard with a
+                # friendly notice rather than dumping raw JSON in the browser.
+                from flask import flash as _flash
+                from utils.helpers import tpath as _tpath
+                _flash("You don't have access to that section.", "error")
+                return redirect(_tpath("/admin"))
             _killed = _reject_if_billing_locked()
             if _killed:
                 return _killed
@@ -946,17 +1133,57 @@ def role_required(*allowed_roles):
     return decorator
 
 
+def require_access(module, action="view"):
+    """Gate an admin-side route by the logged-in role's configured access to a
+    feature `module` (Settings -> Roles & Access), at `action` level 'view' or
+    'edit'. Layer it UNDER admin_required/role_required (which establish the
+    admin session); this only adds the per-module check. The base admin role
+    and superadmin always pass -- see utils.helpers.rbac.can_access()."""
+    def decorator(f):
+        @wraps(f)
+        def wrapper(*args, **kwargs):
+            if not session.get("admin_logged_in"):
+                return redirect(url_for("auth.admin_login"))
+            from utils.helpers.rbac import can_access  # lazy: avoids import cycle
+            if not can_access(module, action):
+                log_security_event("access.denied", "Insufficient module access for route",
+                                   level="ERROR", required="%s:%s" % (module, action),
+                                   actual_role=session.get("admin_role"),
+                                   identifier=session.get("admin_username"))
+                is_ajax = (
+                    request.headers.get("X-Requested-With") == "XMLHttpRequest"
+                    or request.headers.get("Accept", "").startswith("application/json")
+                    or request.is_json
+                )
+                if is_ajax:
+                    return jsonify({"ok": False, "msg": "Insufficient permissions."}), 403
+                # A normal page request: send them back to their dashboard with a
+                # friendly notice instead of raw JSON (the menu already hides what
+                # they can't use; this only triggers on a typed/stale URL).
+                from flask import flash as _flash
+                from utils.helpers import tpath as _tpath
+                _flash("You don't have access to that section.", "error")
+                return redirect(_tpath("/admin"))
+            return f(*args, **kwargs)
+        wrapper._hrz_auth_guard = "module"
+        return wrapper
+    return decorator
+
+
 # ── API Bearer token guards ───────────────────────────────────────────────────
 # A token minted before the account's last password change/reset is dead,
 # even if its row somehow survived the DELETE in record_password_change().
 # Expects api_tokens aliased `t`. Checks both account tables because an
 # HR/manager employee's admin-panel identity shares its id with the
-# employees row whose password it actually logs in with.
+# employees row whose password it actually logs in with. So is a token
+# minted before the platform-wide "sign out everyone" cut-off
+# (utils/session_cutoff.py).
 _TOKEN_NOT_STALE_SQL = (
     "NOT EXISTS (SELECT 1 FROM admin_users pa WHERE pa.username=t.identity "
     "AND pa.password_changed_at > t.created_at) "
     "AND NOT EXISTS (SELECT 1 FROM employees pe WHERE pe.employee_id=t.identity "
-    "AND pe.password_changed_at > t.created_at)"
+    "AND pe.password_changed_at > t.created_at) "
+    f"AND NOT {issued_before_cutoff_sql('t.created_at')}"  # nosec B608 -- fixed column name
 )
 
 
@@ -1045,6 +1272,54 @@ def api_role_required(*allowed_roles):
     return decorator
 
 
+def api_require_access(module, action="view"):
+    """require_access's counterpart for Bearer-token admin API routes: the
+    token owner's role must have ``module`` at ``action`` level in Settings ->
+    Roles & Access. Sits UNDER @api_required (which sets g.api_user).
+
+    Security review 2026-11-20: the API twins of the web routes checked only
+    that the token was valid, so any custom role's token (e.g. one with only
+    announcements access) could add employees, approve leave or read pay."""
+    def decorator(f):
+        @wraps(f)
+        def wrapper(*args, **kwargs):
+            from utils.helpers import admin_actor
+            from utils.helpers.rbac import can_access
+            username, role = admin_actor()
+            if not role or not can_access(module, action, role=role):
+                log_security_event("access.denied", "API token's role lacks module access",
+                                   level="ERROR", required="%s:%s" % (module, action),
+                                   actual_role=role, identifier=username)
+                return jsonify({"ok": False, "msg": "Insufficient permissions."}), 403
+            return f(*args, **kwargs)
+        wrapper._hrz_auth_guard = "admin_api_module"  # read by tests/test_route_auth_guards.py
+        return wrapper
+    return decorator
+
+
+def _owner_token_as_own_employee(cursor, token_hash):
+    """The owner admin's Bearer token standing in for its own employee
+    profile (utils/own_profile.py), which is how the app's "Me" tab checks
+    in without a second login. Makes api_required's checks on the admin
+    token (unexpired, not stale, account active); only the owner role maps,
+    and only to an active linked employee. Returns (employee_id,
+    employment_ended) like employee_api_required's own query, or None."""
+    from utils.own_profile import OWNER_ROLE, linked_employee_id
+    cursor.execute(
+        "SELECT t.identity FROM api_tokens t JOIN admin_users u ON u.username = t.identity "
+        "WHERE t.token=%s AND t.token_type='admin' AND t.expires_at > NOW() "
+        "AND COALESCE(u.is_active, 1) = 1 AND COALESCE(u.role, 'admin') = %s "
+        f"AND {_TOKEN_NOT_STALE_SQL}",  # nosec B608 -- fixed module constant
+        (token_hash, OWNER_ROLE)
+    )
+    row = cursor.fetchone()
+    emp_id = linked_employee_id(cursor, row[0]) if row else None
+    if not emp_id:
+        return None
+    cursor.execute(f"SELECT {_employment_ended_sql('%s')}", (emp_id, access_cutoff_date()))  # nosec B608
+    return emp_id, cursor.fetchone()[0]
+
+
 def employee_api_required(f):
     @wraps(f)
     def wrapper(*args, **kwargs):
@@ -1063,6 +1338,8 @@ def employee_api_required(f):
                 (access_cutoff_date(), token_hash)
             )
             row = cursor.fetchone()
+            if not row:
+                row = _owner_token_as_own_employee(cursor, token_hash)
         if not row:
             log_security_event("access.denied", "API request with invalid or expired employee token",
                                level="WARNING", required="employee_api")
@@ -1079,78 +1356,113 @@ def employee_api_required(f):
     return wrapper
 
 
-def resolve_admin_identity():
-    """Session (web) or Bearer admin token (mobile) -- for routes usable
-    from both without a route-level decorator, since admin_required
-    redirects to a login page rather than returning JSON, which breaks a
-    Bearer-token mobile client. Returns the admin username, or None if
-    neither proves a logged-in, active admin. Used by blueprints/ai_hrms.py
-    and blueprints/email_blast.py.
+_BEARER_TOKEN_TYPES = ("admin", "employee")
 
-    Mirrors admin_required's compromised-session check (a session flagged
-    mid-lifetime by utils/session_risk.py must not keep working just
-    because this helper skips the decorator) -- but only checks, doesn't
-    clear()/redirect like the decorator does, since callers here are JSON
-    sub-actions, not full page loads.
+
+def _live_bearer_identity(token_types):
+    """(identity, token_type) for the request's Bearer token if it is live,
+    else None.
+
+    Live means what api_required/employee_api_required check on every
+    request: the token exists with one of ``token_types``, is unexpired, was
+    issued after the account's last password change, the account is still
+    active (is_active, a missing account row counting as active exactly like
+    api_required's LEFT JOIN), and the person's employment has not ended.
+    The is_active part dates from security audit P2: before it, a
+    deactivated admin's unexpired token still passed.
     """
-    if session.get("admin_logged_in"):
-        sid = session.get("_sid")
-        if sid and is_session_compromised(sid):
-            return None
-        if _password_changed_since_login():
-            return None
-        return session.get("admin_username", "admin")
+    token_types = tuple(t for t in token_types if t in _BEARER_TOKEN_TYPES)
     auth = request.headers.get("Authorization", "")
-    if not auth.startswith("Bearer "):
+    if not token_types or not auth.startswith("Bearer "):
         return None
     token_hash = _hash_token(auth[7:])
+    type_placeholders = ",".join(["%s"] * len(token_types))
     with _db() as (cursor, _conn):
         cursor.execute(
-            f"""
-            SELECT t.identity, COALESCE(u.is_active, 1), {_employment_ended_sql('t.identity')}
-            FROM api_tokens t
-            LEFT JOIN admin_users u ON u.username = t.identity
-            WHERE t.token=%s AND t.token_type='admin' AND t.expires_at > NOW()
-              AND {_TOKEN_NOT_STALE_SQL}
-            """,  # nosec B608 -- fixed module constants
-            (access_cutoff_date(), token_hash)
-        )
-        row = cursor.fetchone()
-    if not row or not row[1] or row[2]:
-        return None
-    return row[0]
-
-
-def resolve_bearer_identity_any():
-    """Bearer-token identity for routes usable by EITHER an employee or an
-    admin token, with no session fallback -- for API endpoints that accept
-    both personas and have no session cookie to fall back to at all (mobile
-    clients). Looks the token up against api_tokens for either token_type,
-    unlike resolve_admin_identity() above which is admin-only and also
-    checks the session first.
-
-    Returns the identity string, or None if the header is missing/
-    malformed or the token doesn't match a live, non-expired row. Does NOT
-    check an admin_users.is_active flag the way resolve_admin_identity()
-    does -- callers needing that guarantee for the admin case should use
-    resolve_admin_identity() instead; this is for routes where "any
-    unexpired token for either persona" is the actual requirement.
-    Extracted from blueprints/ai_hrms.py's _resolve_bearer_identity(),
-    which needed the same lookup and now delegates here.
-    """
-    auth = request.headers.get("Authorization", "")
-    if not auth.startswith("Bearer "):
-        return None
-    token_hash = _hash_token(auth[7:])
-    with _db() as (cursor, _conn):
-        cursor.execute(
-            "SELECT t.identity FROM api_tokens t WHERE t.token=%s AND t.token_type IN ('employee','admin') "
+            "SELECT t.identity, t.token_type FROM api_tokens t "
+            "LEFT JOIN admin_users u ON t.token_type='admin' AND u.username=t.identity "
+            "LEFT JOIN employees e ON t.token_type='employee' AND e.employee_id=t.identity "
+            f"WHERE t.token=%s AND t.token_type IN ({type_placeholders}) "
             f"AND t.expires_at > NOW() AND {_TOKEN_NOT_STALE_SQL} "
-            f"AND NOT {_employment_ended_sql('t.identity')}",  # nosec B608 -- fixed module constants
-            (token_hash, access_cutoff_date())
+            "AND COALESCE(CASE WHEN t.token_type='admin' THEN u.is_active ELSE e.is_active END, 1) = 1 "
+            f"AND NOT {_employment_ended_sql('t.identity')}",  # nosec B608 -- fixed module constants and %s placeholders only
+            (token_hash, *token_types, access_cutoff_date())
         )
         row = cursor.fetchone()
-    return row[0] if row else None
+    return (row[0], row[1]) if row else None
+
+
+def session_or_bearer_required(session_kinds=("admin", "employee"), token_types=("admin", "employee"),
+                               msg="Unauthorized"):
+    """The one guard for JSON routes that both the website (session cookie)
+    and the mobile app (Bearer token) call.
+
+    Security audit P2 (2026-11-20). These routes used to check auth inline,
+    each in its own way, and the inline checks drifted: /api/breaks accepted
+    any open session without the per-request account checks, so a session
+    the kill switch had flagged, or whose account had been deactivated,
+    kept working there.
+
+    A session counts only if it is one of ``session_kinds`` ("admin" for an
+    admin-side session, "employee" for an employee session) and passes
+    session_account_ok(): not flagged by the kill switch, account still
+    active, password unchanged since login. Otherwise a Bearer token of one
+    of ``token_types`` must be live (_live_bearer_identity). Anything else
+    gets a JSON 401 with ``msg``.
+
+    On success the route can read
+      g.auth_identity  employee_id or admin username,
+      g.auth_kind      "admin" or "employee",
+      g.auth_via       "session" or "bearer".
+    For an admin-side session that also carries an employee_id (an HR
+    employee using the admin panel), the admin side wins when "admin" is
+    allowed, as the routes' inline checks did.
+    """
+    session_kinds = tuple(session_kinds)
+    token_types = tuple(token_types)
+
+    def decorator(f):
+        @wraps(f)
+        def wrapper(*args, **kwargs):
+            identity = kind = via = None
+            is_admin = bool(session.get("admin_logged_in"))
+            session_emp = session.get("employee_id")
+            if is_admin and "admin" in session_kinds:
+                candidate = ("admin", session.get("admin_username") or "admin")
+            elif session_emp and "employee" in session_kinds:
+                candidate = ("employee", session_emp)
+            else:
+                candidate = None
+            if candidate:
+                if session_account_ok():
+                    kind, identity = candidate
+                    via = "session"
+                else:
+                    log_security_event(
+                        "access.denied", "Session refused: flagged, deactivated or password changed since login",
+                        level="WARNING", identifier=candidate[1], required="session_or_bearer")
+            if identity is None:
+                hit = _live_bearer_identity(token_types)
+                if hit:
+                    identity, kind = hit
+                    via = "bearer"
+            if identity is None:
+                log_security_event("access.denied", "Request without a valid session or Bearer token",
+                                   level="INFO", required="session_or_bearer")
+                return jsonify({"ok": False, "msg": msg}), 401
+            _flask_g.auth_identity = identity
+            _flask_g.auth_kind = kind
+            _flask_g.auth_via = via
+            if via == "bearer" and kind == "admin":
+                # Same as api_required, so the role/team-scope helpers
+                # (utils.helpers.admin_actor) see the token's owner.
+                _flask_g.api_user = identity
+            elif via == "bearer":
+                _flask_g.api_emp_id = identity
+            return f(*args, **kwargs)
+        wrapper._hrz_auth_guard = "session_or_bearer"  # read by tests/test_route_auth_guards.py
+        return wrapper
+    return decorator
 
 
 # ── Email Settings 2FA step-up gate ───────────────────────────────────────────
@@ -1228,16 +1540,15 @@ def require_payout_2fa(f):
 # admin session carries.
 HR_ROLE = "hr"
 
-# Manager accounts have no standalone creation UI at all (unlike HR's
-# /hr_accounts) -- the only way one comes to exist is auto-provisioning an
-# employee whose own employees.role is exactly "Manager", mirroring HR's
-# own _ensure_hr_admin_account/_finish_employee_login pattern in
-# blueprints/auth.py. Scope is intentionally narrower than HR: just the
-# company-wide leave/resignation/overtime approval queues (see
-# blueprints/leave.py's _LEAVE_APPROVER_ROLES) -- no employees, payroll,
-# performance, onboarding, or tickets (blueprints/tickets.py explicitly
-# excludes 'manager' -- no per-team ownership concept exists to scope
-# those down to). Enforced web-side by app.py's _restrict_manager_role.
+# Manager accounts have no standalone creation UI (unlike HR's /hr_accounts):
+# one comes to exist only by assigning an employee a manager-based role in
+# Settings -> Roles & Access (blueprints/auth.py's _finish_employee_login;
+# utils/helpers/rbac.py's assign_employee_role). What a manager can reach is
+# that role's Roles & Access grid -- the built-in 'manager' role is seeded by
+# migrations/column_migrations.py's ensure_legacy_role -- limited to their own
+# team (utils/helpers/scoping.py), and enforced per route by @require_access /
+# @api_require_access through rbac.can_access(). There is no separate
+# manager-only hook.
 MANAGER_ROLE = "manager"
 
 

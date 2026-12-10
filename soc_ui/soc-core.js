@@ -65,12 +65,16 @@
     posture: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
     logs: 'M4 5h16v14H4zM8 10l3 2-3 2M13 14h4',
     admin: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0',
+    traffic: 'M3 12h4l3 7 4-14 3 7h4',
+    health: 'M3 5h18v10H3zM8 21h8M12 15v6M7 10h2l1.5-3 2 6 1.5-3h3',
+    responsetimes: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2',
     // stat-tile icons
     error: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9 9l6 6M15 9l-6 6',
     lock: 'M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4',
     target: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM12 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2z',
     globe: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18',
-    ban: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM5.6 5.6l12.8 12.8'
+    ban: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM5.6 5.6l12.8 12.8',
+    watch: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z'
   };
   function icon(name) {
     var s = document.createElementNS(SVG, 'svg');
@@ -91,12 +95,35 @@
       while (x >= 1024 && i < u.length - 1) { x /= 1024; i++; }
       return (i ? x.toFixed(1) : x) + ' ' + u[i];
     },
-    time: function (s) { return s ? String(s).replace('T', ' ').slice(0, 19) : '–'; },
-    ago: function (s) {
-      if (!s) return '';
+    // Timestamps arrive as the database's own wall clock with no zone (UTC on
+    // the live server). SOC.skew is the gap between that clock and this
+    // browser (set from /pulse), so subtracting it gives the real moment,
+    // which is then shown in the viewer's own time zone.
+    instant: function (s) {
+      if (!s) return NaN;
       var t = Date.parse(String(s).replace(' ', 'T').slice(0, 19) + 'Z');
+      return isNaN(t) ? NaN : t - SOC.skew;
+    },
+    time: function (s) {
+      if (!s) return '–';
+      var t = fmt.instant(s);
+      if (isNaN(t)) return String(s).replace('T', ' ').slice(0, 19);
+      var d = new Date(t), p = function (n) { return (n < 10 ? '0' : '') + n; };
+      return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+    },
+    // Hover text for a time: the same local time, to the second, with the zone it
+    // is in -- never the server's raw clock, which disagreed with the cell.
+    full: function (s) {
+      var t = fmt.time(s);
+      return t === '–' || isNaN(fmt.instant(s)) ? t : t + (fmt.zone ? ' ' + fmt.zone : '');
+    },
+    zone: (function () {
+      try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { return ''; }
+    }()),
+    ago: function (s) {
+      var t = fmt.instant(s);
       if (isNaN(t)) return '';
-      var d = Math.max(0, (Date.now() + SOC.skew - t) / 1000);
+      var d = Math.max(0, (Date.now() - t) / 1000);
       if (d < 60) return Math.floor(d) + 's ago';
       if (d < 3600) return Math.floor(d / 60) + 'm ago';
       if (d < 86400) return Math.floor(d / 3600) + 'h ago';
@@ -115,25 +142,35 @@
     return parts.length ? '?' + parts.join('&') : '';
   }
   function csrf() { var m = document.querySelector('meta[name="csrf-token"]'); return m ? m.content : ''; }
-  function request(method, url, payload, poll) {
+  // poll: a background refresh, which must not count as activity for the idle
+  // sign-out (X-SOC-Poll). shell: data for the page frame (pulse, badges, places,
+  // the session check), not for the view on screen -- its success must not make a
+  // view whose own refresh keeps failing look up to date.
+  function request(method, url, payload, poll, shell) {
     var init = { method: method, credentials: 'same-origin', headers: { 'Accept': 'application/json' } };
     if (payload instanceof FormData) init.body = payload;
     else if (payload !== undefined) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(payload); }
     if (method !== 'GET') init.headers['X-CSRF-Token'] = csrf();
     if (poll) init.headers['X-SOC-Poll'] = '1';
+    var view = current, track = method === 'GET' && !shell;
     return fetch(url, init).then(function (res) {
-      if (res.status === 401) { window.location.href = '/soc/login'; throw new Error('Signed out'); }
+      if (res.status === 401) { window.location.href = '/socperson/login'; var out = new Error('Signed out'); out.signedOut = true; throw out; }
       var json = (res.headers.get('content-type') || '').indexOf('json') >= 0;
       return (json ? res.json() : Promise.resolve(null)).then(function (data) {
         if (!res.ok || (data && data.ok === false)) {
           var e = new Error((data && data.msg) || ('Request failed (' + res.status + ')')); e.status = res.status; throw e;
         }
+        if (method === 'GET') SOC.lastSync = Date.now();
+        if (track) markView(view, url, true);
         return data;
       });
+    }).catch(function (err) {
+      if (track && !err.signedOut) markView(view, url, false);
+      throw err;
     });
   }
   SOC.api = {
-    get: function (u, q, poll) { return request('GET', u + qs(q), undefined, poll); },
+    get: function (u, q, poll, shell) { return request('GET', u + qs(q), undefined, poll, shell); },
     post: function (u, b) { return request('POST', u, b === undefined ? {} : b); },
     form: function (u, fd) { return request('POST', u, fd); },
     qs: qs
@@ -150,56 +187,72 @@
         href: 'https://attack.mitre.org/techniques/' + id.replace('.', '/') + '/' }, id);
     });
   };
-  // An IP link plus its location line. The location is filled in by geoScan()
-  // below, which batches every IP on screen into one server-side lookup.
-  SOC.ipLink = function (ip, opts) {
-    if (!ip) return h('span', { class: 'muted' }, '–');
-    var a = h('a', { class: 'mono', href: '#/entity?ip=' + encodeURIComponent(ip), title: 'Look up ' + ip }, ip);
-    if (opts && opts.geo === false) return a;
-    return h('span', { class: 'iploc' }, a, h('span', { class: 'geo', 'data-ip': ip }));
+  /* ---------- IP locations ----------
+   * Approximate, from the GeoIP files on the server (utils/ip_geo.py): no address
+   * is sent to an outside service. SOC.ipPlace() returns an empty span at once;
+   * the addresses of everything rendered in the same pass go out in one
+   * /socperson/api/geo request, and each answer is kept for the session. */
+  var geo = { known: new Map(), waiting: new Map(), queue: new Set(), timer: null, off: false };
+  var GEO_SCOPE = { loopback: 'this server', 'link-local': 'link-local', private: 'private network',
+    shared: 'carrier NAT', multicast: 'multicast', reserved: 'reserved range' };
+  SOC.geoText = function (g) {
+    if (!g) return '';
+    if (g.scope !== 'public') return GEO_SCOPE[g.scope] || '';
+    return [g.city, g.country_code || g.country].filter(Boolean).join(', ') || g.org || 'location unknown';
   };
-
-  /* ---------- IP location (server-side lookup, cached) ---------- */
-  var geoCache = {}, geoPending = {}, geoTimer = null;
-  SOC.geoPrime = function (map) { Object.keys(map || {}).forEach(function (ip) { if (map[ip]) geoCache[ip] = map[ip]; }); };
-  SOC.geoLabel = function (g) {
-    if (!g) return null;
-    if (g.scope === 'private') return h('span', { class: 'muted', title: g.note || '' }, 'private / proxy address');
-    if (g.scope !== 'public') return null;
-    var bits = [h('span', null, g.location || g.country || 'Unknown location')];
-    if (g.anonymizer) bits.push(SOC.chip(g.anonymizer, 'bad'));
-    else if (g.datacenter) bits.push(SOC.chip('Hosting', 'warn'));
-    return h('span', { title: [g.connection_type, g.provider || g.organisation, g.asn, g.hostname].filter(Boolean).join(' · ') }, bits);
+  SOC.geoTitle = function (g) {
+    if (!g || g.scope !== 'public') return '';
+    var lines = [[g.city, g.region, g.country].filter(Boolean).join(', ') || 'Location unknown'];
+    if (g.asn || g.org) lines.push('Network: ' + [g.asn ? 'AS' + g.asn : '', g.org || ''].filter(Boolean).join(' '));
+    lines.push('Approximate: from the GeoIP database on the server');
+    return lines.join('\n');
   };
-  function geoRender(el, g) {
-    el.setAttribute('data-done', '1');
-    el.textContent = '';
-    var lbl = SOC.geoLabel(g);
-    if (lbl) el.appendChild(lbl); else if (g && g.note) el.title = g.note;
+  function geoFill(el, g) {
+    var text = SOC.geoText(g);
+    el.textContent = text;
+    el.title = SOC.geoTitle(g);
+    el.hidden = !text;
   }
-  function geoScan() {
-    geoTimer = null;
-    var want = [];
-    Array.prototype.forEach.call(document.querySelectorAll('.geo[data-ip]:not([data-done])'), function (el) {
-      var ip = el.getAttribute('data-ip');
-      if (geoCache[ip]) geoRender(el, geoCache[ip]);
-      else if (!geoPending[ip] && want.indexOf(ip) < 0) want.push(ip);
-    });
-    for (var i = 0; i < want.length; i += 50) {
-      (function (chunk) {
-        chunk.forEach(function (ip) { geoPending[ip] = 1; });
-        SOC.api.get('/soc/api/geo', { ips: chunk.join(',') }, true).then(function (d) {
-          chunk.forEach(function (ip) { geoCache[ip] = (d.geo && d.geo[ip]) || { scope: 'unavailable' }; });
-        }).catch(function () {
-          chunk.forEach(function (ip) { geoCache[ip] = { scope: 'unavailable' }; });
-        }).then(function () { chunk.forEach(function (ip) { delete geoPending[ip]; }); geoSoon(); });
-      })(want.slice(i, i + 50));
+  function geoFlush() {
+    geo.timer = null;
+    var ips = Array.from(geo.queue);
+    geo.queue.clear();
+    for (var i = 0; i < ips.length; i += 50) send(ips.slice(i, i + 50));
+    function send(chunk) {
+      var settle = function (results) {
+        chunk.forEach(function (ip) {
+          var g = (results && results[ip]) || null;
+          geo.known.set(ip, g);
+          (geo.waiting.get(ip) || []).forEach(function (el) { geoFill(el, g); });
+          geo.waiting.delete(ip);
+        });
+      };
+      // Sent as a poll: filling in locations is not the analyst doing something.
+      SOC.api.get('/socperson/api/geo', { ips: chunk.join(',') }, true, true).then(function (d) {
+        if (!d.available) geo.off = true;
+        settle(d.results);
+      }, function () {
+        // Leave these blank and unremembered: the next render asks again.
+        chunk.forEach(function (ip) { geo.waiting.delete(ip); });
+      });
     }
   }
-  function geoSoon() { if (!geoTimer) geoTimer = setTimeout(geoScan, 120); }
-  // Retry addresses that could not be resolved last time (quota, per-request cap).
-  function geoForgetUnavailable() { Object.keys(geoCache).forEach(function (ip) { if (geoCache[ip].scope === 'unavailable') delete geoCache[ip]; }); }
-  if (window.MutationObserver) new MutationObserver(geoSoon).observe(document.body, { childList: true, subtree: true });
+  SOC.ipPlace = function (ip) {
+    if (!ip || geo.off) return null;
+    var el = h('span', { class: 'geo' });
+    el.hidden = true;
+    if (geo.known.has(ip)) { geoFill(el, geo.known.get(ip)); return el; }
+    if (geo.known.size > 5000) geo.known.clear();
+    if (!geo.waiting.has(ip)) { geo.waiting.set(ip, []); geo.queue.add(ip); }
+    geo.waiting.get(ip).push(el);
+    if (!geo.timer) geo.timer = setTimeout(geoFlush, 0);
+    return el;
+  };
+  SOC.ipLink = function (ip) {
+    if (!ip) return h('span', { class: 'muted' }, '–');
+    return h('span', { class: 'ip' }, h('a', { class: 'mono', href: '#/entity?ip=' + encodeURIComponent(ip), title: 'Look up ' + ip }, ip),
+      SOC.ipPlace(ip));
+  };
   SOC.idLink = function (id) {
     return id && id !== 'None' ? h('a', { href: '#/entity?identifier=' + encodeURIComponent(id), title: 'Look up ' + id }, id) : h('span', { class: 'muted' }, '–');
   };
@@ -312,20 +365,27 @@
   }
   SOC.confirm = function (msg, opts) { return dialog(msg, Object.assign({ danger: true }, opts || {})); };
   SOC.prompt = function (msg, opts) { return dialog(msg, Object.assign({ input: true }, opts || {})); };
-  var drawerEl = document.getElementById('drawer'), scrim = document.getElementById('scrim'), lastFocus = null;
+  // `shown` moves on with every open and close. A drawer that fills in after a
+  // request (an event, a case) keeps what open() returned and checks showing()
+  // before filling, so a reply that arrives after the drawer was closed,
+  // replaced, or left (route() closes it) can't reopen it over another view.
+  var drawerEl = document.getElementById('drawer'), scrim = document.getElementById('scrim'), lastFocus = null, shown = 0;
   SOC.drawer = {
     open: function (title, node) {
-      lastFocus = document.activeElement;
+      if (drawerEl.hidden) lastFocus = document.activeElement;   // not the drawer's own Close when it refills
       document.getElementById('drawerTitle').textContent = title;
       var b = document.getElementById('drawerBody'); b.textContent = ''; b.appendChild(node);
       drawerEl.hidden = false; scrim.hidden = false;
       document.getElementById('drawerClose').focus();
+      return ++shown;
     },
     close: function () {
+      shown++;
       drawerEl.hidden = true; scrim.hidden = true;
       if (lastFocus && lastFocus.focus) lastFocus.focus();
     },
-    isOpen: function () { return !drawerEl.hidden; }
+    isOpen: function () { return !drawerEl.hidden; },
+    showing: function (token) { return token === shown && !drawerEl.hidden; }
   };
   document.getElementById('drawerClose').addEventListener('click', SOC.drawer.close);
   scrim.addEventListener('click', SOC.drawer.close);
@@ -350,14 +410,50 @@
     window.Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
     config.options = config.options || {};
     config.options.maintainAspectRatio = false;
+    // A view that redraws itself (Overview every 15 s, a wall screen all day) left
+    // every earlier chart alive until the next navigation. Every view attaches its
+    // canvas before drawing on it, so a chart whose canvas has left the page is
+    // one an earlier redraw replaced.
+    SOC.charts = SOC.charts.filter(function (old) {
+      if (old.canvas && old.canvas.isConnected) return true;
+      try { old.destroy(); } catch (e) { /* already gone */ }
+      return false;
+    });
     var c = new window.Chart(canvas, config);
     SOC.charts.push(c);
     return c;
+  };
+  // Wraps a view's redraw so a slow one is never overlapped: a refresh asked for
+  // while one is running waits for it, then runs once. Overlapping requests each
+  // held a worker and a database connection, and an older answer that finished
+  // last painted over a newer one.
+  SOC.serial = function (fn) {
+    var running = false, again = false;
+    function run() {
+      if (running) { again = true; return; }
+      running = true; again = false;
+      Promise.resolve().then(fn).catch(function () { /* shown by the live tag */ }).then(function () {
+        running = false;
+        if (again) run();
+      });
+    }
+    return run;
   };
   function destroyCharts() { SOC.charts.forEach(function (c) { try { c.destroy(); } catch (e) { /* already gone */ } }); SOC.charts = []; }
 
   /* ---------- router ---------- */
   var current = null, viewRoot = document.getElementById('view');
+  var liveSubs = { events: [], pulse: [] };
+  // The view on screen: when its own data last loaded, and which of its requests
+  // failed last time. The live tag reads this, not the pulse, so a view whose
+  // refresh keeps failing is never labelled live.
+  var viewHealth = { ok: 0, failing: {} };
+  function markView(view, url, ok) {
+    if (view !== current || !view) return;     // a late answer for a view already left
+    var key = url.split('?')[0];
+    if (ok) { viewHealth.ok = Date.now(); delete viewHealth.failing[key]; }
+    else viewHealth.failing[key] = true;
+  }
   function parseHash() {
     var raw = (location.hash || '#/overview').replace(/^#\/?/, '');
     var parts = raw.split('?'), params = {};
@@ -368,14 +464,21 @@
     });
     return { name: parts[0] || 'overview', params: params };
   }
-  SOC.go = function (name, params) { location.hash = '#/' + name + SOC.api.qs(params); };
-  function clearTimers() { SOC.timers.forEach(clearInterval); SOC.timers = []; }
+  SOC.go = function (name, params) {
+    var hash = '#/' + name + SOC.api.qs(params);
+    // Setting the address it already has fires no hashchange, so Filter / Look up
+    // pressed again with the same values, or the tab you are on, used to do nothing.
+    if (location.hash === hash) route();
+    else location.hash = hash;
+  };
+  function clearTimers() { SOC.timers.forEach(clearInterval); SOC.timers = []; liveSubs = { events: [], pulse: [] }; }
   function route() {
     var r = parseHash(), view = SOC.views[r.name];
     if (!view || !SOC.can(view.min || 'viewer')) { SOC.go('overview'); return; }
-    clearTimers(); destroyCharts(); geoForgetUnavailable();
-    if (SOC.drawer.isOpen()) SOC.drawer.close();
-    current = { view: view, params: r.params };
+    clearTimers(); destroyCharts();
+    // Leaving a view closes its drawer. The first render waits for the pulse, and
+    // Passkeys (side bar) works before it, so that one leaves an open drawer be.
+    if (current && SOC.drawer.isOpen()) SOC.drawer.close();
     document.getElementById('title').textContent = view.title || view.label;
     document.title = (view.title || view.label) + ' · SOC';
     Array.prototype.forEach.call(document.querySelectorAll('#nav a'), function (a) {
@@ -383,20 +486,36 @@
     });
     document.getElementById('side').classList.remove('open');
     document.getElementById('menuBtn').setAttribute('aria-expanded', 'false');
-    viewRoot.textContent = ''; viewRoot.appendChild(SOC.skeleton());
+    // Each navigation renders into its own box. A view that is still awaiting its
+    // data when you move on (e.g. Overview right after sign-in, then a quick click
+    // to Events) used to finish later and paint itself over the new view, and hook
+    // its polls and live-feed handlers onto it. Now its late writes land in a
+    // detached box nobody sees, and its timers/subscriptions are refused.
+    var me = current = { view: view, params: r.params };
+    viewHealth = { ok: 0, failing: {} };
+    var alive = function () { return current === me; };
+    var root = document.createElement('div');
+    root.appendChild(SOC.skeleton());
+    viewRoot.textContent = ''; viewRoot.appendChild(root);
     var ctl = {
       params: r.params,
+      alive: alive,
       poll: function (fn, ms) {
-        SOC.timers.push(setInterval(function () { if (!document.hidden) fn(); }, ms));
-      }
+        if (!alive()) return;
+        SOC.timers.push(setInterval(function () { if (!document.hidden && alive()) fn(); }, ms));
+      },
+      // Live feed: fn(events) when new security events arrive, fn(pulse) every few seconds.
+      onEvents: function (fn) { if (alive()) liveSubs.events.push(fn); },
+      onPulse: function (fn) { if (alive()) liveSubs.pulse.push(fn); }
     };
-    Promise.resolve().then(function () { return view.render(viewRoot, ctl); }).then(function () {
-      viewRoot.focus({ preventScroll: true });
+    Promise.resolve().then(function () { return view.render(root, ctl); }).then(function () {
+      if (alive()) viewRoot.focus({ preventScroll: true });
     }).catch(function (err) {
-      viewRoot.textContent = '';
+      if (!alive()) return;
+      root.textContent = '';
       var retry = h('button', { class: 'btn small', type: 'button' }, 'Retry');
       retry.addEventListener('click', route);
-      viewRoot.appendChild(SOC.callout([(err && err.message) || 'Something went wrong. ', ' ', retry], 'bad'));
+      root.appendChild(SOC.callout([(err && err.message) || 'Something went wrong. ', ' ', retry], 'bad'));
     });
   }
   SOC.reload = route;
@@ -404,10 +523,10 @@
 
   /* ---------- shell ---------- */
   var GROUPS = [
-    ['Monitor', ['overview', 'alerts', 'events']],
+    ['Monitor', ['overview', 'alerts', 'events', 'traffic', 'health', 'firewall']],
     ['Investigate', ['entity', 'analysis', 'logs', 'cases']],
-    ['Respond', ['banreview', 'response']],
-    ['Assess', ['tenants', 'fraud', 'detections', 'integrity', 'posture']],
+    ['Respond', ['banreview', 'response', 'watchlist']],
+    ['Assess', ['responsetimes', 'tenants', 'fraud', 'detections', 'integrity', 'posture']],
     ['Administer', ['admin']]
   ];
   function buildNav() {
@@ -434,12 +553,106 @@
     t.title = p.threat.reasons.join('. ');
     var ts = Date.parse(String(p.now).replace(' ', 'T').slice(0, 19) + 'Z');
     if (!isNaN(ts)) SOC.skew = ts - Date.now();
-    setBadge('alerts', p.alerts_24h); setBadge('cases', p.open_cases);
+    setBadge('alerts', p.alerts_new != null ? p.alerts_new : p.alerts_24h); setBadge('cases', p.open_cases);
+    applyEngine(p.engine);
+    applyOverdue(p.overdue);
+    applyCertin(p.certin);
     SOC.pulse = p;
   }
-  SOC.refreshPulse = function (poll) {
-    return SOC.api.get('/soc/api/pulse', null, poll).then(applyPulse).catch(function () { /* transient */ });
+  // Shown only when detection is not healthy: a quiet console must mean quiet
+  // activity, not rules that stopped running (Detections has the details).
+  var ENGINE_TAG = {
+    stalled: ['Detections stopped', 'The detection engine has not run for a while: nothing is being detected. Open Detections.'],
+    failing: ['Detection rules failing', 'Some detection rules failed in the latest run: those patterns are not being watched. Open Detections.'],
+    never: ['Detections not run yet', 'No run of the detection engine is recorded. Open Detections.']
   };
+  function applyEngine(e) {
+    var tag = document.getElementById('engineTag');
+    if (!tag) return;
+    var m = ENGINE_TAG[(e && e.state) || ''];
+    tag.className = 'threat engine ' + ((e && e.state) || '');
+    tag.textContent = m ? m[0] : '';            // empty hides it (.threat:empty)
+    tag.title = m ? m[1] : '';
+  }
+  // Shown only when something urgent waits past its target: critical alerts nobody
+  // acknowledged, critical / high cases nobody responded to (utils/soc_response.py).
+  function applyOverdue(o) {
+    var tag = document.getElementById('slaTag');
+    if (!tag) return;
+    var n = o ? (o.alerts || 0) + (o.cases || 0) : 0;
+    tag.className = 'threat engine overdue';
+    tag.textContent = n ? n + ' overdue' : '';  // empty hides it (.threat:empty)
+    tag.title = n ? [o.alerts ? o.alerts + ' critical alert' + (o.alerts === 1 ? '' : 's') + ' not acknowledged within ' + o.ack_minutes + ' minutes' : '',
+      o.cases ? o.cases + ' urgent case' + (o.cases === 1 ? '' : 's') + ' nobody has responded to' : ''].filter(Boolean).join('; ') + '. Open Response times.' : '';
+  }
+  // Shown while a case marked reportable to CERT-In has not been reported: the
+  // 6 hours run from when the incident was noticed (utils/soc_certin.py).
+  function applyCertin(c) {
+    var tag = document.getElementById('certinTag');
+    if (!tag) return;
+    var n = c ? c.pending || 0 : 0, left = c ? c.next_left_s : null;
+    tag.className = 'threat engine certin' + (n && c.overdue ? ' overdue' : '');
+    tag.href = n === 1 ? '#/cases?status=certin&open=' + c.case_id : '#/cases?status=certin';
+    if (!n) { tag.textContent = ''; tag.title = ''; return; }    // empty hides it (.threat:empty)
+    var short = function (s) { var m = Math.max(1, Math.floor(s / 60)); return m < 60 ? m + 'm' : Math.floor(m / 60) + 'h ' + (m % 60) + 'm'; };
+    tag.textContent = c.overdue ? 'CERT-In report overdue' + (c.overdue > 1 ? ' (' + c.overdue + ')' : '') : 'CERT-In due in ' + short(left);
+    tag.title = n + ' case' + (n === 1 ? '' : 's') + ' marked reportable to CERT-In and not yet reported' +
+      (c.overdue ? ', ' + c.overdue + ' past the 6 hours' : '; the next is due in ' + short(left)) + '. Open Cases.';
+  }
+  SOC.refreshPulse = function (poll) {
+    return SOC.api.get('/socperson/api/pulse', null, poll, true).then(applyPulse).catch(function () { /* transient */ });
+  };
+
+  /* ---------- live feed: Server-Sent Events from /socperson/api/stream ----------
+   * Every response is short and ends with "retry: 5000", so the browser
+   * reconnects every five seconds and sends the last event id it saw. It does not
+   * count as activity for the idle sign-out. Closed while the tab is hidden; on a
+   * refused connection it checks the session (a sign-out goes to the login page)
+   * and tries again later; without EventSource it falls back to polling. */
+  var stream = null, streamFailures = 0, fallbackTimer = null, seenIds = new Set();
+  function notify(kind, payload) {
+    liveSubs[kind].slice().forEach(function (fn) { try { fn(payload); } catch (e) { /* a view's own problem */ } });
+  }
+  function onStreamEvents(e) {
+    var d;
+    try { d = JSON.parse(e.data); } catch (x) { return; }
+    var fresh = (d.events || []).filter(function (ev) { return !seenIds.has(ev.id); });
+    fresh.forEach(function (ev) { seenIds.add(ev.id); });
+    if (seenIds.size > 5000) seenIds = new Set(Array.from(seenIds).slice(-1000));
+    if (fresh.length) notify('events', fresh);
+  }
+  function onStreamPulse(e) {
+    var p;
+    try { p = JSON.parse(e.data); } catch (x) { return; }
+    streamFailures = 0;
+    applyPulse(p);
+    SOC.lastSync = Date.now();
+    SOC.streaming = true;
+    notify('pulse', p);
+  }
+  function stopStream() {
+    if (stream) { stream.close(); stream = null; }
+    SOC.streaming = false;
+  }
+  function startStream() {
+    if (stream || document.hidden) return;
+    if (!window.EventSource) {
+      if (!fallbackTimer) fallbackTimer = setInterval(function () { if (!document.hidden) SOC.refreshPulse(true).then(function () { notify('pulse', SOC.pulse); }); }, 30000);
+      return;
+    }
+    stream = new EventSource('/socperson/api/stream');
+    stream.addEventListener('events', onStreamEvents);
+    stream.addEventListener('pulse', onStreamPulse);
+    stream.onerror = function () {
+      if (!stream || stream.readyState !== 2) return;          // 2 = CLOSED; otherwise it is reconnecting by itself
+      stopStream();
+      streamFailures += 1;
+      SOC.api.get('/socperson/api/me', null, true, true).then(function () {
+        setTimeout(startStream, Math.min(60000, 5000 * streamFailures));
+      }).catch(function () { setTimeout(startStream, 60000); });
+    };
+  }
+  document.addEventListener('visibilitychange', function () { if (document.hidden) stopStream(); else startStream(); });
 
   function idleWatch() {
     var last = Date.now(), warned = false, bar = document.getElementById('idleWarn');
@@ -447,13 +660,53 @@
       document.addEventListener(ev, function () { if (!warned) last = Date.now(); }, { passive: true });
     });
     document.getElementById('idleStay').addEventListener('click', function () {
-      SOC.api.get('/soc/api/me').then(function () { warned = false; last = Date.now(); bar.hidden = true; });
+      SOC.api.get('/socperson/api/me', null, false, true).then(function () { warned = false; last = Date.now(); bar.hidden = true; });
     });
+    var leaving = false;
     setInterval(function () {
       var idle = (Date.now() - last) / 1000;
-      if (idle >= SOC.idle) { window.location.href = '/soc/login'; }
+      if (idle >= SOC.idle) idleSignOut();
       else if (idle >= SOC.idle - 60) { warned = true; bar.hidden = false; }
     }, 5000);
+    // End the session on the server, then show the sign-in page. Only opening
+    // that page let a session the server still counted as fresh (its own clock
+    // started a moment later) bounce straight back into the console.
+    function idleSignOut() {
+      if (leaving) return;
+      leaving = true;
+      var done = function () { window.location.href = '/socperson/login'; };
+      fetch('/socperson/logout', { method: 'POST', credentials: 'same-origin', redirect: 'manual',
+        headers: { 'X-CSRF-Token': csrf(), 'X-SOC-Poll': '1' } }).then(done, done);
+    }
+  }
+
+  /* ---------- live indicator: how fresh is what is on screen ---------- */
+  SOC.lastSync = 0;
+  function liveWatch() {
+    var tag = document.getElementById('liveTag'), txt = document.getElementById('liveText');
+    if (!tag || !txt) return;
+    var zone = fmt.zone;
+    var about = 'Updates on its own while this tab is open. Times are in your time zone' + (zone ? ' (' + zone + ')' : '') + '.';
+    var age = function (s) { return s < 5 ? 'just now' : s < 60 ? s + 's ago' : s < 3600 ? Math.floor(s / 60) + 'm ago' : Math.floor(s / 3600) + 'h ago'; };
+    function tick() {
+      if (!SOC.lastSync) return;
+      // A view whose own refresh failed is not live, however fresh the pulse is:
+      // its numbers are from its last good load (or never loaded).
+      var failing = Object.keys(viewHealth.failing).length > 0;
+      if (failing) {
+        tag.className = 'live stale';
+        txt.textContent = viewHealth.ok ? 'Refresh failed · data from ' + age(Math.round((Date.now() - viewHealth.ok) / 1000)) : 'Refresh failed';
+        tag.title = 'The latest refresh of this view failed; what is on screen is from its last successful load. ' +
+          'It keeps retrying. ' + about;
+        return;
+      }
+      var s = Math.round((Date.now() - SOC.lastSync) / 1000);
+      var stale = s > 90 || document.hidden;
+      tag.className = 'live' + (stale ? ' stale' : '');
+      tag.title = about;
+      txt.textContent = (stale ? 'Updated ' : 'Live · updated ') + age(s);
+    }
+    setInterval(tick, 1000);
   }
 
   SOC.start = function () {
@@ -477,8 +730,8 @@
     else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) document.documentElement.dataset.theme = 'light';
     window.addEventListener('hashchange', route);
     SOC.refreshPulse().then(route);
-    setInterval(function () { if (!document.hidden) SOC.refreshPulse(true); }, 60000);
-    idleWatch();
+    startStream();
+    idleWatch(); liveWatch();
   };
 
   /* views register themselves in the files loaded after this one; start once all are in */

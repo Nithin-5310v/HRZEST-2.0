@@ -9,6 +9,21 @@ import pathlib
 import re
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+_INCLUDE = re.compile(r'\{%-?\s*include\s+"([^"]+)"\s*-?%\}')
+
+
+_STATIC_SCRIPT = re.compile(r"""<script\b[^>]*\bsrc="\{\{\s*static_url\(['"]([^'"]+\.js)['"]\)\s*\}\}"[^>]*>""")
+
+
+def _template_source(name):
+    """A template's source with {% include "..." %} partials expanded in place
+    and the local static scripts it loads appended, so checks keep covering
+    code a page has moved into partials or into static/js."""
+    src = (ROOT / "templates" / name).read_text(encoding="utf-8")
+    src = _INCLUDE.sub(lambda m: _template_source(m.group(1)), src)
+    scripts = [(ROOT / "static" / p).read_text(encoding="utf-8")
+               for p in _STATIC_SCRIPT.findall(src) if (ROOT / "static" / p).is_file()]
+    return "\n".join([src] + scripts)
 
 
 def _object_keys(source, name):
@@ -17,7 +32,7 @@ def _object_keys(source, name):
 
 
 def test_settings_tab_metadata_keys_are_unique():
-    html = (ROOT / "templates" / "settings.html").read_text(encoding="utf-8")
+    html = _template_source("settings.html")
     keys = _object_keys(html, "crumbData")
     assert len(keys) == len(set(keys)), sorted(k for k in keys if keys.count(k) > 1)
     assert "company" in keys
@@ -31,7 +46,11 @@ def _function_body(source, name):
 
 
 def test_onboarding_task_title_is_not_interpolated_into_onclick_or_innerhtml():
-    html = (ROOT / "templates" / "my_onboarding.html").read_text(encoding="utf-8")
+    # The markup and script live in _my_onboarding_content.html now -- shared
+    # by my_onboarding.html (plain employee) and my_workspace.html (a
+    # role-holder's own tab, no session switch) via {% include %}, so this
+    # one file backs both renders.
+    html = (ROOT / "templates" / "_my_onboarding_content.html").read_text(encoding="utf-8")
     # Inline handlers are data-on-click (static/hz-actions.js), not onclick, since the CSP work.
     button = next(line for line in html.splitlines() if "openDoneModal(" in line and "data-on-click" in line)
     onclick = re.search(r'data-on-click="([^"]*)"', button).group(1)

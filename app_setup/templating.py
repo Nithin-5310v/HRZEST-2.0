@@ -7,13 +7,20 @@ before_request hooks in registration order (after_request in reverse).
 """
 import datetime
 import os
+import re
 import secrets
 import utils.config as cfg
+import utils.csp as _csp
 from database import get_db_connection, get_master_db
 from extensions import app, app_log
 from flask import g as _g, session
-from utils.auth import HR_ROLE
-from utils.helpers import coerce_datetime, get_companies_list, get_company_settings, get_overdue_onboarding_count, static_url as _static_url, tpath as _tpath
+from jinja2.ext import Extension
+from utils.auth import HR_ROLE, MANAGER_ROLE
+from utils.helpers import (
+    PHOTO_MIN_PX, PHOTO_RULES_HINT, _MAX_PHOTO_SIZE_MB,
+    coerce_datetime, csp_nonce, get_companies_list, get_company_settings, get_overdue_onboarding_count,
+    static_url as _static_url, tpath as _tpath,
+)
 
 
 @app.context_processor
@@ -32,27 +39,62 @@ def inject_common_vars():
         # employees.role is exactly "HR" -- see blueprints/auth.py's
         # _finish_employee_login) land on /employees instead, which is
         # also where their login already redirects them to.
-        _is_hr=(session.get("admin_role") == HR_ROLE),
+        # Base-type-aware so a custom role (Settings -> Roles & Access) built on
+        # the HR/Manager base behaves like HR/Manager in the sidebar and
+        # dashboard routing, not just the literal built-in 'hr'/'manager' roles.
+        _is_hr=(session.get("admin_role") == HR_ROLE
+                or session.get("admin_base_type") == "hr"),
+        _is_manager=(session.get("admin_role") == MANAGER_ROLE
+                     or session.get("admin_base_type") == "manager"),
         hr_has_own_employee=_hr_has_own_employee(),
+        admin_role_label=_admin_role_label(),
     )
+
+
+def _admin_role_label():
+    """The header's role name for an admin-side session: "Administrator"
+    for the owner, otherwise the role's own name from Settings -> Roles &
+    Access (e.g. "Senior Manager"), never a fixed HR/Manager label."""
+    role = session.get("admin_role")
+    if not session.get("admin_logged_in") or not role:
+        return ""
+    if role in ("admin", "superadmin"):
+        return "Administrator"
+    try:
+        from utils.helpers.rbac import list_roles
+        return next((r["display_name"] for r in list_roles() if r["role_key"] == role),
+                    role.replace("_", " ").title())
+    except Exception:
+        return role.replace("_", " ").title()
 
 
 def _hr_has_own_employee():
     """True if the current HR-role session's admin_username is backed by
     a real employees row -- gates templates/admin_base.html's "My
-    Profile" button (blueprints/auth.py's switch_to_my_employee_portal()
-    404s harmlessly without this, but showing the button at all when
-    there's nothing to switch to is just a dead click). Some admin_users
-    role='hr' accounts are standalone (created via /hr_accounts) rather
-    than auto-provisioned from an employee whose own role is "HR" -- see
-    blueprints/auth.py's _ensure_hr_admin_account -- and have no
-    employees row of their own to switch to.
+    Workspace" link (blueprints/core.py's my_workspace() bounces without
+    this, but showing the link at all when there's nothing to show is just
+    a dead click). Some admin_users role='hr' accounts are standalone
+    (created via /hr_accounts) rather than provisioned from an employee
+    assigned a role -- see blueprints/auth.py's _ensure_role_admin_account
+    -- and have no employees row of their own.
 
     Cached on flask.g per-request since inject_common_vars() runs once
     per template render but this can be called from more than one context
     processor in the future; cheap either way (one indexed lookup on
     employees.employee_id's UNIQUE constraint)."""
-    if session.get("admin_role") != HR_ROLE or not session.get("admin_username"):
+    # Show the "My Profile" switch for ANY admin session whose username is backed
+    # by its own employees row -- i.e. a role-holder who is also an employee.
+    # Doesn't depend on the role string or admin_base_type (which some login
+    # paths may not set): the employee-row lookup below is the real test. The
+    # owner Administrator's username is an email, not an employee_id: they
+    # get the switch once they've created their own profile from the
+    # Organization page (utils/own_profile.py). superadmin: never.
+    if not session.get("admin_logged_in") or not session.get("admin_username"):
+        return False
+    if session.get("admin_role") == "admin":
+        from utils.own_profile import session_linked_employee_id
+        return session_linked_employee_id() is not None
+    if session.get("admin_role") == "superadmin":
         return False
     if not hasattr(_g, "_hr_has_own_employee"):
         try:
@@ -109,6 +151,21 @@ def plan_price_filter(paise):
     return format_price_inr(paise)
 
 
+@app.template_filter("avatar_initials")
+def avatar_initials_filter(name):
+    """"Rahul Sharma" -> "RS", "priya" -> "P": the letters shown in the coloured
+    circle that stands in for a photo (employees list)."""
+    words = str(name or "").split()
+    return "".join(w[0] for w in words[:2]).upper() or "?"
+
+
+@app.template_filter("avatar_color")
+def avatar_color_filter(name):
+    """0-7, always the same for the same name (not hash(): that changes every
+    restart), so a person keeps their circle colour; the CSS has c0..c7."""
+    return sum(ord(c) for c in str(name or "").lower()) % 8
+
+
 def _csrf_token():
     if "_csrf" not in session:
         session["_csrf"] = secrets.token_hex(32)
@@ -120,6 +177,63 @@ app.jinja_env.globals["timedelta"] = datetime.timedelta
 
 app.jinja_env.globals["tpath"] = _tpath
 app.jinja_env.globals["static_url"] = _static_url
+# The photo rules the server enforces (utils/helpers/uploads.py), so every
+# photo picker states them the same way.
+app.jinja_env.globals["photo_max_mb"] = _MAX_PHOTO_SIZE_MB
+app.jinja_env.globals["photo_min_px"] = PHOTO_MIN_PX
+app.jinja_env.globals["photo_rules_hint"] = PHOTO_RULES_HINT
+# The address every public "email us" link sends to (utils/email_utils.py):
+# pages show contact@hrzest.com, the mailto: goes here. Also used by the
+# email templates, which render on this same environment.
+from utils.email_utils import public_contact_mailto as _public_contact_mailto  # noqa: E402
+app.jinja_env.globals["contact_mailto"] = _public_contact_mailto
+
+
+def _is_administrator():
+    """True for a session role_required("admin") lets in: the company's
+    Administrator (or a custom role built on it) and the platform operator.
+    Pages HR and other roles also open use it to leave out buttons to
+    Administrator-only pages -- a button that only says "access denied" also
+    raised an ERROR security alert and counted against the user's session
+    risk (HR opening Payroll Settings from the salary report, 2026-12-02)."""
+    return (session.get("admin_role") in ("admin", "superadmin")
+            or session.get("admin_base_type") == "admin")
+
+
+app.jinja_env.globals["is_administrator"] = _is_administrator
+
+
+# A <script>/<style> tag in a template's own source, not yet carrying a nonce.
+_SOURCE_NONCE_TAG_RE = re.compile(r"<(script|style)(?![^>]*\bnonce\b)(?=[\s>])", re.IGNORECASE)
+
+
+class CspNonceExtension(Extension):
+    """Gives every <script>/<style> tag written in a template's source this
+    request's CSP nonce. preprocess() runs on the template SOURCE, before
+    compilation, so only markup we wrote gets one: anything that reaches the
+    page through a variable at render time (a DB value, a |safe string) is
+    never source and can't pick up a nonce, which is what makes the CSP a
+    real second line of defence against HTML injection. This replaced an
+    after_request pass that stamped the nonce onto every tag in the finished
+    response, injected ones included.
+
+    HTML built in Python rather than Jinja adds it itself with
+    utils.helpers.csp_nonce_attr()."""
+
+    def preprocess(self, source, name, filename=None):
+        # name is None for render_template_string(); otherwise HTML templates only.
+        if name is not None and not name.endswith((".html", ".htm")):
+            return source
+        return _SOURCE_NONCE_TAG_RE.sub(r'<\1 nonce="{{ csp_nonce() }}"', source)
+
+
+app.jinja_env.add_extension(CspNonceExtension)
+app.jinja_env.globals["csp_nonce"] = csp_nonce
+# style="" attributes written in template source are allowed by hash while the
+# template renders; markup that arrives through a variable is not (utils/csp.py;
+# security review 2026-11-20 -- the response used to hash every style="" in it).
+app.jinja_env.filters["csp_style_attr"] = _csp.csp_style_attr_filter
+app.jinja_env.add_extension(_csp.CspStyleAttrExtension)
 
 
 @app.context_processor
@@ -143,6 +257,19 @@ def inject_companies_context():
         }
     except Exception:
         return {"all_companies": [], "active_company": None}
+
+
+@app.context_processor
+def inject_pending_overtime():
+    """Badge count for the OT & Comp-off menu item (templates/admin_base.html),
+    through get_pending_overtime_count()'s short cache."""
+    if not session.get("admin_logged_in"):
+        return {}
+    from utils.helpers import get_pending_overtime_count
+    try:
+        return {"pending_overtime": get_pending_overtime_count()}
+    except Exception:
+        return {"pending_overtime": 0}
 
 
 @app.context_processor
@@ -266,6 +393,29 @@ def inject_admin_name():
 
 
 @app.context_processor
+def inject_sidebar_pins():
+    """The signed-in person's pinned sidebar items, as the JSON text that
+    static/sidebar.js reads from data-pins in templates/admin_base.html; ""
+    means "nothing saved yet" (the script then pins the default three).
+    Fail-soft, like the other banner lookups above."""
+    if not session.get("admin_logged_in"):
+        return {}
+    pins = ""
+    try:
+        db = get_db_connection()
+        cursor = db.cursor(buffered=True)
+        cursor.execute("SELECT sidebar_pins FROM admin_ui_prefs WHERE username=%s",
+                       (session.get("admin_username") or "",))
+        row = cursor.fetchone()
+        pins = (row[0] if row else "") or ""
+        cursor.close()
+        db.close()
+    except Exception:
+        app_log.warning("inject_sidebar_pins: lookup failed", exc_info=True)
+    return {"sidebar_pins": pins}
+
+
+@app.context_processor
 def inject_admin_avatar():
     """Photo for the profile avatar in templates/admin_base.html's top
     banner. HR and manager accounts log in with their employee ID, so they
@@ -296,3 +446,12 @@ def inject_admin_avatar():
 @app.context_processor
 def inject_company():
     return {"co": get_company_settings()}
+
+
+@app.context_processor
+def inject_trial_days():
+    """The free-trial length, for every page that states it (create_org,
+    create_org_status, create_org_setup_trial), so the wording can't drift
+    from what blueprints/trial_billing.TRIAL_DURATION_DAYS actually grants."""
+    from blueprints.trial_billing import TRIAL_DURATION_DAYS
+    return {"trial_days": TRIAL_DURATION_DAYS}

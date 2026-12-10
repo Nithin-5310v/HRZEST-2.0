@@ -16,6 +16,7 @@ import { fetchMyIdCard, fetchEmployeeIdCard } from "../api/client";
 import { shareBase64File } from "../utils/fileShare";
 import { useTheme } from "../store/ThemeContext";
 
+import { errorMessage } from "../api/errors";
 // Shared by both navigators: an employee reaches this with no params (own
 // card, /api/employee/my_id_card); an admin/HR session reaches it with
 // { empId, empName } from EmployeesScreen's detail modal (any employee
@@ -48,8 +49,7 @@ export default function IdCardScreen({ navigation, route }) {
       }
     } catch (e) {
       setError(
-        e?.response?.data?.msg ||
-          "Could not reach the server to load the ID card. Check your connection and try again."
+        errorMessage(e, "Could not reach the server to load the ID card. Check your connection and try again.")
       );
     } finally {
       setLoading(false);
@@ -67,7 +67,7 @@ export default function IdCardScreen({ navigation, route }) {
     setSaving(true);
     try {
       await shareBase64File(`IDCard_${empId || "MyCard"}.png`, imageBase64, "image/png");
-    } catch (e) {
+    } catch {
       // shareBase64File already best-effort-cleans its temp file on any
       // path (see its own finally block) -- nothing left to undo here,
       // just let the user know the share/save didn't go through.
@@ -92,7 +92,7 @@ export default function IdCardScreen({ navigation, route }) {
           <View style={styles.errorBox}>
             <Ionicons name="alert-circle-outline" size={40} color={colors.danger} />
             <Text style={styles.errorText}>{error}</Text>
-            <TouchableOpacity style={styles.retryButton} onPress={load}>
+            <TouchableOpacity accessibilityRole="button" style={styles.retryButton} onPress={load}>
               <Text style={styles.retryButtonText}>Try Again</Text>
             </TouchableOpacity>
           </View>
@@ -103,7 +103,7 @@ export default function IdCardScreen({ navigation, route }) {
               style={styles.cardImage}
               resizeMode="contain"
             />
-            <TouchableOpacity style={styles.saveButton} onPress={handleSave} disabled={saving}>
+            <TouchableOpacity accessibilityRole="button" style={styles.saveButton} onPress={handleSave} disabled={saving}>
               {saving ? (
                 <ActivityIndicator size="small" color="#FFFFFF" />
               ) : (

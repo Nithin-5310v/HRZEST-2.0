@@ -42,9 +42,11 @@ MITRE = {
     "T1567": "Exfiltration Over Web Service",
     "T1548": "Abuse Elevation Control Mechanism",
     "T1499": "Endpoint Denial of Service",
+    "T1485": "Data Destruction",
     "T1059": "Command and Scripting Interpreter",
     "T1059.007": "Command and Scripting Interpreter: JavaScript",
     "T1083": "File and Directory Discovery",
+    "T1657": "Financial Theft",
 }
 
 FAMILIES = {
@@ -69,6 +71,16 @@ FAMILIES = {
     "other": "Other",
 }
 
+# Refused sign-ins to the product, at every door (company users, their MFA code,
+# platform admins and theirs). The Overview "Failed logins" tile, its brief, the
+# live strip and the log analyser's brute-force / stuffing rules all count these.
+LOGIN_FAILURE_EVENTS = ("auth.failure", "auth.platform_admin_login_failed", "auth.mfa_failure",
+                        "auth.platform_admin_mfa_failure")
+# Completed sign-ins. Never an attempt at guessing: the log analyser counts them
+# only to spot a success that follows many failures from the same address.
+LOGIN_SUCCESS_EVENTS = ("auth.admin_login_success", "auth.platform_admin_login_success", "auth.oauth_login_success",
+                        "auth.mobile_bridge_login", "auth.employee_login_success", "soc.login_success")
+
 # (family, human label, techniques)
 _EXACT = {
     # --- authentication ---
@@ -83,7 +95,12 @@ _EXACT = {
     "auth.2fa_enrolled": ("auth", "MFA enrolled", []),
     "auth.2fa_enroll_failed": ("auth", "MFA enrolment failed", []),
     "auth.password_changed": ("auth", "Password changed", ["T1098"]),
+    "auth.recovery_email_changed": ("auth", "Recovery email changed", ["T1098"]),
+    "auth.recovery_email_change_refused": ("auth", "Recovery email change refused (wrong password)", ["T1098"]),
+    "auth.new_login_ip": ("auth", "Sign-in from a new address", ["T1078"]),
+    "auth.password_accepted": ("auth", "Password accepted", ["T1078"]),
     "auth.admin_login_success": ("auth", "Admin login", ["T1078"]),
+    "auth.employee_login_success": ("auth", "Employee app login", ["T1078"]),
     "auth.platform_admin_login_success": ("auth", "Platform-admin login", ["T1078"]),
     "auth.oauth_login_success": ("auth", "OAuth login", ["T1078"]),
     "auth.mobile_bridge_login": ("auth", "Mobile-to-web bridge login", ["T1078"]),
@@ -91,15 +108,24 @@ _EXACT = {
     "auth.mfa_email_missing": ("auth", "MFA email missing", []),
     # --- access ---
     "access.denied": ("access", "Access denied", []),
+    "access.private_file_refused": ("access", "Stored file path outside private uploads refused", []),
     "tenant.session_mismatch": ("access", "Session used on another tenant's URL", ["T1078"]),
     # --- session ---
     "session.compromised": ("session", "Session flagged compromised", ["T1539"]),
+    "session.browser_changed": ("session", "Session changed browser", ["T1539"]),
+    "session.network_changed": ("session", "Session changed network", []),
     "session.rejected": ("session", "Session rejected", ["T1539"]),
     # --- WAF / rate limit ---
     "waf.sqli_blocked": ("waf", "SQL injection blocked", ["T1190"]),
     "waf.xss_blocked": ("waf", "Cross-site scripting blocked", ["T1190"]),
     "waf.path_traversal_blocked": ("waf", "Path traversal blocked", ["T1190", "T1083"]),
+    "waf.jndi_blocked": ("waf", "JNDI / Log4Shell probe blocked", ["T1190"]),
+    "waf.scanner_ua_blocked": ("waf", "Attack tool blocked (User-Agent)", ["T1595.002"]),
     "waf.auto_ban": ("waf", "IP auto-banned after repeated blocks", ["T1190"]),
+    # The other firewall layers (docs/FIREWALL.md). Named firewall.* so the
+    # Overview's "WAF blocks" counter (event_type LIKE 'waf.%') stays the app's own.
+    "firewall.fail2ban_ban": ("waf", "fail2ban banned an address on the host", ["T1110", "T1190"]),
+    "firewall.agent_signature_invalid": ("waf", "Firewall agent request with a bad signature", []),
     # Named secops.* rather than waf.* so soc_queries' "WAF blocks" counter
     # (event_type LIKE 'waf.%') doesn't count them as blocks.
     "secops.ban_review_raised": ("waf", "Address awaiting a SOC ban decision", ["T1190"]),
@@ -127,6 +153,7 @@ _EXACT = {
     "billing.overdue_signature_invalid": ("billing", "Overdue-payment signature invalid", ["T1190"]),
     "billing.overdue_order_tenant_mismatch": ("billing", "Payment order / tenant mismatch", ["T1190"]),
     "seats.signature_invalid": ("billing", "Seat-purchase signature invalid", ["T1190"]),
+    "employees.imported": ("admin", "Employees registered from an Excel sheet", []),
     "auto_debit.signature_invalid": ("billing", "Auto-debit signature invalid", ["T1190"]),
     "org.trial_signature_invalid": ("billing", "Trial signature invalid", ["T1190"]),
     "org.trial_subscription_mismatch": ("billing", "Trial subscription mismatch", ["T1190"]),
@@ -137,6 +164,8 @@ _EXACT = {
     "device.wifi_risk_reported": ("device", "Risky Wi-Fi reported by device", []),
     # --- app health ---
     "app.server_error": ("app", "Unhandled server error", []),
+    # utils/detections._record_run: a rule that cannot run is a blind spot.
+    "soc.detection_rule_failed": ("soc", "Detection rule failed to run", []),
     "validation.failure": ("validation", "Input validation failure", []),
     # --- browser telemetry (blueprints/core.py: /csp-report, /api/client-log) ---
     # A CSP violation is how an injected script or a hijacked third-party
@@ -151,6 +180,7 @@ _PREFIX = {
     "auth": ("auth", []),
     "access": ("access", []),
     "waf": ("waf", ["T1190"]),
+    "firewall": ("waf", []),
     "honeypot": ("honeypot", ["T1595"]),
     "secops": ("honeypot", []),
     "session": ("session", []),
@@ -201,6 +231,25 @@ DETECTIONS = {
                     "Repeated bulk exports by one account."),
     "sensitive_admin_change": ("Sensitive admin change", ["T1098"],
                                "Privilege / payout / security-setting change."),
+    "mass_delete": ("Mass deletion", ["T1485"],
+                    "Many deletes by one account in a short time."),
+    "admin_new_country": ("Admin sign-in from a new country", ["T1078"],
+                          "An admin account signing in from a country it has never signed in from."),
+    "account_takeover_pattern": ("Account takeover pattern", ["T1078", "T1098"],
+                                 "A sign-in from a new address, then the password, MFA or recovery email "
+                                 "changed from that address."),
+    "password_guessed": ("Password guessed", ["T1110.001", "T1078"],
+                         "A password accepted after a run of wrong ones for the same account: it was "
+                         "probably guessed, and is now known to whoever guessed it."),
+    "stuffing_success": ("Credential stuffing succeeded", ["T1110.004", "T1078"],
+                         "A password accepted from an address that had just failed against many other "
+                         "accounts: one entry of a leaked credential list worked here."),
+    "payroll_diversion_risk": ("Payroll diversion risk", ["T1657", "T1565.001"],
+                               "An employee's salary bank account changed shortly before a salary run that "
+                               "pays them: the usual way stolen sign-ins are turned into money."),
+    "watchlist_hit": ("Watchlist activity", [],
+                      "Activity from an address, range or account an analyst put on the watchlist: the "
+                      "next attempt by someone already seen."),
     "repeat_liveness_failure": ("Repeated liveness failure", [],
                                 "Punch attempts failing the liveness check repeatedly (spoofing indicator)."),
     "impossible_travel": ("Impossible travel", ["T1078"],
@@ -211,6 +260,17 @@ DETECTIONS = {
                              "Repeated punches flagged as GPS-spoofed."),
     "photo_replay": ("Photo replay", [],
                      "The same punch photo reused across punches or employees (replayed image)."),
+    "payroll_off_hours": ("Payroll access out of hours", ["T1078", "T1213"],
+                          "Salary, payslip or bank data opened or changed outside the company's "
+                          "working hours, on a non-working day or on a holiday."),
+    "session_browser_switch": ("Session moved to another browser", ["T1539"],
+                               "A signed-in session used from a different browser family: a copied "
+                               "session cookie, or DevTools device emulation."),
+    "session_network_hopping": ("Session network hopping", ["T1539"],
+                                "One account's session moving across several networks in a short time."),
+    "http_error_spike": ("HTTP error spike", ["T1595", "T1190"],
+                         "Far more 401 / 403 / 404 / 429 or server-error responses than usual: "
+                         "scanning, a brute-force run, or a failing part of the app."),
 }
 
 
@@ -245,16 +305,6 @@ def family_of(event_type):
     return classify(event_type)["family"]
 
 
-def event_types_for_family(family):
-    """Exact event types that belong to a family (used to build SQL filters)
-    plus the prefixes that default into it. -> (exact:list, prefixes:list)."""
-    exact = [k for k, v in _EXACT.items() if v[0] == family]
-    prefixes = [p + "." for p, v in _PREFIX.items() if v[0] == family]
-    if family == "detection":
-        prefixes = ["detection."]
-    return exact, prefixes
-
-
 def level_rank(level):
     return LEVEL_RANK.get((level or "").upper(), 1)
 
@@ -280,8 +330,9 @@ def severity_of(event_type, level):
 
 def tenant_hint(path):
     """Best-effort tenant slug from a request path ('/acme/admin' -> 'acme').
-    Returns None for the platform's own top-level routes. security_events has no
-    tenant column, so this is a hint, never an authorisation decision."""
+    Returns None for the platform's own top-level routes. Only the fallback for
+    rows recorded before security_events.tenant existed; a hint, never an
+    authorisation decision."""
     if not path or not path.startswith("/"):
         return None
     seg = path.split("/", 2)[1].lower() if len(path) > 1 else ""

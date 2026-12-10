@@ -87,32 +87,38 @@ export default function OvertimeHistoryCard({
             />
 
             <Text style={styles.label}>
-              Comp-off Earned
+              Asked For
             </Text>
           </View>
 
           <Text style={styles.value}>
-            {item.compOff}
+            {item.asked || "--"}
           </Text>
         </View>
 
-        <View style={styles.row}>
-          <View style={styles.info}>
-            <Ionicons
-              name="person-outline"
-              size={18}
-              color="#2563EB"
-            />
+        {item.reason ? (
+          <View style={styles.row}>
+            <View style={styles.info}>
+              <Ionicons
+                name="chatbox-ellipses-outline"
+                size={18}
+                color="#2563EB"
+              />
 
-            <Text style={styles.label}>
-              Approved By
+              <Text style={styles.label}>
+                Reason
+              </Text>
+            </View>
+
+            <Text style={[styles.value, { flexShrink: 1, textAlign: "right", marginLeft: 12 }]} numberOfLines={3}>
+              {item.reason}
             </Text>
           </View>
+        ) : null}
 
-          <Text style={styles.value}>
-            {item.approvedBy}
-          </Text>
-        </View>
+        {item.status === "Rejected" && item.notes ? (
+          <Text style={{ color: "#DC2626", fontSize: 12.5, fontWeight: "600" }}>{item.notes}</Text>
+        ) : null}
       </View>
     );
   };
@@ -124,13 +130,13 @@ export default function OvertimeHistoryCard({
       </Text>
 
       <Text style={styles.subtitle}>
-        Your approved overtime history
+        Your requests and the overtime found at check-out
       </Text>
 
       <FlatList
         data={records}
         scrollEnabled={false}
-        keyExtractor={(item, index) =>
+        keyExtractor={(_, index) =>
           index.toString()
         }
         renderItem={renderItem}
@@ -146,7 +152,7 @@ export default function OvertimeHistoryCard({
               No Overtime Records Found
             </Text>
             <Text style={{ fontSize: 13, fontWeight: "500", color: "#475467", marginTop: 4, textAlign: "center" }}>
-              Your approved overtime logs will be listed here.
+              Requests you send and overtime found at check-out are listed here.
             </Text>
           </View>
         )}

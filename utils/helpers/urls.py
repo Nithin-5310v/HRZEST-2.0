@@ -4,7 +4,7 @@ import hashlib
 import os
 import threading
 from extensions import app_log
-from flask import request, session
+from flask import g, request, session
 
 # utils/helpers/urls.py -> repo root is three levels up.
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -35,6 +35,36 @@ def tpath(path: str) -> str:
     if not prefix or path == prefix or path.startswith(prefix + "/"):
         return path
     return prefix + path
+
+
+def self_service_emp_id():
+    """The employee_id a self-service write action (apply leave, raise a
+    ticket, update my profile, ...) should act on -- for a plain employee
+    session that's session['employee_id'] as always; for a role-holder's
+    admin session (e.g. an HR/manager viewing their OWN leave/attendance
+    inside my_workspace.html, no session switch involved) it's
+    session['admin_username'], which IS their employee_id. The owner admin's
+    username isn't an employee: theirs is the profile linked to the login
+    (utils/own_profile.py), or None until they create one. Returns None if
+    there's no such employee (caller should redirect to login)."""
+    if session.get("employee_id"):
+        return session.get("employee_id")
+    if session.get("admin_logged_in"):
+        from utils.own_profile import OWNER_ROLE, session_linked_employee_id
+        if session.get("admin_role") == OWNER_ROLE:
+            return session_linked_employee_id()
+        return session.get("admin_username")
+    return None
+
+
+def self_service_return_path(suffix: str = "") -> str:
+    """Where a self-service write action should redirect back to once it's
+    done: /my_workspace for a role-holder's admin session (so they land back
+    in their own dashboard, not a page their session can't open), /
+    employee_portal for a plain employee session. suffix is appended as-is
+    (e.g. "#tickets") -- pass it already formatted."""
+    base = "/my_workspace" if session.get("admin_logged_in") else "/employee_portal"
+    return tpath(base + suffix)
 
 
 # ── Static asset cache-busting ────────────────────────────────────────────────
@@ -97,27 +127,6 @@ def static_url(filename: str) -> str:
     return f"/static/{filename}?v={cached[1]}"
 
 
-def employee_login_url() -> str:
-    """Absolute URL to the current tenant's own login page (e.g.
-    "https://www.hrzest.com/acme/login") -- used in employee-welcome-email
-    templates so a new hire has a clickable link straight to their
-    company's portal, not just credentials with nowhere to use them.
-
-    Built from session["tenant_slug"] rather than tpath()/request.script_root:
-    the admin registering this employee may have reached the page via a
-    bare, slug-less URL (an already-resolved tenant session cached from an
-    earlier request -- the same edge case blueprints/core.py's home()
-    documents), in which case tpath() would silently drop the slug and
-    hand a brand-new employee, who has no session of their own yet, a
-    link the WSGI tenant-prefix middleware can't resolve to any company."""
-    try:
-        slug = session.get("tenant_slug")
-        base = request.host_url.rstrip("/")
-    except RuntimeError:
-        return "/login"
-    return f"{base}/{slug}/login" if slug else f"{base}/login"
-
-
 _APP_URL = os.environ.get("APP_URL", "").rstrip("/")
 
 
@@ -142,7 +151,10 @@ def company_url(path: str) -> str:
     session only, so a link built from that request's own URL would work
     only in the same browser -- opened from a mail app or another device it
     would land in no company and report its token as invalid."""
-    slug = request.environ.get("hrz.tenant_slug") or session.get("tenant_slug") or ""
+    # g.tenant_slug: a company this request switched to itself -- a bare
+    # /forgot_password searching every company (auth._sign_in_under_company).
+    slug = (request.environ.get("hrz.tenant_slug") or getattr(g, "tenant_slug", None)
+            or session.get("tenant_slug") or "")
     return f"{_safe_app_url()}{'/' + slug if slug else ''}{path}"
 
 

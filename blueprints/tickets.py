@@ -1,34 +1,41 @@
 # -*- coding: utf-8 -*-
 """Tickets blueprint -- support ticket lifecycle."""
-from flask import Blueprint, request, session, redirect, jsonify, flash
+from flask import Blueprint, request, redirect, jsonify, flash
 from database import get_db_connection
-from utils.auth import admin_required, employee_required, api_required, employee_api_required, api_role_required
+from utils.auth import (
+    admin_required, any_user_required, api_required, employee_api_required,
+    api_role_required, require_access,
+)
 from utils.email_utils import get_email_config, send_email_async
-from utils.helpers import tpath, _create_notification, hr_scope_denied, invalidate_pending_counts_cache
+from utils.data_cache import data_cache
+from utils.helpers import (
+    tpath, _create_notification, hr_scope_denied, manager_scope_denied, invalidate_pending_counts_cache,
+    self_service_emp_id, self_service_return_path,
+)
 
 # Roles allowed to read or act on company-wide support tickets via the
 # Bearer-token API below (/api/tickets, /api/tickets/<id>/action) -- the
-# web /tickets and /ticket_action routes are only @admin_required with no
-# stricter role split of their own, so this mirrors the same admin/hr
-# split used elsewhere for HR-adjacent, company-wide data (see
-# blueprints/leave.py's _LEAVE_APPROVER_ROLES, minus 'manager' -- there's
-# no per-team ticket ownership/assignment concept in this codebase for a
-# manager's involvement to scope down to).
+# web /tickets and /ticket_action routes are gated by the role's Tickets
+# access in Settings -> Roles & Access instead. The app's API keeps the
+# admin/hr split used elsewhere for HR-adjacent, company-wide data (see
+# blueprints/leave.py's _LEAVE_APPROVER_ROLES, minus 'manager').
 _TICKET_ADMIN_ROLES = ("admin", "hr")
 
 tickets_bp = Blueprint("tickets", __name__)
 
 
 @tickets_bp.route("/raise_ticket", methods=["POST"])
-@employee_required
+@any_user_required
 def raise_ticket():
-    emp_id = session["employee_id"]
+    emp_id = self_service_emp_id()
+    if not emp_id:
+        return redirect(tpath("/login"))
     category = request.form.get("category", "").strip()
     subject = request.form.get("subject", "").strip()
     description = request.form.get("description", "").strip()
     priority = request.form.get("priority", "Medium").strip()
     if not category or not subject or not description:
-        return redirect(tpath("/employee_portal#tickets"))
+        return redirect(self_service_return_path("#tickets"))
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
     cursor.execute(
@@ -42,22 +49,24 @@ def raise_ticket():
     db.close()
     _create_notification('admin', "🎫 New Support Ticket",
                          f"{emp_id} raised a {priority.lower()}-priority {category} ticket: {subject}")
-    return redirect(tpath("/employee_portal?ticket_sent=1#tickets"))
+    return redirect(self_service_return_path("?ticket_sent=1#tickets"))
 
 
 @tickets_bp.route("/tickets")
 @admin_required
+@require_access("tickets")
 def tickets_view():
     """Standalone Tickets module (own sidebar item); shares the page
-    renderer with Leaves & Holidays."""
+    renderer with Leaves & Holidays. Who may open it is the role's Tickets
+    access in Settings -> Roles & Access; a manager-role session sees only
+    its direct reports' tickets (render_hr_hub's manager scoping)."""
     from blueprints.leave import render_hr_hub
-    if session.get("admin_role") == "manager":
-        return redirect(tpath("/leave_holidays"))
     return render_hr_hub("tickets", "tickets")
 
 
 @tickets_bp.route("/ticket_action/<int:tid>", methods=["POST"])
 @admin_required
+@require_access("tickets", "edit")
 def ticket_action(tid):
     new_status = request.form.get("status", "").strip()
     admin_response = request.form.get("admin_response", "").strip()
@@ -76,7 +85,7 @@ def ticket_action(tid):
         WHERE t.id = %s
     """, (tid,))
     row = cursor.fetchone()
-    if row and hr_scope_denied(row[6]):
+    if row and (hr_scope_denied(row[6]) or manager_scope_denied(row[6])):
         cursor.close()
         db.close()
         return (jsonify({"ok": False, "msg": "Ticket not found."}), 404) if is_ajax else ("Forbidden", 403)
@@ -100,7 +109,7 @@ def ticket_action(tid):
     msg = ""
     msg_type = "success"
     if row and admin_response:
-        subject_text, category, priority, description, emp_name, emp_email, _emp_id = row
+        subject_text, category, priority, _description, emp_name, emp_email, _emp_id = row
         if emp_email:
             _ecfg = get_email_config()
             if _ecfg:
@@ -149,6 +158,7 @@ def ticket_action(tid):
 
 @tickets_bp.route("/api/employee/tickets", methods=["GET"])
 @employee_api_required
+@data_cache("tickets")
 def api_employee_tickets():
     from flask import g as _g
     emp_id = _g.api_emp_id
@@ -199,17 +209,22 @@ def api_employee_raise_ticket():
 @tickets_bp.route("/api/tickets", methods=["GET"])
 @api_required
 @api_role_required(*_TICKET_ADMIN_ROLES)
+@data_cache("tickets")
 def api_tickets():
+    # A team-scoped token sees only its team's tickets (security review 2026-11-20).
+    from utils.helpers import hr_scope_subquery
+    _scope_sql, _scope_args = hr_scope_subquery("t")
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
-    cursor.execute("""
+    cursor.execute(f"""
         SELECT t.id, t.employee_id, e.name, t.category, t.subject, t.description,
                t.priority, t.status, t.admin_response, t.created_at, t.updated_at
         FROM tickets t
         JOIN employees e ON t.employee_id = e.employee_id
+        WHERE 1=1 {_scope_sql}
         ORDER BY CASE WHEN t.status='Open' THEN 0 WHEN t.status='In Progress' THEN 1 WHEN t.status='Resolved' THEN 2 WHEN t.status='Closed' THEN 3 ELSE 4 END,
                  CASE WHEN t.priority='High' THEN 0 WHEN t.priority='Medium' THEN 1 WHEN t.priority='Low' THEN 2 ELSE 3 END, t.created_at DESC
-    """)
+    """, _scope_args)  # nosec B608 -- _scope_sql is a fixed fragment
     rows = cursor.fetchall()
     cursor.close()
     db.close()
@@ -236,6 +251,11 @@ def api_ticket_action(tid):
     cursor = db.cursor(buffered=True)
     cursor.execute("SELECT subject, employee_id FROM tickets WHERE id=%s", (tid,))
     row = cursor.fetchone()
+    from utils.helpers import hr_scope_denied
+    if not row or hr_scope_denied(row[1]):
+        cursor.close()
+        db.close()
+        return jsonify({"ok": False, "msg": "Ticket not found."}), 404
     cursor.execute(
         "UPDATE tickets SET status=%s, admin_response=%s WHERE id=%s",
         (new_status, admin_response or None, tid)

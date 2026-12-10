@@ -26,7 +26,7 @@ KPI = {
         "misbehaving client -- the breakdown below shows which.",
         ["Which area and event type grew compared with the previous window?",
          "Is the rise concentrated on a few source addresses or accounts (top lists below)?",
-         "Do the sources come from hosting ranges, VPNs or Tor (location column)?"],
+         "Are the sources new to the platform, or addresses already seen in earlier windows (Lookup)?"],
         ["Drill into the largest area or event type.",
          "If nothing attack-shaped stands out, check application health (5xx / validation failures)."])),
     "critical": ("Critical events", _b(
@@ -63,8 +63,8 @@ KPI = {
         "Some failures are normal (typos). Attack patterns are many accounts from one source (credential "
         "stuffing), many sources against one account (spraying / distributed brute force) or failures followed "
         "by a success (a guessed password).",
-        ["Top sources: one IP against many accounts? Hosting / VPN / Tor sources?",
-         "Top accounts: one account from many IPs or countries?",
+        ["Top sources: one IP against many accounts?",
+         "Top accounts: one account from many IPs?",
          "Is there an 'Admin login' success from the same source right after the failures?",
          "How many ended in a lockout (sub-count on the tile)?"],
         ["Ban hostile public sources; do not ban shared / private addresses.",
@@ -75,7 +75,9 @@ KPI = {
         "Accounts locked after repeated failed logins.",
         "A lockout stops guessing, but many lockouts can also be an attacker deliberately locking users out.",
         ["Which accounts, and from which sources?", "Did the real user also report being locked out?"],
-        ["Ban the attacking sources; unlock genuine users once the source is blocked."])),
+        ["Ban the attacking sources.",
+         "Response → Locked accounts: open the account, check its failures came from an address it has signed in "
+         "from before (or confirm with the person), then unlock it with that reason."])),
     "waf_blocks": ("WAF blocks", _b(
         "Requests the web application firewall refused because they carried SQL injection, cross-site "
         "scripting or path traversal payloads.",
@@ -96,13 +98,13 @@ KPI = {
         ["Ban the source if it is public and not shared.",
          "If it then probed real endpoints, open a case."])),
     "unique_ips": ("Source addresses", _b(
-        "The distinct client addresses that produced security events in the window, with their location and "
-        "network.",
+        "The distinct internet addresses that produced security events in the window. The server's own "
+        "addresses and your listed test addresses are not counted.",
         "Shows who is generating the activity. Many events from few addresses means targeted activity; events "
-        "spread across hosting providers and anonymizers suggest automated attack infrastructure.",
-        ["Countries and networks you do not expect for this customer base.",
-         "Addresses marked VPN / Tor / Hosting.",
-         "A private address at the top means the app is seeing its proxy, not the visitors."],
+        "spread thinly across many addresses suggest distributed, automated attack infrastructure.",
+        ["Few addresses with many events, or many addresses with a few each?",
+         "Addresses hitting many different accounts or paths.",
+         "A proxy warning on the Overview means the app is seeing its proxy, not the visitors."],
         ["Profile the most active sources and ban the hostile ones.",
          "Fix TRUSTED_PROXY_HOPS if real client IPs are not visible."])),
 }
@@ -183,7 +185,7 @@ EVENT_TYPE = {
     "auth.mfa_failure": _b(
         "A second-factor code was rejected after the password was accepted.",
         "The password was correct. Repeated MFA failures mean someone may already have the user's password.",
-        ["Is the source the user's usual location / network?", "Several MFA failures in a row?"],
+        ["Is the source an address this user has signed in from before (Lookup)?", "Several MFA failures in a row?"],
         ["Contact the user; if they did not try to sign in, reset the password immediately."]),
     "auth.injection_attempt": _b(
         "Login input containing SQL / script injection syntax.",
@@ -191,9 +193,14 @@ EVENT_TYPE = {
         ["Source and other activity from it"], ["Ban the source if public."]),
     "auth.admin_login_success": _b(
         "An administrator signed in successfully.",
-        "Normal on its own; suspicious right after failures, or from a new country, VPN or hosting range.",
-        ["Failures from the same source just before?", "Usual location for this admin?"],
+        "Normal on its own; suspicious right after failures, or from an address this admin has never used.",
+        ["Failures from the same source just before?", "Has this admin signed in from this address before (Lookup)?"],
         ["If unexpected, revoke the session and reset the password."]),
+    "auth.employee_login_success": _b(
+        "An employee signed in to the mobile app with their password and the emailed code.",
+        "Normal on its own; suspicious right after failures, or from an address this employee has never used.",
+        ["Failures from the same source just before?", "Has this employee signed in from this address before (Lookup)?"],
+        ["If unexpected, ask the employee, then reset their password."]),
     "tenant.session_mismatch": FAMILY["access"],
     "waf.sqli_blocked": _b(
         "A request containing SQL injection was blocked.",
@@ -210,6 +217,68 @@ EVENT_TYPE = {
     "audit.chain_violation": FAMILY["audit"],
     "data.reveal": FAMILY["data"],
     "session.compromised": FAMILY["session"],
+    "auth.password_accepted": _b(
+        "A sign-in's password was right. With the emailed login code on, the code is asked for next.",
+        "Normal on its own. After a run of failures for the same account, or from an address that failed "
+        "against many accounts, it means the password is known to someone else (see the Password guessed and "
+        "Credential stuffing succeeded detections).",
+        ["Failures for this account, or from this address, just before?", "Was the sign-in finished with the code?"],
+        ["If unexpected, reset the password and end the account's sessions."]),
+    "soc.detection_rule_failed": _b(
+        "One or more detection rules could not run: the query failed or took too long.",
+        "Every pattern those rules look for is going unwatched, and the console shows the same calm as a "
+        "quiet day. Other rules kept running.",
+        ["Detections shows each failing rule, where it failed and the error.",
+         "A missing table or column in one company usually means a migration did not reach it.",
+         "A timeout means the rule's query is too slow for the data (DETECT_RULE_TIMEOUT_SECONDS)."],
+        ["Fix the cause and watch the next run (every few minutes) turn the engine status green.",
+         "Until then, check the affected patterns by hand (Events, Lookup)."]),
+}
+
+# Detection rules whose response is specific enough to spell out. The others
+# get their meaning from soc_taxonomy.DETECTIONS plus the generic detection brief.
+DETECTION = {
+    "password_guessed": _b(
+        "An account's password was accepted after many wrong attempts against that same account.",
+        "The password is now known to whoever was guessing. The emailed login code may have stopped them, but "
+        "the same password may open other services, and the next step is phishing the code.",
+        ["Did the wrong attempts come from the address that finally got in, or from many (Lookup)?",
+         "Was the sign-in completed with the emailed code? A later login success from that address says yes.",
+         "Anything changed since: password, MFA, recovery email, bank details (Events for the account)?"],
+        ["Reset the account's password and end its sessions (Response, Signed in).",
+         "Tell the account owner; ask whether the attempts were theirs.",
+         "Ban the source address if it is public and not the owner's."]),
+    "stuffing_success": _b(
+        "An address that had just failed against many different accounts got one password right.",
+        "That is how leaked credential lists are used: one try per account, and any account that reuses a "
+        "leaked password falls. This one did.",
+        ["How many accounts did the address try, in how many companies (Lookup)?",
+         "Did the sign-in complete with the emailed code (a login success from the same address)?",
+         "Has the address signed in to any other account?"],
+        ["Ban the address (Response) and reset the accepted account's password.",
+         "End that account's sessions and tell its owner the password was leaked elsewhere.",
+         "Check the other accounts it tried for a password accepted later."]),
+    "payroll_diversion_risk": _b(
+        "An employee's salary bank account changed shortly before a salary run that pays them.",
+        "Changing where salary goes, days before payday, is how a stolen employee sign-in is turned into money. "
+        "Once paid, it is rarely recovered.",
+        ["Was the change made from an address or device the employee normally uses (Events, Lookup)?",
+         "Any failed sign-ins, a new sign-in address or a password reset for the employee before it?",
+         "Is the run still waiting for approval?"],
+        ["Call the employee on a number already on file (not one from the changed profile) to confirm.",
+         "If they did not make it: ask the company to hold the run, restore the old account, reset the "
+         "employee's password and end their sessions.",
+         "If the salary was already sent, the company should contact its bank at once."]),
+    "watchlist_hit": _b(
+        "Something an analyst put on the watchlist was active again: an address, a range or an account.",
+        "It was watched because it was already part of an incident or a suspicion. Its return is often the "
+        "next attempt, and no threshold rule needs to be crossed for this alert.",
+        ["What did it do this time (Lookup, All events)? Sign-ins that worked matter most.",
+         "Is the reason it was watched still true (Watchlist shows who added it and why)?",
+         "For an account: was the activity the owner's own (usual address, working hours)?"],
+        ["Ban the address or range if it is attacking again (Response).",
+         "For an account: reset its password and end its sessions if the activity was not the owner's.",
+         "Add a note to the case it came from; remove the entry once it no longer needs watching."]),
 }
 
 LEVEL = {"CRITICAL": KPI["critical"][1], "ERROR": KPI["errors"][1],
@@ -236,9 +305,9 @@ def brief_for(kind, value):
         title, sub, mitre = cls["label"], cls["family_label"] + " · " + value, cls["mitre"]
         if value.startswith("detection."):
             rule = value.split(".", 1)[1]
-            label, _, meaning = tax.DETECTIONS.get(rule, (cls["label"], [], ""))
+            _label, _, meaning = tax.DETECTIONS.get(rule, (cls["label"], [], ""))
             base = KPI["detections"][1]
-            b = _b(meaning or base["what"], base["why"], base["check"], base["respond"])
+            b = DETECTION.get(rule) or _b(meaning or base["what"], base["why"], base["check"], base["respond"])
         else:
             b = EVENT_TYPE.get(value) or FAMILY.get(cls["family"]) or GENERIC
     elif kind == "family":

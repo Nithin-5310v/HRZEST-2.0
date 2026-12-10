@@ -257,8 +257,8 @@
         <strong>Legend:</strong> &nbsp;
         Full Days = Login ≤9AM + Logout ≥6PM &nbsp;|&nbsp;
         Late Days = Login 9AM–1PM + Logout ≥6PM (10% deduction) &nbsp;|&nbsp;
-        Half Days = Login &gt;1PM OR Logout &lt;6PM (50% deduction) &nbsp;|&nbsp;
-        Absent = No attendance record (100% deduction)
+        Half Days = worked {{ half_min_hours|default('3') }} h or more, but under 75% of the shift &nbsp;|&nbsp;
+        Absent = No attendance record, or under {{ half_min_hours|default('3') }} h worked (100% deduction)
       </div>
 
 

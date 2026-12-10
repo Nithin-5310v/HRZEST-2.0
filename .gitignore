@@ -23,6 +23,8 @@ static/employee_docs/
 static/company_logos/
 static/id_card_templates/
 private_uploads/
+# GeoIP databases behind the SOC console's IP locations (scripts/update_geoip.sh)
+instance/geoip/
 venv/
 cert.pem
 key.pem
@@ -46,3 +48,12 @@ face_models/
 .claude/
 terraform/tfplan*
 backups/
+
+# Terraform (infra/terraform/): state holds resource details and secrets; tfvars holds this deployment's ids
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan*
+terraform.tfvars
+.terraform.lock.hcl.bak

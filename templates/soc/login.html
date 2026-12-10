@@ -7,81 +7,98 @@
   <meta name="color-scheme" content="dark light">
   <title>Sign in</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="/soc/assets/login.css">
+  <link rel="stylesheet" href="/socperson/assets/login.css">
+  {% if step == "code" %}
+  {#- The glass code card (templates/_glass_otp.html), its look only: the code
+      step runs no script, so the code box is drawn as six CSS slots. #}
+  <link rel="stylesheet" href="/static/glass-otp.css">
+  {% endif %}
 </head>
 <body>
   <main class="wrap">
+    {% if step == "code" %}
+    {% set gotp_action = "/socperson/login" %}
+    {% set gotp_resend = "/socperson/login" %}
+    {% set gotp_field = "code" %}
+    {% set gotp_maxlen = 7 %}
+    {% set gotp_pattern = "[0-9 ]*" %}
+    {% set gotp_hidden = {"action": "code"} %}
+    {% set gotp_resend_hidden = {"action": "resend"} %}
+    {% set gotp_restart_form = {"action": "restart"} %}
+    {% set gotp_restart_label = "Use a different email" %}
+    {% set gotp_user = email %}
+    {% set gotp_sub = "Check your email: if this address may sign in, a 6-digit code is on its way. It expires in " ~ minutes ~ " minutes." %}
+    {% set gotp_go = "Continue" %}
+    {% set gotp_brand = "Security Operations" %}
+    {% set gotp_auto = True %}
+    {% set gotp_solo = True %}
+    {% include "_glass_otp.html" %}
+    {% else %}
     <section class="card" aria-labelledby="h">
       <div class="brand" aria-hidden="true">
         <span class="hz-tile"><img src="/static/brand/hrzest-mark.svg" alt=""></span>
         <span>Security Operations</span>
       </div>
 
-      {% if step == "password" %}
+      {% if step == "password" and mode == "set" %}
+        <h1 id="h">Set your password</h1>
+        <p class="sub">One more step, once: choose a password for <strong>{{ email }}</strong> ({{ min_password }} characters or more). From now on, every sign-in asks for it after the emailed code.</p>
+      {% elif step == "password" %}
+        <h1 id="h">Enter your password</h1>
+        <p class="sub">The code was right. Now your password for <strong>{{ email }}</strong>.</p>
+      {% else %}
         <h1 id="h">Sign in</h1>
         <p class="sub">Authorised personnel only. Activity is logged.</p>
-      {% elif step == "setup" %}
-        <h1 id="h">First sign-in</h1>
-        <p class="sub">Hello <strong>{{ username }}</strong>. Enter the one-time setup code you were given separately from your password.</p>
-      {% elif step == "enroll" %}
-        <h1 id="h">Set up your authenticator</h1>
-        <p class="sub">Scan the QR code with an authenticator app, then enter the 6-digit code it shows.</p>
-      {% else %}
-        <h1 id="h">Verification code</h1>
-        <p class="sub">Enter the 6-digit code from your authenticator app, <strong>{{ username }}</strong>.</p>
       {% endif %}
 
       {% if error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
+      {% if notice %}<div class="notice" role="status">{{ notice }}</div>{% endif %}
 
       {% if step == "password" %}
-      <form method="post" action="/soc/login" autocomplete="on">
+      <form method="post" action="/socperson/login" autocomplete="on">
         <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-        <input type="hidden" name="action" value="password">
-        <label for="u">Username</label>
-        <input id="u" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+        <input type="hidden" name="action" value="{{ 'set_password' if mode == 'set' else 'password' }}">
+        {# Lets a password manager file the password under the right address. #}
+        <input type="email" name="username" value="{{ email }}" autocomplete="username" hidden readonly>
+        {% if mode == "set" %}
+        <label for="p">New password</label>
+        <input id="p" name="password" type="password" autocomplete="new-password" minlength="{{ min_password }}" maxlength="{{ max_password }}" required autofocus>
+        <label for="p2">Repeat it</label>
+        <input id="p2" name="confirm" type="password" autocomplete="new-password" minlength="{{ min_password }}" maxlength="{{ max_password }}" required>
+        <button type="submit">Set password and sign in</button>
+        {% else %}
         <label for="p">Password</label>
-        <input id="p" name="password" type="password" autocomplete="current-password" required>
-        <button type="submit">Continue</button>
-      </form>
-
-      {% elif step == "setup" %}
-      <form method="post" action="/soc/login" autocomplete="off">
-        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-        <input type="hidden" name="action" value="setup">
-        <label for="s">Setup code</label>
-        <input id="s" name="setup_code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX" required autofocus>
-        <button type="submit">Continue</button>
-      </form>
-
-      {% elif step == "enroll" %}
-      <img class="qr" src="{{ qr }}" alt="QR code for your authenticator app" width="200" height="200">
-      <p class="sub small">Cannot scan? Enter this key manually: <code>{{ secret }}</code></p>
-      <form method="post" action="/soc/login" autocomplete="off">
-        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-        <input type="hidden" name="action" value="code">
-        <label for="c">6-digit code</label>
-        <input id="c" name="code" type="text" inputmode="numeric" pattern="[0-9 ]*" maxlength="7" autocomplete="one-time-code" required autofocus>
-        <button type="submit">Activate and sign in</button>
-      </form>
-
-      {% else %}
-      <form method="post" action="/soc/login" autocomplete="off">
-        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-        <input type="hidden" name="action" value="code">
-        <label for="c">6-digit code</label>
-        <input id="c" name="code" type="text" inputmode="numeric" pattern="[0-9 ]*" maxlength="7" autocomplete="one-time-code" required autofocus>
+        <input id="p" name="password" type="password" autocomplete="current-password" maxlength="{{ max_password }}" required autofocus>
         <button type="submit">Sign in</button>
+        {% endif %}
       </form>
-      {% endif %}
-
-      {% if step != "password" %}
-      <form method="post" action="/soc/login" class="restart">
+      <form method="post" action="/socperson/login" class="restart">
         <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="action" value="restart">
-        <button type="submit" class="link">Use a different account</button>
+        <button type="submit" class="link">Start again with a different email</button>
       </form>
+      {% if mode != "set" %}
+      <p class="hint">Forgot it? Another SOC admin can reset it from Users &amp; audit; you then set a new one at your next sign-in.</p>
+      {% endif %}
+
+      {% else %}
+      <form method="post" action="/socperson/login" autocomplete="on">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="action" value="email">
+        <label for="e">Email</label>
+        <input id="e" name="email" type="email" autocomplete="email" autocapitalize="none" spellcheck="false" required autofocus>
+        <button type="submit">Send sign-in code</button>
+      </form>
+      {#- Shown by soc-login.js only where the browser supports passkeys. #}
+      <div class="passkey" id="pkBox" hidden>
+        <p class="or"><span>or</span></p>
+        <button type="button" class="secondary" id="pkBtn">Sign in with a passkey</button>
+        <div class="alert" role="alert" id="pkError" hidden></div>
+      </div>
+      <script src="/socperson/assets/soc-login.js" defer></script>
       {% endif %}
     </section>
+    {% endif %}
   </main>
 </body>
 </html>

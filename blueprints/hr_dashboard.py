@@ -22,11 +22,13 @@ the same form/workflow inline here.
 import datetime
 from flask import Blueprint, jsonify, render_template, request
 from database import get_db_connection
-from utils.auth import role_required, HR_ROLE
+from utils.auth import role_required, require_access, HR_ROLE
 from utils.helpers import (
     tpath, hr_scope_column, hr_scope_subquery, hr_scope_denied, get_company_settings, company_today, int_param,
+    audit_read,
 )
 from utils.attendance_utils import attendance_pct_series
+from utils.data_cache import data_cache
 
 hr_dashboard_bp = Blueprint("hr_dashboard", __name__)
 
@@ -107,6 +109,8 @@ def hr_dashboard():
 
 @hr_dashboard_bp.route("/api/hr_dashboard/employees")
 @role_required(HR_ROLE)
+@require_access("employees")
+@data_cache("hr_dashboard")
 def api_hr_dashboard_employees():
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
@@ -119,7 +123,7 @@ def api_hr_dashboard_employees():
     rows = cursor.fetchall()
     cursor.execute("SELECT DISTINCT employee_id FROM resignation_requests WHERE status='Accepted'")
     resigned_set = {r[0] for r in cursor.fetchall()}
-    cursor.execute("SELECT DISTINCT employee_id FROM leave_requests WHERE status='Approved' AND leave_date=CURRENT_DATE")
+    cursor.execute("SELECT DISTINCT employee_id FROM leave_requests WHERE status='Approved' AND leave_date=%s", (company_today(),))
     on_leave_set = {r[0] for r in cursor.fetchall()}
     cursor.close()
     db.close()
@@ -136,6 +140,8 @@ def api_hr_dashboard_employees():
 
 @hr_dashboard_bp.route("/api/hr_dashboard/attendance/today")
 @role_required(HR_ROLE)
+@require_access("attendance")
+@data_cache("hr_dashboard")
 def api_hr_dashboard_attendance_today():
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
@@ -171,6 +177,8 @@ def api_hr_dashboard_attendance_today():
 
 @hr_dashboard_bp.route("/api/hr_dashboard/leave/pending")
 @role_required(HR_ROLE)
+@require_access("leaves")
+@data_cache("hr_dashboard")
 def api_hr_dashboard_leave_pending():
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
@@ -236,6 +244,7 @@ def api_hr_dashboard_payroll_report():
         "net": e.get("net", 0),
         "payslip_url": tpath(f"/api/hr_dashboard/payroll/payslip/{e['emp_id']}/{year}/{month}"),
     } for e in salary_data]
+    audit_read("view_salary_report", "payroll", f"{year}-{month:02d}", employees=len(rows), via="hr_dashboard")
     return jsonify({"ok": True, "year": year, "month": month, "rows": rows})
 
 
@@ -249,12 +258,23 @@ def api_hr_dashboard_payslip(emp_id, year, month):
     payroll.py's _render_payslip_html()."""
     if hr_scope_denied(emp_id):
         return "Employee not found", 404
-    from blueprints.payroll import _render_payslip_html
-    return _render_payslip_html(emp_id, year, month)
+    from blueprints.payroll import _render_payslip_html, payslip_pdf_response
+    if request.args.get("pdf") == "1":
+        resp = payslip_pdf_response(emp_id, year, month)
+        if not isinstance(resp, tuple):
+            audit_read("download_payslip", "payroll", f"{emp_id}:{year}-{month:02d}", via="hr_dashboard")
+        return resp
+    html = _render_payslip_html(emp_id, year, month,
+                                download_url=tpath(f"/api/hr_dashboard/payroll/payslip/{emp_id}/{year}/{month}?pdf=1"))
+    if isinstance(html, str):
+        audit_read("view_payslip", "payroll", f"{emp_id}:{year}-{month:02d}", via="hr_dashboard")
+    return html
 
 
 @hr_dashboard_bp.route("/api/hr_dashboard/payroll/overtime")
 @role_required(HR_ROLE)
+@require_access("overtime")
+@data_cache("hr_dashboard")
 def api_hr_dashboard_overtime():
     today = company_today()
     year = int_param(request.args.get("year", today.year))
@@ -280,6 +300,7 @@ def api_hr_dashboard_overtime():
 
 @hr_dashboard_bp.route("/api/hr_dashboard/reports")
 @role_required(HR_ROLE)
+@data_cache("hr_dashboard")
 def api_hr_dashboard_reports():
     """Scoped analytics for an HR session's assigned employees only --
     same metric shapes as blueprints/admin_views.py's admin-only /analytics
@@ -344,6 +365,8 @@ def api_hr_dashboard_reports():
 
 @hr_dashboard_bp.route("/api/hr_dashboard/onboarding")
 @role_required(HR_ROLE)
+@require_access("onboarding")
+@data_cache("hr_dashboard")
 def api_hr_dashboard_onboarding():
     """New-joiner checklist/progress for this HR session's assigned
     employees -- same scoped query shape as blueprints/onboarding.py's own
@@ -386,6 +409,8 @@ def api_hr_dashboard_onboarding():
 
 @hr_dashboard_bp.route("/api/hr_dashboard/performance")
 @role_required(HR_ROLE)
+@require_access("performance")
+@data_cache("hr_dashboard")
 def api_hr_dashboard_performance():
     """Current-quarter review status for this HR session's assigned
     employees -- same scoped query shape as blueprints/performance.py's
@@ -417,6 +442,8 @@ def api_hr_dashboard_performance():
 
 @hr_dashboard_bp.route("/api/hr_dashboard/tickets")
 @role_required(HR_ROLE)
+@require_access("tickets")
+@data_cache("hr_dashboard")
 def api_hr_dashboard_tickets():
     """Open/in-progress support tickets for this HR session's assigned
     employees -- same scoped query shape as blueprints/leave.py's
@@ -444,6 +471,7 @@ def api_hr_dashboard_tickets():
 
 @hr_dashboard_bp.route("/api/hr_dashboard/policies")
 @role_required(HR_ROLE)
+@data_cache("hr_dashboard")
 def api_hr_dashboard_policies():
     """Company-wide, not per-assigned-employee (see blueprints/policies.py's
     own docstring) -- every policy, published or not, since this is the
@@ -466,6 +494,7 @@ def api_hr_dashboard_policies():
 
 @hr_dashboard_bp.route("/api/hr_dashboard/holidays")
 @role_required(HR_ROLE)
+@data_cache("hr_dashboard")
 def api_hr_dashboard_holidays():
     """Company-wide by nature -- add_holiday()/delete_holiday()/
     import_indian_holidays() (blueprints/leave.py) are already HR-reachable

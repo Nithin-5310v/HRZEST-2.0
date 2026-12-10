@@ -3,7 +3,7 @@
 import pytest
 from cryptography.fernet import Fernet
 
-from utils.pii_crypto import PiiCipher, DecryptionError, looks_encrypted, PREFIX
+from utils.pii_crypto import PiiCipher, DecryptionError, looks_like_fernet, looks_like_v2, PREFIX
 
 
 @pytest.fixture
@@ -66,7 +66,7 @@ def test_previous_key_decrypts_but_primary_encrypts(key):
 def test_plaintext_is_not_ciphertext(key):
     c = PiiCipher([key])
     for v in ("Female", "1988-03-10", "hz2:", "gAAAAA-not-really"):
-        assert not looks_encrypted(v)
+        assert not looks_like_v2(v) and not looks_like_fernet(v)
         with pytest.raises(ValueError):
             c.decrypt(v)
 
@@ -91,10 +91,12 @@ def test_bytes_round_trip_and_legacy_passthrough(key):
         c.decrypt_bytes(blob[:-1] + bytes([blob[-1] ^ 1]))
 
 
-def test_storage_encrypts_on_disk_and_open_private_decrypts(tmp_path):
+def test_storage_encrypts_on_disk_and_open_private_decrypts(tmp_path, monkeypatch):
     import io as _io
     from werkzeug.datastructures import FileStorage
+    from utils import storage
     from utils.storage import save_private, open_private
+    monkeypatch.setattr(storage, "_APP_ROOT", str(tmp_path))     # open_private reads only <root>/private_uploads
     data = b"\x89PNG secret aadhaar scan"
     ref, err = save_private(str(tmp_path), FileStorage(stream=_io.BytesIO(data), filename="a.png"), "docs/a.png")
     assert err is None
@@ -104,10 +106,12 @@ def test_storage_encrypts_on_disk_and_open_private_decrypts(tmp_path):
     assert [p.name for p in (tmp_path / "private_uploads" / "docs").iterdir()] == ["a.png"]   # no temp leftovers
 
 
-def test_encrypt_private_uploads_script(tmp_path, capsys):
+def test_encrypt_private_uploads_script(tmp_path, capsys, monkeypatch):
     import importlib.util
     import os as _os
+    from utils import storage
     from utils.storage import open_private
+    monkeypatch.setattr(storage, "_APP_ROOT", str(tmp_path))     # open_private reads only <root>/private_uploads
     root = tmp_path / "private_uploads" / "x"
     root.mkdir(parents=True)
     (root / "old.pdf").write_bytes(b"legacy plaintext")

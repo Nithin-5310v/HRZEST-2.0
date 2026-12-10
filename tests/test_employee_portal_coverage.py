@@ -6,6 +6,7 @@ api_employee_auth_config, api_employee_logout.
 import hashlib
 import datetime
 import secrets
+from tests.conftest import with_local_scripts  # noqa: E402
 
 
 def _emp_session(client, seed_employee):
@@ -87,7 +88,7 @@ class TestEmployeePortalStoredXssEscaping:
         _emp_session(client, seed_employee)
         rv = client.get("/employee_portal")
         assert rv.status_code == 200
-        body = rv.data.decode("utf-8")
+        body = with_local_scripts(rv.data.decode("utf-8"))   # + static/js the page loads
         # The innerHTML sink specifically -- NOT the only other b.name
         # reference in the file (a browser Notification() call's `body`
         # text, which renders as plain text, not HTML, so it's not a sink).
@@ -98,17 +99,21 @@ class TestEmployeePortalStoredXssEscaping:
         _emp_session(client, seed_employee)
         rv = client.get("/employee_portal")
         assert rv.status_code == 200
-        body = rv.data.decode("utf-8")
+        body = with_local_scripts(rv.data.decode("utf-8"))   # + static/js the page loads
         assert "escHtml(result.name)" in body
         assert "+ result.name +" not in body
 
-    def test_incentive_details_are_escaped(self, client, seed_employee):
+    def test_incentive_details_are_not_spliced_unescaped(self, client, seed_employee):
+        """Incentive titles/notes were only rendered into HTML by the payslip
+        modal's loadPayslip(), which nothing opened and which was removed;
+        the inline payslip shows just the amount and the Earnings view uses
+        auto-escaped Jinja. If page JS renders them again, it must escape."""
         _emp_session(client, seed_employee)
         rv = client.get("/employee_portal")
         assert rv.status_code == 200
-        body = rv.data.decode("utf-8")
-        assert "escHtml(i.title)" in body
-        assert "escHtml(i.notes)" in body
+        body = with_local_scripts(rv.data.decode("utf-8"))   # + static/js the page loads
+        for field in ("i.title", "i.notes"):
+            assert body.count(field) == body.count(f"escHtml({field})")
 
 
 class TestShowViewClosesSidebarSafely:
@@ -132,7 +137,7 @@ class TestShowViewClosesSidebarSafely:
         _emp_session(client, seed_employee)
         rv = client.get("/employee_portal")
         assert rv.status_code == 200
-        body = rv.data.decode("utf-8")
+        body = with_local_scripts(rv.data.decode("utf-8"))   # + static/js the page loads
         assert "if (typeof closeSidebar === 'function') closeSidebar();" in body
         assert "\n        closeSidebar();" not in body
 
@@ -235,6 +240,36 @@ class TestUpdateMyProfile:
             "uan_number":   "100123456789",
         })
         assert rv.status_code == 302
+
+    def test_web_bank_change_reaches_the_soc_rules(self, client, db_engine, seed_employee):
+        """The app's twin always wrote this audit row; the web route didn't,
+        so the SOC's sensitive_admin_change and payroll_off_hours rules never
+        saw a web change of the account salary is paid into."""
+        import utils.detections as det
+        emp_id = seed_employee["employee_id"]
+        cur = db_engine.cursor()
+        cur.execute("SELECT COALESCE(MAX(id), 0) FROM audit_logs")
+        before = cur.fetchone()[0]
+        _emp_session(client, seed_employee)
+        client.post("/update_my_bank_details", data={"bank_account": "123456789", "bank_ifsc": "CIBN0000001"})
+        cur.execute("SELECT actor, actor_type, target_id, detail FROM audit_logs "
+                    "WHERE id > %s AND action='update_bank_details'", (before,))
+        assert cur.fetchall() == [(emp_id, "employee", emp_id, "Updated via web portal")]
+        rule = next(r for r in det.RULES if r.name == "sensitive_admin_change")
+        cur.execute(rule.sql, rule.params())
+        assert any(row[1] == emp_id and row[2] == "update_bank_details" for row in cur.fetchall())
+        cur.close()
+
+    def test_web_profile_change_is_audited_like_the_app(self, client, db_engine, seed_employee):
+        emp_id = seed_employee["employee_id"]
+        cur = db_engine.cursor()
+        cur.execute("SELECT COALESCE(MAX(id), 0) FROM audit_logs")
+        before = cur.fetchone()[0]
+        _emp_session(client, seed_employee)
+        client.post("/update_my_profile", data={"city": "Chennai"})
+        cur.execute("SELECT actor, action FROM audit_logs WHERE id > %s", (before,))
+        assert cur.fetchall() == [(emp_id, "update_profile")]
+        cur.close()
 
 
 # ── add/delete experience ─────────────────────────────────────────────────────

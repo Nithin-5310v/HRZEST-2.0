@@ -2,6 +2,7 @@ import axios from 'axios';
 import { Alert } from 'react-native';
 import { API_BASE_URL } from '../config';
 import { secureGetItem } from '../utils/secureStorage';
+import { normalizeApiError } from './errors';
 
 const client = axios.create({ baseURL: API_BASE_URL, timeout: 10000 });
 
@@ -13,7 +14,9 @@ const client = axios.create({ baseURL: API_BASE_URL, timeout: 10000 });
 // Company URL -- and sends every API call under it. Sign-up calls belong to
 // no company yet, so they never get one.
 let companySlug = '';
-const COMPANYLESS_PATHS = ['/api/create_org', '/api/company/resolve'];
+// /api/forgot_password searches every company for the email, so a company
+// remembered from an earlier sign-in must not narrow it.
+const COMPANYLESS_PATHS = ['/api/create_org', '/api/company/resolve', '/api/forgot_password'];
 
 export const setCompanySlug = (slug) => {
   companySlug = slug || '';
@@ -91,6 +94,10 @@ An admin can renew it at hrzest.com (sign in, then pay the outstanding bill).`,
 client.interceptors.response.use(
   (response) => response,
   async (error) => {
+    // Every failure gets a readable reason (api/errors.js): an HTML error
+    // page or empty body becomes { ok: false, msg: "Server unreachable: ..." },
+    // a dropped connection "Network error: ...".
+    normalizeApiError(error);
     const status = error?.response?.status;
     if (status === 402 && error?.response?.data?.billing_locked) {
       explainBillingLock(error.response.data);
@@ -120,10 +127,17 @@ export const resolveCompany = (q) => client.get('/api/company/resolve', { params
 export const signInAccount = (identifier, password) =>
   client.post('/api/signin', { identifier, password });
 
+// "Forgot password?" (blueprints/auth.py's /api/forgot_password): emails a
+// reset link to the account with this email. 200 { ok, msg } when sent;
+// 404 when no account has this email.
+export const requestPasswordReset = (email) =>
+  client.post('/api/forgot_password', { email });
+
 export const adminLogin = (username, password) =>
   client.post('/api/login', { username, password });
 
-// Step 2: exchange the challenge_id + emailed code for the Bearer token.
+// Step 2: exchange the challenge_id + emailed code for the Bearer token --
+// admin and employee sign-ins alike; the answer says which ("account").
 export const verifyAdminLogin = (challenge_id, otp_code) =>
   client.post('/api/login/verify', { challenge_id, otp_code });
 
@@ -131,7 +145,26 @@ export const adminLogout = () => client.post('/api/logout');
 
 export const fetchDashboard = () => client.get('/api/dashboard');
 
-export const fetchEmployees = () => client.get('/api/employees');
+// The whole staff list. The server pages it (it used to send only the
+// first 50, so bigger companies saw part of their staff and search missed
+// the rest); this asks for 500 a page and follows the pages to the end.
+// Answers like a single response: { data: { ok, total, employees } }.
+const EMPLOYEES_PAGE = 500;
+export const fetchEmployees = async () => {
+  const first = await client.get('/api/employees', { params: { page: 1, per_page: EMPLOYEES_PAGE } });
+  const data = first?.data || {};
+  if (!data.ok) return first;
+  const employees = [...(data.employees || [])];
+  const total = Number(data.total) || employees.length;
+  const pageSize = Number(data.per_page) || EMPLOYEES_PAGE;
+  for (let page = 2; employees.length < total && page <= Math.ceil(total / pageSize); page += 1) {
+    const next = await client.get('/api/employees', { params: { page, per_page: EMPLOYEES_PAGE } });
+    const more = next?.data?.employees || [];
+    if (!more.length) break;
+    employees.push(...more);
+  }
+  return { ...first, data: { ...data, employees, total } };
+};
 
 // ── Admin: Mark Attendance ──────────────────────────────────────────
 export const fetchAttendanceEmployees = (date) =>
@@ -150,11 +183,6 @@ export const fetchShifts = () => client.get('/api/shifts');
 
 export const createShift = (name, start_time, half_time, end_time) =>
   client.post('/api/shifts', { name, start_time, half_time, end_time });
-
-export const deleteShift = (sid) => client.delete(`/api/shifts/${sid}`);
-
-export const assignShift = (emp_id, shift_id) =>
-  client.post('/api/shifts/assign', { emp_id, shift_id });
 
 export const fetchMonthlyReport = (year, month) =>
   client.get('/api/monthly_report', { params: { year, month } });
@@ -188,16 +216,6 @@ export const fetchDepartments = () => client.get('/api/departments');
 // ── Employee API ───────────────────────────────────────────────────
 export const employeeLogin = (employee_id, password) =>
   client.post('/api/employee/login', { employee_id, password });
-
-export const employeeSignup = (employee_id, name, password, email = '', role = 'Employee', department = 'Engineering') =>
-  client.post('/api/employee/signup', {
-    employee_id,
-    name,
-    password,
-    email,
-    role,
-    department,
-  });
 
 export const changePassword = (current_password, new_password) =>
   client.post('/api/employee/change-password', { current_password, new_password });
@@ -256,11 +274,20 @@ export const fetchCompanyPolicies = () => client.get('/api/employee/company_poli
 // switch back).
 export const fetchMyEmployeeSession = () => client.post('/api/hr/my_employee_session');
 
+// The owner admin's own employee profile, if made: { linked_employee_id, name }
+// (both null otherwise). Its admin token then works on the employee check-in
+// and attendance endpoints, which is all the Me tab needs.
+export const fetchAdminMe = () => client.get('/api/admin/me');
+
+// The signed-in employee's OWN photo (Profile screen).
 export const uploadEmployeePhoto = (formData) =>
   client.post('/api/employee/photo', formData, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 30000 });
 
-export const qrFaceCheckin = (formData) =>
-  client.post('/api/employee/qr-face-checkin', formData, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 30000 });
+// An admin setting another employee's photo (Staff screen). Not the route
+// above: that one always changes the token's own record.
+export const uploadPhotoForEmployee = (empId, formData) =>
+  client.post(`/api/employees/${encodeURIComponent(empId)}/photo`, formData,
+    { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 30000 });
 
 export const getAuthConfig = () =>
   client.get('/api/employee/auth-config');
@@ -279,9 +306,6 @@ export const getPhotoUrl = (empId) => `${API_BASE_URL}${withCompany(`/dataset/${
 export const employeeLogout = () => client.post('/api/employee/logout');
 
 export const fetchEmployeePortal = () => client.get('/api/employee/portal');
-
-export const employeeCheckin = (lat, lon, extra = {}) =>
-  client.post('/api/employee/checkin', { lat, lon, ...extra });
 
 // Single-use liveness challenge for a face check-in (server picks the action).
 export const getAttendanceChallenge = (employeeId) =>
@@ -318,8 +342,11 @@ export const fetchEmployeeLeaves = () => client.get('/api/employee/leaves');
 export const cancelLeaveRequest = (lid) =>
   client.post(`/api/employee/cancel_leave/${lid}`);
 
-export const requestOvertime = (date, reason) =>
-  client.post('/api/employee/request_overtime', { date, reason });
+// start / end: the overtime's From-To time ("18:30", "20:30"). It goes to the
+// employee's assigned HR; once approved they can check in again for it, and
+// the time worked inside it is paid (utils/overtime_requests.py).
+export const requestOvertime = (date, start, end, reason) =>
+  client.post('/api/employee/request_overtime', { date, start, end, reason });
 
 export const fetchMyOvertime = () => client.get('/api/employee/my_overtime');
 
@@ -396,14 +423,11 @@ export const addEmployee = (employeeData) =>
 // the backend, Bearer or session-based, and none had a mobile caller left
 // after removing the broken UI that used them.
 //
-// editEmployee/deleteEmployee/getEmployeeDetail DO have real Bearer-token
-// backends -- blueprints/employees.py's api_employee_detail (GET),
-// api_edit_employee (PUT), api_delete_employee (DELETE), all at
-// /api/employees/<emp_id> (RESTful method dispatch on one path, not a
-// /edit or /delete suffix, which is why an earlier pass here concluded
-// they didn't exist).
-export const getEmployeeDetail = (empId) => client.get(`/api/employees/${empId}`);
-
+// editEmployee/deleteEmployee DO have real Bearer-token backends --
+// blueprints/employees.py's api_edit_employee (PUT) and
+// api_delete_employee (DELETE), both at /api/employees/<emp_id> (RESTful
+// method dispatch on one path, not a /edit or /delete suffix, which is
+// why an earlier pass here concluded they didn't exist).
 export const editEmployee = (empId, employeeData) =>
   client.put(`/api/employees/${empId}`, {
     name: employeeData.name,
@@ -425,10 +449,6 @@ export const sendEmailBlast = (targetType, targetValue, subject, body) =>
   client.post('/api/admin/email-blast', { target_type: targetType, target_value: targetValue, subject, body });
 export const fetchAiHelpdeskResponse = (query) => client.post('/api/ai/hr-helpdesk', { query });
 
-export const evaluateInterview = (candidateName, position, notes) =>
-  client.post('/api/ai/evaluate-interview', { candidate_name: candidateName, position, notes });
-
-export const fetchAttritionAnalytics = () => client.get('/api/ai/attrition-analytics');
 // compoffAction/api_compoff_action removed together -- the backend route
 // referenced a compoff_balances (plural) table that is never created
 // anywhere in this codebase's schema, so it silently 500'd/no-op'd on
@@ -436,7 +456,6 @@ export const fetchAttritionAnalytics = () => client.get('/api/ai/attrition-analy
 // to wire up anyway (comp-off is credited automatically from approved
 // overtime -- see blueprints/leave.py's overtime_action()). See
 // api_compoff()'s docstring for the read-side fix.
-export const updateSettings = (settingsData) => client.post('/api/settings/update', settingsData);
 
 // ── Additional Parity APIs ──────────────────────────────────────────
 export const sendPayslipEmail = (empId, year, month) =>
@@ -453,6 +472,11 @@ export const unlockPayroll = (year, month) => client.post('/api/payroll/unlock',
 // React Native has no reliable blob/arraybuffer download path, but a plain
 // JSON response decodes cleanly with expo-file-system's base64 file write
 // (see src/utils/fileShare.js's shareBase64File).
+// The signed-in employee's own payslip as a PDF (base64 JSON, same reason as
+// fetchSalaryReportExport below); saved with shareBase64File.
+export const fetchMyPayslipPdf = (year, month) =>
+  client.get('/api/employee/payslip_pdf', { params: { year, month } });
+
 export const fetchSalaryReportExport = (year, month) =>
   client.get('/api/payroll/salary_report_export', { params: { year, month } });
 
@@ -508,16 +532,10 @@ export const deleteDocument = (docId) => client.delete(`/api/documents/${docId}`
 export const broadcastNotification = (title, message, audience = 'all') =>
   client.post('/api/notifications/broadcast', { title, message, audience });
 
-export const addDepartment = (name, code = '') =>
-  client.post('/api/departments/add', { name, code });
-
-export const deleteDepartment = (deptId) =>
-  client.post(`/api/departments/${deptId}/delete`);
-
 // ── Seats & Billing ───────────────────────────────────────────────
 // Employee-count-vs-plan-limit + monthly auto-debit status -- same
-// underlying data as the web app's Seats & Billing page
-// (templates/seat_checkout.html), served here as JSON.
+// underlying data as the web app's Settings -> Billing section
+// (templates/settings/_fin_billing.html), served here as JSON.
 export const fetchBillingStatus = () => client.get('/api/billing_status');
 
 // Buying seats / enabling auto-debit needs Razorpay Checkout, which this

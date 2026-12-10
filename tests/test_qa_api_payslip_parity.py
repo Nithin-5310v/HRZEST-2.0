@@ -76,15 +76,17 @@ def test_api_payslip_email_matches_the_web_payslip_email(client, seed_admin, pay
     emp, year, month = payroll_month
     sent = []
     monkeypatch.setattr(payroll, "get_email_config", lambda: SMTP)
-    monkeypatch.setattr(payroll, "send_email_smtp", lambda to, subject, html, cfg, **k: sent.append(("web", html)))
-    monkeypatch.setattr(payroll, "send_email_async", lambda to, subject, html, cfg, **k: sent.append(("api", html)))
+    # Both routes send the same message with the payslip PDF attached
+    # (utils/payslip.py, 2026-12-02), through the same sender.
+    monkeypatch.setattr(payroll, "send_email_smtp",
+                        lambda to, subject, html, cfg, **k: sent.append((html, k.get("attachment_filename"))))
     with client.session_transaction() as sess:
         sess["admin_logged_in"] = True
         sess["admin_username"] = seed_admin["username"]
         sess["admin_role"] = "admin"
     assert client.post("/send_salary_email", data={"emp_id": emp, "year": year, "month": month}).get_json()["ok"]
     token = _admin_token(client, seed_admin)
-    assert client.post("/api/send_salary_email", json={"emp_id": emp, "year": year, "month": month},
+    # force: the same payslip again within minutes is otherwise refused as a duplicate.
+    assert client.post("/api/send_salary_email", json={"emp_id": emp, "year": year, "month": month, "force": True},
                        headers={"Authorization": f"Bearer {token}"}).get_json()["ok"]
-    html = dict(sent)
-    assert html["api"] == html["web"]
+    assert len(sent) == 2 and sent[0] == sent[1] and sent[0][1].endswith(".pdf")

@@ -50,12 +50,19 @@ def main(argv=None):
     ap.add_argument("--emit-anchor", action="store_true", help="print one anchor JSON line per chain")
     ap.add_argument("--anchors", help="JSONL file of previously emitted anchors to check against")
     ap.add_argument("--json", action="store_true", help="print the full report as JSON")
+    ap.add_argument("--archive-dir", default=os.environ.get("SECURITY_EVENTS_ARCHIVE_DIR", ""),
+                    help="security_events archives (utils/event_retention.py): an anchor that points at an "
+                         "archived row counts as present; default SECURITY_EVENTS_ARCHIVE_DIR")
     args = ap.parse_args(argv)
 
     from database import get_db_connection, owner_privileges
     from utils.audit_chain import list_chained_schemas, verify_schema, build_anchor
 
     anchors = _load_anchors(args.anchors) if args.anchors else {}
+    archived = set()
+    if anchors and args.archive_dir:
+        from utils.event_retention import archived_hashes
+        archived = archived_hashes(args.archive_dir)
     reports = []
     try:
         with owner_privileges():
@@ -64,7 +71,7 @@ def main(argv=None):
             schemas = args.schema or list_chained_schemas(cur)
             for schema in schemas:
                 per_table = {t: anchors.get((schema, t), []) for t in ("audit_logs", "security_events")}
-                reports.extend(verify_schema(cur, schema, per_table))
+                reports.extend(verify_schema(cur, schema, per_table, archived=archived))
             cur.close()
             conn.close()
     except Exception as exc:  # noqa: BLE001 -- CLI boundary

@@ -7,14 +7,14 @@ flask-cors>=6.0.5
 flask-limiter>=4.1.1
 limits>=5.8.0
 werkzeug>=3.1.9
-gunicorn>=26.2.0
+gunicorn>=27.0.1
 
 # ── Database ───────────────────────────────────────────────────────────────────
 psycopg2-binary>=2.9.13
 
 # ── Face recognition & image processing ───────────────────────────────────────
 face-recognition>=1.3.0
-numpy>=2.5.4
+numpy>=2.5.5
 pillow>=13.0.0
 
 # ── QR codes ──────────────────────────────────────────────────────────────────
@@ -29,7 +29,7 @@ openpyxl>=3.1.5
 # generator (_generate_offer_letter_pdf, blueprints/onboarding.py) directly,
 # unmocked — passing there across many full-suite runs is the actual smoke
 # test this comment used to say was still needed.
-reportlab>=5.1.0,<6.0.0
+reportlab>=5.1.2,<6.0.0
 
 # ── Cryptography & auth ───────────────────────────────────────────────────────
 cryptography>=50.0.2
@@ -38,14 +38,10 @@ bcrypt>=5.0.0
 # Argon2id password hashing (utils/auth.py); bcrypt above stays for verifying
 # and upgrading existing hashes on login.
 argon2-cffi>=25.1.0
-pyotp>=2.10.0
+pyotp>=2.12.2
 
 # ── Cache / rate-limit backend ────────────────────────────────────────────────
-redis>=8.1.0
-
-# ── Background job queue (utils/task_queue.py) -- only used once REDIS_URL
-# is set; a no-op dependency otherwise (sync fallback needs no import at all)
-rq>=3.0.0
+redis>=8.2.0
 
 # ── Scheduled cron jobs (wsgi.py: daily attendance report, auto-debit sync,
 # billing dunning, salary disbursement prep) -- wsgi.py already imported this
@@ -56,6 +52,11 @@ apscheduler>=3.11.3
 
 # ── Malware scanning ──────────────────────────────────────────────────────────
 clamd>=1.0.2
+
+# ── IP locations in the SOC console ───────────────────────────────────────────
+# Reads the GeoIP .mmdb files on the server (utils/ip_geo.py); no lookups leave
+# the box. Without the files it does nothing.
+maxminddb>=3.3.0
 
 # ── Utilities ─────────────────────────────────────────────────────────────────
 python-dotenv>=1.2.4

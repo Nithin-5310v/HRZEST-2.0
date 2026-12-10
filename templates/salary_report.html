@@ -208,15 +208,17 @@
         <div>
           <h1><span class="page-icon"><i class="ti ti-currency-rupee"></i></span>Salary Report <span class="month-tag">— {{ month_name }}</span></h1>
           <p>
-            <span class="rule-chip"><i class="ti ti-clock-hour-4 hz-ico" aria-hidden="true"></i> Late Login {{ late_rate }}%</span>
-            <span class="rule-chip"><i class="ti ti-clock" aria-hidden="true"></i> Half Day {{ half_rate }}%</span>
+            <span class="rule-chip"><i class="ti ti-clock-hour-4 hz-ico" aria-hidden="true"></i> Late login deduction {{ late_rate }}%</span>
+            <span class="rule-chip"><i class="ti ti-clock" aria-hidden="true"></i> Half day deduction {{ half_rate }}%</span>
             <span class="rule-chip"><i class="ti ti-circle-x" aria-hidden="true"></i> Absent 100%</span>
           </p>
         </div>
         <div class="u-d-flex u-ai-center u-gap-10 u-mt-32 u-fxw-wrap">
+          {% if is_administrator() %}
           <a class="u-d-inline-flex u-ai-center u-gap-6 u-p-8-16 u-br-9 u-tdec-none u-fs-13 u-fw-700" style="background:#eef2ff;color:#4f46e5;border:1.5px solid #c7d2fe;" href="{{ tpath('/payroll_settings') }}">
             <i class="ti ti-adjustments-horizontal"></i> Payroll Settings
           </a>
+          {% endif %}
           <a class="u-d-inline-flex u-ai-center u-gap-6 u-p-8-16 u-br-9 u-tdec-none u-fs-13 u-fw-700" style="background:#eef2ff;color:#4f46e5;border:1.5px solid #c7d2fe;" href="{{ tpath('/admin_payslips') }}">
             <i class="ti ti-file-invoice"></i> Payslip Lookup
           </a>
@@ -254,8 +256,10 @@
           <button type="button" class="btn-action btn-email-all" id="sendAllBtn" data-on-click="sendAllEmails()">
             <i class="ti ti-send"></i> Send All Salary Slips
           </button>
-          {% else %}
+          {% elif is_administrator() %}
           <a href="{{ tpath('/email_config') }}" class="btn-action btn-setup-email"><i class="ti ti-alert-triangle"></i> Setup Email First</a>
+          {% else %}
+          <span class="btn-action btn-setup-email" title="Only the Administrator can set up email"><i class="ti ti-alert-triangle"></i> Email isn't set up</span>
           {% endif %}
           {% if is_locked %}
           <button class="btn-action btn-lock" type="button" data-on-click="unlockPayroll()">
@@ -380,11 +384,12 @@
                   ₹{{ "%.2f" | format(e.full_earn) }}
                 </td>
                 <td class="amt-late"
-                  title="{{ e.late_days }} days × ₹{{ '%.2f'|format(e.spd) }} × {{ 100 - late_rate }}%">
+                  title="{{ e.late_days }} late days × ₹{{ '%.2f'|format(e.spd) }}, less the {{ e.late_pct }}% late-login deduction (₹{{ '%.2f'|format(e.late_ded) }})">
                   ₹{{ "%.2f" | format(e.late_earn) }}
+                  {% if e.late_ded %}<div class="u-fs-11 u-c-dc2626">−₹{{ "%.2f" | format(e.late_ded) }} ({{ e.late_pct }}%)</div>{% endif %}
                 </td>
                 <td class="amt-late"
-                  title="{{ e.half_days }} days × ₹{{ '%.2f'|format(e.spd) }} × {{ 100 - half_rate }}%">
+                  title="{{ e.half_days }} half days × ₹{{ '%.2f'|format(e.spd) }}, less the {{ e.half_pct }}% half-day deduction (₹{{ '%.2f'|format(e.half_ded) }})">
                   ₹{{ "%.2f" | format(e.half_earn) }}
                 </td>
                 {% if (e.incentive | default(0)) > 0 %}
@@ -393,7 +398,9 @@
                 <td class="u-c-94a3b8">—</td>
                 {% endif %}
                 <td style="color:#64748b;" title="PF ₹{{ '%.2f'|format(e.pf) }} · PT ₹{{ '%.2f'|format(e.pt) }} · TDS ₹{{ '%.2f'|format(e.tds) }}">−₹{{ "%.2f" | format(e.statutory) }}</td>
-                <td class="amt-net">₹{{ "%.2f" | format(e.net) }}</td>
+                <td class="amt-net">₹{{ "%.2f" | format(e.net) }}
+                  {% if e.early_ded %}<div class="u-fs-11 u-c-dc2626" title="{{ e.early_days }} early logout day(s): {{ e.early_hours }} whole hour(s) before the shift end × ₹{{ '%.2f'|format(e.hourly_rate) }} an hour">−₹{{ "%.2f" | format(e.early_ded) }} early logout ({{ e.early_hours }} h)</div>{% endif %}
+                </td>
                 <td>
                   <div class="action-col">
                     <div class="btn-group">
@@ -463,8 +470,11 @@
         <ul class="rules-list">
           <li><i class="ti ti-circle-check" aria-hidden="true"></i><span><strong>Full Day</strong> — Login ≤ 9:00 AM + Logout ≥ 6:00 PM → No deduction (100% pay)</span></li>
           <li><i class="ti ti-clock-exclamation" aria-hidden="true"></i><span><strong>Late – Full Day</strong> — Login 9:00 AM–1:00 PM + Logout ≥ 6:00 PM → {{ late_rate }}% deduction</span></li>
-          <li><i class="ti ti-clock" aria-hidden="true"></i><span><strong>Half Day</strong> — Login after 1:00 PM OR Logout before 1:00 PM OR Logout 1:00–6:00 PM → {{ half_rate }}% deduction</span></li>
-          <li><i class="ti ti-circle-x" aria-hidden="true"></i><span><strong>Absent</strong> — No attendance record → 100% deduction (no pay)</span></li>
+          <li><i class="ti ti-clock" aria-hidden="true"></i><span><strong>Half Day</strong> — Worked at least {{ half_min_hours|default('3') }} h but under 75% of the shift → {{ half_rate }}% deduction</span></li>
+          <li><i class="ti ti-circle-x" aria-hidden="true"></i><span><strong>Absent</strong> — No attendance record, or under {{ half_min_hours|default('3') }} h worked → 100% deduction (no pay)</span></li>
+          {% if early_on %}
+          <li><i class="ti ti-door-exit" aria-hidden="true"></i><span><strong>Early Logout</strong> — Checked out more than {{ grace_minutes }} min before the shift end → the day is paid by its login (full, late or half day) less each whole hour missed at the hourly rate (day's pay ÷ shift hours){% if early_since %}, from {{ early_since }}{% endif %}</span></li>
+          {% endif %}
           <li><i class="ti ti-calendar-event" aria-hidden="true"></i><span><strong>Holiday</strong> — Public holiday → Paid as Full Day (no attendance required)</span></li>
           <li><i class="ti ti-calendar-off" aria-hidden="true"></i><span><strong>Leave (Approved)</strong> — Approved leave day → Not counted as a working day (no pay, no deduction)</span></li>
           <li><i class="ti ti-receipt" aria-hidden="true"></i><span><strong>PF, PT &amp; TDS</strong> — From Payroll Settings, deducted from the earnings above → Net Payable is what is paid and what the payslip shows</span></li>

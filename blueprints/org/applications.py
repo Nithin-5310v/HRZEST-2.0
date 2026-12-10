@@ -11,6 +11,7 @@ from utils.helpers import _safe_app_url, save_application_document
 from .duplicates import _record_duplicate_alert, check_duplicate_name
 from .provisioning import provision_tenant, send_portal_ready_email
 from .validation import _slug_for_company
+from utils.tokens import waf_safe_token
 
 
 _OTP_TTL_MINUTES = 5
@@ -132,7 +133,7 @@ def send_application_rejected_email(to_email, company_name, reason, status_url=N
 
 
 def _generate_access_token():
-    return secrets.token_urlsafe(32)
+    return waf_safe_token(32)
 
 
 def _load_application(application_id, access_token):
@@ -448,7 +449,7 @@ def _reject_application_reviewed(application, reviewed_by, reason):
         return False, "Application is not yet provisioned."
     from database import get_master_db
     from utils.auth import _hash_token
-    new_token = secrets.token_urlsafe(32)
+    new_token = waf_safe_token(32)
     conn = get_master_db()
     cur = conn.cursor(buffered=True)
     cur.execute(
@@ -477,9 +478,9 @@ def _save_application_documents(application, files):
     """Shared document-upload logic for both web and mobile. `files` is a
     dict-like of {doc_kind: FileStorage} (request.files works directly).
     Returns (True, None) on success -- documents are saved and the
-    application is auto-approved in the same call (see the
-    _approve_application_reviewed() call at the end of this function),
-    unblocking login immediately rather than waiting on a review -- or
+    application left at doc_review_status='pending_review' for
+    utils/document_verification.py's worker (then, if it can't decide, the
+    platform-admin queue) to review; login isn't blocked meanwhile -- or
     (False, error_message).
 
     'rejected' is deliberately allowed back in here -- re-uploading
@@ -541,22 +542,26 @@ def _save_application_documents(application, files):
     mcur.close()
     mconn.close()
 
-    # Auto-approve immediately on submission -- KYC review no longer
-    # gates login (matches the OAuth signup path in
-    # blueprints/oauth_signup.py, which never collects documents at all).
-    # verification_job_status stays 'pending' above, so
-    # utils/document_verification.py's automated Claude-vision worker
-    # still runs afterward and can still suspend the tenant via
-    # _reject_application_reviewed() if it finds fraud (duplicate GST/PAN/
-    # CIN) -- this removes the WAIT for a human/AI reviewer before access,
-    # not the fraud check itself, which now runs as a retroactive safety
-    # net instead of a precondition. Mutate the in-memory dict to match
-    # what the UPDATE above just wrote (doc_review_status='pending_review')
-    # -- _approve_application_reviewed()'s own guard reads this cached
-    # field, not a fresh row, and the caller's `application` here still
-    # holds whatever it looked like before this function ran.
+    # Deliberately NOT approved here. KYC review doesn't gate login
+    # ('pending_review' never blocks it -- blueprints/auth.py's
+    # _kyc_verification_blocks_login), so a new company is already live;
+    # the review just has to actually happen. This used to call
+    # _approve_application_reviewed() straight away, which flipped the row
+    # to 'approved' before utils/document_verification.py's worker ever
+    # saw it -- the worker skips anything not 'pending_review', so the
+    # duplicate GST/PAN/CIN fraud check never ran and the platform-admin
+    # queue (which lists 'pending_review') stayed empty. Leaving it pending
+    # hands it to the worker: a confident pass is approved automatically,
+    # a confident duplicate is rejected (tenant suspended), anything
+    # unclear waits in the platform-admin queue.
+    #
+    # A re-upload after a rejection stays suspended until that review
+    # approves it -- _approve_application_reviewed() reinstates the tenant
+    # then, rather than corrected documents reinstating themselves unseen.
+    # Until approved the company works in restricted mode: no payout setup,
+    # no salary disbursement, no bulk email (utils/kyc_gate.py; security
+    # review 2026-11-20, audit P3 option B).
     application["doc_review_status"] = "pending_review"
-    _approve_application_reviewed(application, "system:auto_approved_on_submit")
     return True, None
 
 
@@ -569,5 +574,5 @@ def _back_to_signup_form():
     if request.form.get("return_to") == "home":
         return redirect("/?registration=failed#register")
     if request.form.get("signup_plan") == "free":
-        return redirect("/create_org?free=1")
-    return redirect("/create_org")
+        return redirect("/signup?free=1")
+    return redirect("/signup")

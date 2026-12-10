@@ -2,13 +2,14 @@
 """admin_views: settings page, rule/flag/company saves, Bearer-token settings API"""
 import datetime
 import utils.config as cfg
-from database import get_db_connection
+from database import get_db_connection, transaction
+from extensions import app_log
+from utils import employee_ids
 from flask import flash, g, jsonify, redirect, render_template, request, session
-from utils.attendance_utils import _td_to_time
+from utils.attendance_utils import _td_to_time, standard_working_days_per_month
 from utils.auth import api_required, api_role_required, role_required
 from utils.helpers import (
     _upsert_co_feature,
-    _upsert_co_features,
     amount,
     app_gps_checkin_allowed,
     company_today,
@@ -18,6 +19,28 @@ from utils.helpers import (
     invalidate_settings_cache,
     parse_finite_float,
     tpath,
+)
+from utils.data_cache import data_cache
+from utils.helpers.rbac import (
+    RBAC_MODULES,
+    VALID_BASE_TYPES,
+    all_role_permissions,
+    assign_employee_role,
+    attach_to,
+    create_role,
+    delete_role,
+    detach_from,
+    employees_by_role,
+    list_employees_with_roles,
+    list_roles,
+    people_hierarchy,
+    rename_role,
+    role_ceilings,
+    role_tree,
+    set_all_permissions,
+    set_permissions,
+    team_of,
+    update_role,
 )
 from . import _TOGGLE_COLUMN_MAP, _TOGGLE_LABEL_MAP, _update_company_setting_flag, admin_views_bp
 
@@ -185,6 +208,12 @@ def settings_page():
     # Feature flags -- per-company when active, global otherwise
     _active_cid_settings = session.get("active_company_id")
     fr = get_co_features(_active_cid_settings)
+    # Payroll rules (deduction %, grace, shift times, holiday/leave pay) are
+    # company-wide: payroll, attendance and payslips read them only from
+    # company_settings (utils/config.py salary_rules()/shift_rules()), so the
+    # page shows that row even while one company is selected -- what the
+    # admin sees is what is deducted.
+    pr = get_co_features(None)
     cursor.execute(
         "SELECT COALESCE(working_days,'Mon,Tue,Wed,Thu,Fri'), COALESCE(company_name,''), "
         "COALESCE(timezone,'Asia/Kolkata'), office_lat, office_lon FROM company_settings LIMIT 1")
@@ -207,20 +236,22 @@ def settings_page():
         "notify_doc_expiry": fr["notify_doc_expiry"],
         "session_timeout": fr["session_timeout"],
         "working_days": (_gset[0] if _gset else "Mon,Tue,Wed,Thu,Fri").split(","),
+        "standard_working_days": standard_working_days_per_month(),
         "company_name": _gset[1] if _gset else "",
         "timezone": _gset[2] if _gset else "Asia/Kolkata",
-        # salary rules from company features
-        "late_deduction_pct": fr["late_deduction_pct"],
-        "half_day_deduction_pct": fr["half_day_deduction_pct"],
-        "grace_minutes": fr["grace_minutes"],
-        "holiday_pay": fr["holiday_pay"],
-        "leave_pay": fr["leave_pay"],
-        "shift_start": fr["shift_start"],
-        "shift_half": fr["shift_half"],
-        "shift_end": fr["shift_end"],
+        # payroll rules: company-wide (pr, above)
+        "late_deduction_pct": pr["late_deduction_pct"],
+        "half_day_deduction_pct": pr["half_day_deduction_pct"],
+        "grace_minutes": pr["grace_minutes"],
+        "holiday_pay": pr["holiday_pay"],
+        "leave_pay": pr["leave_pay"],
+        "shift_start": pr["shift_start"],
+        "shift_half": pr["shift_half"],
+        "shift_end": pr["shift_end"],
+        "early_logout_hourly": cfg.early_logout_rule().enabled,
     }
 
-    # Resolve salary/shift display values: company-specific overrides global
+    # The default shift shown under Payroll Rules: company-wide, like payroll (pr)
     def _td_str(v):
         if v is None:
             return None
@@ -234,9 +265,9 @@ def settings_page():
         return str(v)[:5]
 
     _default_shift = cfg.shift_rules()
-    _co_shift_start = _td_str(fr.get("shift_start")) or _default_shift.start.strftime("%H:%M")
-    _co_shift_half = _td_str(fr.get("shift_half")) or _default_shift.half.strftime("%H:%M")
-    _co_shift_end = _td_str(fr.get("shift_end")) or _default_shift.end.strftime("%H:%M")
+    _co_shift_start = _td_str(pr.get("shift_start")) or _default_shift.start.strftime("%H:%M")
+    _co_shift_half = _td_str(pr.get("shift_half")) or _default_shift.half.strftime("%H:%M")
+    _co_shift_end = _td_str(pr.get("shift_end")) or _default_shift.end.strftime("%H:%M")
 
     cursor.execute(
         "SELECT r.id, r.year, r.month, r.status, r.total_amount, r.employee_count, "
@@ -332,11 +363,13 @@ def settings_page():
                            now_year=company_today().year,
                            default_onboarding_tpl=default_onboarding_tpl,
                            onboarding_templates=onboarding_templates,
-                           late_deduction_pct=round(fr["late_deduction_pct"], 1),
-                           half_day_deduction_pct=round(fr["half_day_deduction_pct"], 1),
-                           grace_minutes=fr["grace_minutes"],
-                           holiday_pay=fr["holiday_pay"],
-                           leave_pay=fr["leave_pay"],
+                           late_deduction_pct=round(pr["late_deduction_pct"], 1),
+                           half_day_deduction_pct=round(pr["half_day_deduction_pct"], 1),
+                           half_day_min_hours=cfg.half_day_min_minutes() / 60,
+                           early_logout_hourly=cfg.early_logout_rule().enabled,
+                           grace_minutes=pr["grace_minutes"],
+                           holiday_pay=pr["holiday_pay"],
+                           leave_pay=pr["leave_pay"],
                            auth_config={
                                "face_enabled": fr["face_auth_enabled"],
                                "qr_enabled": fr["qr_enabled"],
@@ -365,6 +398,23 @@ def save_default_onboarding_template():
     return redirect(tpath("/onboarding?tab=templates"))
 
 
+def _save_early_logout_switch(cursor, value):
+    """Settings -> Payroll Rules -> Early Logout (utils/config.py's
+    early_logout_rule). Not sent (an app or page from before the switch)
+    leaves it as it is. Switching it on starts it from the 1st of this
+    month, so a month already paid keeps its pay."""
+    if value is None:
+        return
+    on = str(value).strip().lower() in ("1", "true", "on", "yes")
+    if on:
+        cursor.execute(
+            "UPDATE company_settings SET early_logout_from = CASE WHEN COALESCE(early_logout_hourly, 0) = 1 "
+            "THEN early_logout_from ELSE %s END, early_logout_hourly = 1",
+            (company_today().replace(day=1),))
+    else:
+        cursor.execute("UPDATE company_settings SET early_logout_hourly = 0")
+
+
 @admin_views_bp.route("/save_salary_rules", methods=["POST"])
 @role_required("admin")
 def save_salary_rules():
@@ -372,10 +422,12 @@ def save_salary_rules():
         # parse_finite_float: a "nan" here used to be clamped to 100% (QA SEC-13).
         late_pct = max(0.0, min(100.0, parse_finite_float(request.form.get("late_deduction_pct", 10))))
         half_pct = max(0.0, min(100.0, parse_finite_float(request.form.get("half_day_deduction_pct", 50))))
+        half_min_h = max(0.5, min(8.0, parse_finite_float(
+            request.form.get("half_day_min_hours", cfg.DEFAULT_HALF_DAY_MIN_HOURS))))
         grace_min = max(0, min(120, int(request.form.get("grace_minutes", 15))))
     except (ValueError, TypeError):
         flash("Invalid values.", "error")
-        return redirect(tpath("/settings?tab=salary"))
+        return redirect(tpath("/settings?tab=payroll"))
     holiday_pay = request.form.get("holiday_pay", "paid")
     leave_pay = request.form.get("leave_pay", "exclude")
     if holiday_pay not in ("paid", "unpaid"):
@@ -385,35 +437,39 @@ def save_salary_rules():
     shift_start_raw = request.form.get("shift_start", "").strip()
     shift_half_raw = request.form.get("shift_half", "").strip()
     shift_end_raw = request.form.get("shift_end", "").strip()
-    active_cid = session.get("active_company_id")
-    if active_cid:
-        _fields = {
-            "late_deduction_pct": late_pct, "half_day_deduction_pct": half_pct,
-            "grace_minutes": grace_min, "holiday_pay": holiday_pay, "leave_pay": leave_pay,
-        }
-        if shift_start_raw and shift_half_raw and shift_end_raw:
-            _fields.update({"shift_start": shift_start_raw, "shift_half": shift_half_raw,
-                            "shift_end": shift_end_raw})
-        _upsert_co_features(active_cid, _fields)
-    else:
-        db = get_db_connection()
-        cursor = db.cursor(buffered=True)
+    # Working Days lives here (Payroll Rules), not Company Profile, since it's
+    # what actually drives payroll/attendance day-counting -- see
+    # utils/attendance_utils.py's company_working_weekdays().
+    _VALID_DAYS = {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"}
+    w_days_raw = request.form.getlist("working_days")
+    w_days_set = set(w_days_raw)
+    if w_days_set and not w_days_set.issubset(_VALID_DAYS):
+        flash("Invalid working days selected.", "error")
+        return redirect(tpath("/settings?tab=payroll"))
+    w_days = ",".join(d for d in w_days_raw if d in _VALID_DAYS) or "Mon,Tue,Wed,Thu,Fri"
+    # Always company_settings: payroll, attendance and payslips read the rules
+    # only there (utils/config.py). With a company selected this used to save
+    # to company_feature_settings instead, which nothing but this page read, so
+    # Settings showed one percentage while payroll deducted another.
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    cursor.execute(
+        "UPDATE company_settings SET late_deduction_pct=%s, half_day_deduction_pct=%s, "
+        "grace_minutes=%s, holiday_pay=%s, leave_pay=%s, working_days=%s, half_day_min_hours=%s",
+        (late_pct, half_pct, grace_min, holiday_pay, leave_pay, w_days, half_min_h)
+    )
+    if shift_start_raw and shift_half_raw and shift_end_raw:
         cursor.execute(
-            "UPDATE company_settings SET late_deduction_pct=%s, half_day_deduction_pct=%s, "
-            "grace_minutes=%s, holiday_pay=%s, leave_pay=%s",
-            (late_pct, half_pct, grace_min, holiday_pay, leave_pay)
+            "UPDATE company_settings SET shift_start=%s, shift_half=%s, shift_end=%s",
+            (shift_start_raw, shift_half_raw, shift_end_raw)
         )
-        if shift_start_raw and shift_half_raw and shift_end_raw:
-            cursor.execute(
-                "UPDATE company_settings SET shift_start=%s, shift_half=%s, shift_end=%s",
-                (shift_start_raw, shift_half_raw, shift_end_raw)
-            )
-        db.commit()
-        cursor.close()
-        db.close()
-        invalidate_settings_cache()
+    _save_early_logout_switch(cursor, request.form.get("early_logout_hourly"))
+    db.commit()
+    cursor.close()
+    db.close()
+    invalidate_settings_cache()
     flash("Salary rules saved.", "success")
-    return redirect(tpath("/settings?tab=salary"))
+    return redirect(tpath("/settings?tab=payroll"))
 
 
 @admin_views_bp.route("/toggle_auth_method", methods=["POST"])
@@ -472,17 +528,44 @@ def toggle_fingerprint():
     return redirect(tpath("/settings?tab=attendance"))
 
 
+def _save_with_code(code, sql, params):
+    """Run the company_settings UPDATE that sets company_code and, when the
+    code changes, renumber the employees whose ID is the old code plus a
+    number (utils/employee_ids.py) -- one transaction. -> (renames, message
+    to add for the admin). Raises ValueError (a bad code) or
+    employee_ids.EmployeeIdClash, as "Type: reason"; nothing is saved then."""
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    try:
+        with transaction(db):
+            old = employee_ids.current_code(cursor)
+            if code != old:
+                employee_ids.clean_code(code)
+            renames = employee_ids.plan_code_change(cursor, old, code)
+            cursor.execute(sql, params)
+            employee_ids.rename_employees(cursor, renames)
+        emailed = employee_ids.after_rename(cursor, renames, old, code)
+        return renames, employee_ids.renamed_message(renames, emailed)
+    finally:
+        cursor.close()
+        db.close()
+
+
 @admin_views_bp.route("/save_company_code", methods=["POST"])
 @role_required("admin")
 def save_company_code():
     code = request.form.get("company_code", "").strip().upper()[:10]
-    db = get_db_connection()
-    cursor = db.cursor(buffered=True)
-    cursor.execute("UPDATE company_settings SET company_code=%s", (code,))
-    db.commit()
-    cursor.close()
-    db.close()
-    flash(f"Company code set to '{code}'.", "success")
+    try:
+        _renames, note = _save_with_code(code, "UPDATE company_settings SET company_code=%s", (code,))
+    except (ValueError, employee_ids.EmployeeIdClash) as exc:
+        flash(f"Company code not changed. {exc}", "error")
+        return redirect(tpath("/settings?tab=company"))
+    except Exception:
+        app_log.error("company code save failed", exc_info=True)
+        flash("Company code not changed. Save failed: nothing was changed. Please try again.", "error")
+        return redirect(tpath("/settings?tab=company"))
+    invalidate_settings_cache()
+    flash(f"Company code set to '{code}'.{note}", "success")
     return redirect(tpath("/settings?tab=company"))
 
 
@@ -495,26 +578,27 @@ def save_company_info():
     code = request.form.get("company_code", "").strip().upper()[:10]
     timezone = request.form.get("timezone", "Asia/Kolkata").strip()
     w_days_raw = request.form.getlist("working_days")
-    # Validate timezone against pytz database
     if timezone not in _pytz.all_timezones_set:
         flash("Invalid timezone selected.", "danger")
         return redirect(tpath("/settings?tab=company"))
-    # Validate day names
     w_days_set = set(w_days_raw)
     if w_days_set and not w_days_set.issubset(_VALID_DAYS):
         flash("Invalid working days selected.", "danger")
         return redirect(tpath("/settings?tab=company"))
     w_days = ",".join(d for d in w_days_raw if d in _VALID_DAYS)
-    db = get_db_connection()
-    cursor = db.cursor(buffered=True)
-    cursor.execute(
-        "UPDATE company_settings SET company_name=%s, company_code=%s, timezone=%s, working_days=%s",
-        (name, code, timezone, w_days or "Mon,Tue,Wed,Thu,Fri")
-    )
-    db.commit()
-    cursor.close()
-    db.close()
-    flash("Company info saved.", "success")
+    try:
+        _renames, note = _save_with_code(
+            code, "UPDATE company_settings SET company_name=%s, company_code=%s, timezone=%s, working_days=%s",
+            (name, code, timezone, w_days or "Mon,Tue,Wed,Thu,Fri"))
+    except (ValueError, employee_ids.EmployeeIdClash) as exc:
+        flash(f"Company info not saved. {exc}", "error")
+        return redirect(tpath("/settings?tab=company"))
+    except Exception:
+        app_log.error("company code save failed", exc_info=True)
+        flash("Company info not saved. Save failed: nothing was changed. Please try again.", "error")
+        return redirect(tpath("/settings?tab=company"))
+    invalidate_settings_cache()
+    flash("Company info saved." + note, "success")
     return redirect(tpath("/settings?tab=company"))
 
 
@@ -621,6 +705,7 @@ def save_geo_radius():
 
 @admin_views_bp.route("/api/settings", methods=["GET"])
 @api_required
+@data_cache("admin_views")
 def api_settings_get():
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
@@ -657,18 +742,18 @@ def api_settings_save_company():
     if w_days_set and not w_days_set.issubset(_VALID_DAYS):
         return jsonify({"ok": False, "msg": "Invalid working days selected."}), 400
     w_days = ",".join(d for d in w_days_raw if d in _VALID_DAYS)
-
-    db = get_db_connection()
-    cursor = db.cursor(buffered=True)
-    cursor.execute(
-        "UPDATE company_settings SET company_name=%s, company_code=%s, timezone=%s, working_days=%s",
-        (name, code, timezone, w_days or "Mon,Tue,Wed,Thu,Fri")
-    )
-    db.commit()
-    cursor.close()
-    db.close()
+    try:
+        renames, note = _save_with_code(
+            code, "UPDATE company_settings SET company_name=%s, company_code=%s, timezone=%s, working_days=%s",
+            (name, code, timezone, w_days or "Mon,Tue,Wed,Thu,Fri"))
+    except (ValueError, employee_ids.EmployeeIdClash) as exc:
+        return jsonify({"ok": False, "msg": str(exc)}), 400
+    except Exception:
+        app_log.error("api_settings_save_company failed", exc_info=True)
+        return jsonify({"ok": False, "msg": "Save failed: nothing was changed. Please try again."}), 500
     invalidate_settings_cache()
-    return jsonify({"ok": True, "msg": "Company info saved."})
+    return jsonify({"ok": True, "msg": "Company info saved." + note,
+                    "renamed": [{"old": o, "new": n} for o, n in renames]})
 
 
 @admin_views_bp.route("/api/settings/geo_radius", methods=["POST"])
@@ -736,10 +821,12 @@ def api_settings_save_salary_rules():
     data = request.get_json(silent=True) or {}
     try:
         late_pct = max(0.0, min(100.0, float(data.get("late_deduction_pct", 10))))
-        half_pct = max(0.0, min(100.0, float(data.get("half_day_deduction_pct", 50))))
+        half_pct = max(0.0, min(100.0, parse_finite_float(data.get("half_day_deduction_pct", 50))))
+        half_min_h = max(0.5, min(8.0, parse_finite_float(
+            data.get("half_day_min_hours", cfg.DEFAULT_HALF_DAY_MIN_HOURS))))
         grace_min = max(0, min(120, int(data.get("grace_minutes", 15))))
     except (ValueError, TypeError):
-        return jsonify({"ok": False, "msg": "Invalid values."}), 400
+        return jsonify({"ok": False, "msg": "Validation error: the salary rule values are not valid numbers."}), 400
     holiday_pay = data.get("holiday_pay", "paid")
     leave_pay = data.get("leave_pay", "exclude")
     if holiday_pay not in ("paid", "unpaid"):
@@ -751,9 +838,12 @@ def api_settings_save_salary_rules():
     cursor = db.cursor(buffered=True)
     cursor.execute(
         "UPDATE company_settings SET late_deduction_pct=%s, half_day_deduction_pct=%s, "
-        "grace_minutes=%s, holiday_pay=%s, leave_pay=%s",
-        (late_pct, half_pct, grace_min, holiday_pay, leave_pay)
+        "grace_minutes=%s, holiday_pay=%s, leave_pay=%s, half_day_min_hours=%s",
+        (late_pct, half_pct, grace_min, holiday_pay, leave_pay, half_min_h)
     )
+    if "early_logout_hourly" in data:
+        _save_early_logout_switch(cursor, "1" if data.get("early_logout_hourly") in (True, 1, "1", "true", "on")
+                                  else "0")
     db.commit()
     cursor.close()
     db.close()
@@ -764,3 +854,300 @@ def api_settings_save_salary_rules():
 # save_security_settings retired: the Security tab is now the MFA-gated
 # hub above (api_security_settings_session_timeout does the same DB write,
 # JSON-based, reachable only after the step-up gate reveals the row).
+
+
+# ── Roles & Access (per-company RBAC) ─────────────────────────────────────────
+# A small module of its own, admin-only (the same gate as the rest of
+# /settings): Hierarchy (the role tree and who is under whom), Roles (create;
+# one page per role), Access matrix (every role x module), Assignments (who
+# holds which role, who they report to) and a Team page per role-holder.
+# They edit the roles / role_permissions tables utils.helpers.rbac reads.
+# superadmin is never shown and can't be changed; the 'admin' role is kept at
+# full access by set_permissions() so no company locks itself out.
+_MODULE_LABELS = {
+    "employees": "Employees", "attendance": "Attendance", "payroll": "Salary & Payslips",
+    "leaves": "Leaves & Holidays", "announcements": "Announcements", "tickets": "Tickets",
+    "overtime": "OT & Comp-off", "performance": "Performance", "onboarding": "Onboarding",
+    "resignations": "Resignations", "reports": "Analytics & Reports", "admin_tools": "Admin Tools",
+    "organization": "Organization",
+}
+# Where a form sends the admin back to (?next=...) -- a fixed list, never a URL.
+_ROLES_PAGES = {
+    "hierarchy": "/settings/roles", "list": "/settings/roles/list", "access": "/settings/roles/access",
+    "assignments": "/settings/roles/assignments",
+}
+
+
+def _roles_redirect(page=None, role_key=None, employee_id=None):
+    if role_key:
+        return redirect(tpath(f"/settings/roles/role/{role_key}"))
+    if employee_id:
+        return redirect(tpath(f"/settings/roles/team/{employee_id}"))
+    return redirect(tpath(_ROLES_PAGES.get(page or request.form.get("next", ""), "/settings/roles")))
+
+
+def _roles_page(template, section, **ctx):
+    """Render one Roles & Access page with what every page's header needs."""
+    roles = list_roles()
+    return render_template(
+        template, active_nav="roles", roles_section=section,
+        rbac_roles=roles, rbac_tree=role_tree(roles), rbac_modules=RBAC_MODULES,
+        module_labels=_MODULE_LABELS, rbac_base_types=VALID_BASE_TYPES, **ctx,
+    )
+
+
+def _flash_hierarchy_effects(capped=(), lowered=()):
+    if capped:
+        flash("Some access was set to the most the role it reports to allows: "
+              + ", ".join(_MODULE_LABELS.get(m, m) if isinstance(m, str) else
+                          f"{m[0]} – {_MODULE_LABELS.get(m[1], m[1])}" for m in capped) + ".", "info")
+    if lowered:
+        flash("Roles below it were lowered to fit: " + ", ".join(lowered) + ".", "info")
+
+
+@admin_views_bp.route("/settings/roles")
+@role_required("admin")
+def settings_roles():
+    """Roles & Access -> Hierarchy: the role tree and who is under whom."""
+    people = people_hierarchy()
+    # employee_id -> their node (team size, employees and role-holders under
+    # them), for the selected role's "People in this role" list.
+    people_index, stack = {}, list(people["roots"])
+    while stack:
+        node = stack.pop()
+        people_index[node["employee_id"]] = node
+        stack += node["children"]
+    return _roles_page("roles_hierarchy.html", "hierarchy",
+                       people=people, people_index=people_index,
+                       rbac_permissions=all_role_permissions(), rbac_assignments=employees_by_role())
+
+
+@admin_views_bp.route("/settings/roles/list")
+@role_required("admin")
+def settings_roles_list():
+    """Roles & Access -> Roles: create a role; every role in hierarchy order."""
+    return _roles_page("roles_list.html", "list", rbac_permissions=all_role_permissions(),
+                       rbac_assignments=employees_by_role())
+
+
+@admin_views_bp.route("/settings/roles/role/<role_key>")
+@role_required("admin")
+def settings_role_detail(role_key):
+    """One role: its details, Reports to, data scope, access and people."""
+    roles = list_roles()
+    role = next((r for r in roles if r["role_key"] == role_key and not r["is_system"]), None)
+    if role is None:
+        flash("Role not found.", "error")
+        return _roles_redirect("list")
+    from utils.helpers.rbac import _descendant_keys
+    from utils.helpers.db import _db
+    with _db() as (cur, _conn):
+        below = _descendant_keys(cur, role_key)
+    return _roles_page("role_detail.html", "list", role=role,
+                       rbac_permissions=all_role_permissions(), ceiling=role_ceilings().get(role_key, {}),
+                       members=employees_by_role().get(role_key, []),
+                       parent_choices=[r for r in role_tree(roles) if r["role_key"] != role_key
+                                       and r["role_key"] not in below])
+
+
+@admin_views_bp.route("/settings/roles/access")
+@role_required("admin")
+def settings_roles_access():
+    """Roles & Access -> Access matrix: every role x every module."""
+    return _roles_page("roles_access.html", "access", rbac_permissions=all_role_permissions(),
+                       ceilings=role_ceilings())
+
+
+@admin_views_bp.route("/settings/roles/assignments")
+@role_required("admin")
+def settings_roles_assignments():
+    """Roles & Access -> Assignments: who holds which role, and who they
+    report to."""
+    employees = list_employees_with_roles()
+    from utils.helpers.db import _db
+    with _db() as (cur, _conn):
+        cur.execute("SELECT employee_id, COALESCE(manager_id,'') FROM employees")
+        managers = dict(cur.fetchall())
+    holders = [e for e in employees if e["access_role"]]
+    return _roles_page("roles_assignments.html", "assignments", rbac_employees=employees,
+                       managers=managers, holders=holders)
+
+
+@admin_views_bp.route("/settings/roles/team/<employee_id>")
+@role_required("admin")
+def settings_roles_team(employee_id):
+    """One role-holder's team: who is attached to them, and attach more."""
+    employees = list_employees_with_roles()
+    person = next((e for e in employees if e["employee_id"] == employee_id and e["access_role"]), None)
+    if person is None:
+        flash("That person doesn't hold a role.", "error")
+        return _roles_redirect("assignments")
+    from utils.helpers.db import _db
+    with _db() as (cur, _conn):
+        cur.execute("SELECT employee_id, COALESCE(manager_id,''), COALESCE(assigned_hr_username,'') "
+                    "FROM employees")
+        links = {r[0]: (r[1], r[2]) for r in cur.fetchall()}
+    team = team_of(employee_id)
+    # Everyone above them (walking up Reporting manager / Assigned HR) --
+    # attaching one of those would loop the hierarchy.
+    above, frontier = set(), [p for p in links.get(employee_id, ("", "")) if p]
+    while frontier:
+        p = frontier.pop()
+        if p in above or p == employee_id:
+            continue
+        above.add(p)
+        frontier += [q for q in links.get(p, ("", "")) if q]
+    direct = [dict(e, via_manager=links.get(e["employee_id"], ("", ""))[0] == employee_id,
+                   via_hr=links.get(e["employee_id"], ("", ""))[1] == employee_id)
+              for e in employees
+              if employee_id in links.get(e["employee_id"], ("", "")) and e["employee_id"] != employee_id]
+    candidates = [e for e in employees if e["employee_id"] != employee_id
+                  and e["employee_id"] not in above
+                  and links.get(e["employee_id"], ("", ""))[0] != employee_id]
+    return _roles_page("roles_team.html", "assignments", person=person, direct=direct,
+                       team_size=len(team), candidates=candidates)
+
+
+@admin_views_bp.route("/roles/create", methods=["POST"])
+@role_required("admin")
+def rbac_create_role():
+    try:
+        # Every new role is 'custom': its dashboard is whatever access it gets.
+        key = create_role(request.form.get("display_name", ""), "custom",
+                          request.form.get("parent_role_key", ""), request.form.get("description", ""),
+                          request.form.get("data_scope", "company"))
+        flash("Role created. It starts with no access — choose what it can do below.", "success")
+        return _roles_redirect(role_key=key)
+    except ValueError as exc:
+        flash(str(exc), "error")
+    return _roles_redirect("list")
+
+
+@admin_views_bp.route("/roles/update", methods=["POST"])
+@role_required("admin")
+def rbac_update_role():
+    role_key = request.form.get("role_key", "")
+    try:
+        lowered = update_role(role_key, request.form.get("display_name", ""),
+                              request.form.get("parent_role_key", ""), request.form.get("description", ""),
+                              request.form.get("data_scope", "company"))
+        flash("Role saved.", "success")
+        _flash_hierarchy_effects(lowered=lowered)
+    except ValueError as exc:
+        flash(str(exc), "error")
+    return _roles_redirect(role_key=role_key)
+
+
+@admin_views_bp.route("/roles/rename", methods=["POST"])
+@role_required("admin")
+def rbac_rename_role():
+    try:
+        rename_role(request.form.get("role_key", ""),
+                    request.form.get("display_name", ""))
+        flash("Role renamed.", "success")
+    except ValueError as exc:
+        flash(str(exc), "error")
+    return _roles_redirect()
+
+
+@admin_views_bp.route("/roles/delete", methods=["POST"])
+@role_required("admin")
+def rbac_delete_role():
+    try:
+        delete_role(request.form.get("role_key", ""))
+        flash("Role deleted. Roles that reported to it now report to the role above it.", "success")
+    except ValueError as exc:
+        flash(str(exc), "error")
+        return _roles_redirect(role_key=request.form.get("role_key", ""))
+    return _roles_redirect("list")
+
+
+@admin_views_bp.route("/roles/assign", methods=["POST"])
+@role_required("admin")
+def rbac_assign_role():
+    """Give a new hire a dashboard, promote/demote (change role), or remove
+    an employee's admin access entirely; optionally set who they report to
+    (their Reporting manager, which places them in that person's team).
+    role_key='' removes access."""
+    employee_id = request.form.get("employee_id", "")
+    role_key = request.form.get("role_key", "")
+    try:
+        saved_role, emp_name = assign_employee_role(employee_id, role_key)
+        if saved_role:
+            role_label = next(
+                (r["display_name"] for r in list_roles() if r["role_key"] == saved_role),
+                saved_role
+            )
+            flash(f"{emp_name} is now assigned the “{role_label}” role.", "success")
+        else:
+            flash(f"{emp_name}'s access role was removed — they'll see the regular employee dashboard.",
+                  "success")
+        if "reports_to" in request.form:
+            reports_to = request.form.get("reports_to", "")
+            from utils.helpers.db import _db
+            with _db() as (cur, conn):
+                cur.execute("SELECT COALESCE(manager_id,'') FROM employees WHERE employee_id=%s", (employee_id,))
+                current = (cur.fetchone() or ("",))[0]
+                if not reports_to and current:
+                    cur.execute("UPDATE employees SET manager_id=NULL WHERE employee_id=%s", (employee_id,))
+                    conn.commit()
+            if reports_to and reports_to != current:
+                attach_to(reports_to, employee_id)
+    except ValueError as exc:
+        flash(str(exc), "error")
+    return _roles_redirect("assignments")
+
+
+@admin_views_bp.route("/roles/permissions", methods=["POST"])
+@role_required("admin")
+def rbac_save_permissions():
+    role_key = request.form.get("role_key", "")
+    # One <input name="perm_<module>"> per module in the grid.
+    perms = {m: request.form.get("perm_" + m, "none") for m in RBAC_MODULES}
+    try:
+        capped, lowered = set_permissions(role_key, perms)
+        flash("Access updated.", "success")
+        _flash_hierarchy_effects(capped, lowered)
+    except ValueError as exc:
+        flash(str(exc), "error")
+    return _roles_redirect(role_key=role_key)
+
+
+@admin_views_bp.route("/roles/matrix", methods=["POST"])
+@role_required("admin")
+def rbac_save_matrix():
+    """Save the whole Access matrix: one field per cell, cell_<role>__<module>."""
+    custom = [r["role_key"] for r in list_roles() if not r["is_system"]]
+    grid = {rk: {m: request.form.get(f"cell_{rk}__{m}", "none") for m in RBAC_MODULES}
+            for rk in custom if f"row_{rk}" in request.form}
+    try:
+        capped, lowered = set_all_permissions(grid)
+        flash("Access matrix saved.", "success")
+        _flash_hierarchy_effects(capped, lowered)
+    except ValueError as exc:
+        flash(str(exc), "error")
+    return _roles_redirect("access")
+
+
+@admin_views_bp.route("/roles/team/attach", methods=["POST"])
+@role_required("admin")
+def rbac_team_attach():
+    holder = request.form.get("holder_id", "")
+    try:
+        name = attach_to(holder, request.form.get("employee_id", ""))
+        flash(f"{name} now reports to them and is part of their team.", "success")
+    except ValueError as exc:
+        flash(str(exc), "error")
+    return _roles_redirect(employee_id=holder)
+
+
+@admin_views_bp.route("/roles/team/detach", methods=["POST"])
+@role_required("admin")
+def rbac_team_detach():
+    holder = request.form.get("holder_id", "")
+    try:
+        name = detach_from(holder, request.form.get("employee_id", ""))
+        flash(f"{name} no longer reports to them.", "success")
+    except ValueError as exc:
+        flash(str(exc), "error")
+    return _roles_redirect(employee_id=holder)

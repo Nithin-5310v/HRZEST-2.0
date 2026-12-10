@@ -4,7 +4,9 @@ import {
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
-import { fetchEmployeeSalary } from "../../api/client";
+import { fetchEmployeeSalary, fetchMyPayslipPdf } from "../../api/client";
+import { errorMessage } from "../../api/errors";
+import { shareBase64File } from "../../utils/fileShare";
 import { useTheme } from "../../store/ThemeContext";
 import { useAuth } from "../../store/AuthContext";
 import AppTopBar from "../../components/AppTopBar";
@@ -27,11 +29,11 @@ function MonthPicker({ year, month, onChange }) {
   };
   return (
     <View style={mp.row}>
-      <TouchableOpacity onPress={prev} style={mp.btn}>
+      <TouchableOpacity accessibilityRole="button" accessibilityLabel="Back" onPress={prev} style={mp.btn}>
         <Ionicons name="chevron-back" size={20} color={colors.primary} />
       </TouchableOpacity>
       <Text style={mp.label}>{MONTHS[month - 1]} {year}</Text>
-      <TouchableOpacity onPress={next} style={mp.btn}>
+      <TouchableOpacity accessibilityRole="button" onPress={next} style={mp.btn}>
         <Ionicons name="chevron-forward" size={20} color={colors.primary} />
       </TouchableOpacity>
     </View>
@@ -73,6 +75,26 @@ export default function PayslipsScreen({ navigation }) {
   const [month, setMonth]   = useState(now.getMonth() + 1);
   const [data, setData]     = useState(null);
   const [loading, setLoading] = useState(true);
+  const [downloading, setDownloading] = useState(false);
+
+  // The month's payslip as a PDF, handed to the phone's share sheet (save to
+  // Files or Drive, open, send) -- the same document the email attaches.
+  const downloadPdf = async () => {
+    if (downloading) return;
+    setDownloading(true);
+    try {
+      const res = await fetchMyPayslipPdf(year, month);
+      if (res.data?.ok && res.data.pdf_base64) {
+        await shareBase64File(res.data.filename, res.data.pdf_base64, "application/pdf");
+      } else {
+        Alert.alert("Download failed", res.data?.msg || "Payslip not found: there's no payslip for that month.");
+      }
+    } catch (e) {
+      Alert.alert("Download failed", errorMessage(e, "Download failed: the payslip couldn't be saved. Please try again."));
+    } finally {
+      setDownloading(false);
+    }
+  };
 
   const load = async (y, m) => {
     setLoading(true);
@@ -123,6 +145,20 @@ export default function PayslipsScreen({ navigation }) {
               <Text style={styles.heroAmount}>{fmt(s.net)}</Text>
               <Text style={styles.heroSub}>{s.name} · {s.emp_id}</Text>
             </LinearGradient>
+
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel={`Download the ${MONTHS[month - 1]} ${year} payslip as a PDF`}
+              accessibilityState={{ disabled: downloading, busy: downloading }}
+              disabled={downloading}
+              onPress={downloadPdf}
+              style={[styles.pdfBtn, downloading && styles.pdfBtnBusy]}
+            >
+              {downloading
+                ? <ActivityIndicator size="small" color="#FFFFFF" />
+                : <Ionicons name="download-outline" size={18} color="#FFFFFF" />}
+              <Text style={styles.pdfBtnText}>{downloading ? "Preparing PDF…" : "Download PDF"}</Text>
+            </TouchableOpacity>
 
             {/* Attendance breakdown */}
             <View style={styles.card}>
@@ -176,4 +212,10 @@ const makeStyles = (colors) => StyleSheet.create({
     elevation: 2,
   },
   cardTitle: { fontSize: 13, fontWeight: "700", color: colors.text, marginBottom: 8 },
+  pdfBtn: {
+    flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8,
+    backgroundColor: colors.primary, borderRadius: 14, paddingVertical: 13, marginBottom: 16,
+  },
+  pdfBtnBusy: { opacity: 0.7 },
+  pdfBtnText: { color: "#FFFFFF", fontSize: 15, fontWeight: "700" },
 });

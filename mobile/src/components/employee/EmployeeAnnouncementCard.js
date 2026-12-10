@@ -7,34 +7,6 @@ import {
 
 import { Ionicons } from "@expo/vector-icons";
 
-const ANNOUNCEMENTS = [
-
-  {
-    title: "Monthly All Hands Meeting",
-    message: "Friday • 10:00 AM • Conference Hall",
-    icon: "megaphone-outline",
-    color: "#2563EB",
-    bg: "#EEF4FF",
-  },
-
-  {
-    title: "Health Insurance Renewal",
-    message: "Submit documents before 25 June.",
-    icon: "medical-outline",
-    color: "#16A34A",
-    bg: "#ECFDF5",
-  },
-
-  {
-    title: "Independence Day Holiday",
-    message: "Office will remain closed on 15 August.",
-    icon: "flag-outline",
-    color: "#EA580C",
-    bg: "#FFF7ED",
-  },
-
-];
-
 export default function EmployeeAnnouncementCard({
   announcements = [],
 }) {

@@ -399,8 +399,13 @@ class TestOfferLetterForm:
         _admin_session(client, seed_admin)
         resp = client.get(f"/offer_letter/{ob_id}")
         assert resp.status_code == 200
-        # monthly_ctc falls back to salary_per_day * 26 = 52,000 when monthly_ctc is 0
-        assert b"52000" in resp.data or b"52,000" in resp.data
+        # monthly_ctc falls back to salary_per_day * standard_working_days_per_month()
+        # when monthly_ctc is 0 -- derived from Settings -> Working Days, not a
+        # hardcoded 26.
+        from utils.attendance_utils import standard_working_days_per_month
+        expected_ctc = round(2000 * standard_working_days_per_month())
+        expected_str = f"{expected_ctc:,}".encode()
+        assert str(expected_ctc).encode() in resp.data or expected_str in resp.data
 
     def test_save_then_view(self, client, seed_admin, db_engine, assigned_onboarding, seed_employee):
         ob_id, _ = assigned_onboarding
@@ -489,6 +494,28 @@ class TestOfferLetterPdfGeneration:
 
 
 class TestOfferLetterSend:
+    def test_mail_failure_gives_the_reason_not_the_exception_text(
+            self, client, seed_admin, monkeypatch, offer_letter_row):
+        """The SMTP server's reply (hosts, accounts, codes) goes to the log;
+        the page says what failed and why in plain words."""
+        letter_id, _ = offer_letter_row
+
+        def _refused(*_a, **_k):
+            raise RuntimeError("535 5.7.8 auth failed for relay-internal.corp:587 user=hr-mailer")
+
+        monkeypatch.setattr(onboarding_module, "get_email_config", lambda: {
+            "host": "smtp.test.local", "port": 587, "user": "noreply@test.local",
+            "password": "x", "from_name": "Test Co", "from_email": "noreply@test.local",
+        })
+        monkeypatch.setattr(onboarding_module, "send_email_smtp", _refused)
+        _admin_session(client, seed_admin)
+        body = client.post(f"/offer_letter_send/{letter_id}", follow_redirects=True).get_data(as_text=True)
+        assert "Email not sent: the offer letter couldn" in body
+        # Not a bare "535": the page's random CSRF token is hex and sometimes
+        # contains it, which made this test fail about once in 25 runs.
+        for leaked in ("relay-internal", "5.7.8", "auth failed", "hr-mailer"):
+            assert leaked not in body
+
     def test_not_configured_flashes_error(self, client, seed_admin, monkeypatch, offer_letter_row):
         letter_id, _ = offer_letter_row
         monkeypatch.setattr(onboarding_module, "get_email_config", lambda: None)

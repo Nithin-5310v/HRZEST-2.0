@@ -166,7 +166,8 @@ def add_employee_seat_cap_check(cursor=None) -> str:
             # process-wide lock, so no additional locking is needed.
             cursor.execute("SELECT id FROM company_settings ORDER BY id LIMIT 1 FOR UPDATE")
 
-        cursor.execute("SELECT COUNT(*) FROM employees")
+        from utils.plan_limits import BILLABLE_EMPLOYEES_SQL
+        cursor.execute(BILLABLE_EMPLOYEES_SQL)  # the owner admin's own profile is free
         current = cursor.fetchone()[0]
     except Exception:
         return None  # fail open -- a transient DB hiccup shouldn't block registration
@@ -185,7 +186,7 @@ def add_employee_seat_cap_check(cursor=None) -> str:
         )
     if cap is not None and current >= cap:
         return (
-            f"You've reached your plan's limit of {cap} employee"
-            f"{'s' if cap != 1 else ''}. Buy more seats under Seats & Billing to add more."
+            f"You've reached your limit of {cap} paid employee seat{'s' if cap != 1 else ''}. Pay for the "
+            f"new employee from Employees → Add Employee (or buy seats under Settings → Billing)."
         )
     return None

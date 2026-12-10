@@ -19,6 +19,8 @@ from .applications import (
     send_org_signup_otp_email,
 )
 from .duplicates import (
+    SIGNUP_BLOCKED_MSG,
+    signup_block_for,
     _record_duplicate_alert,
     check_duplicate_admin_email,
     check_duplicate_gst,
@@ -74,6 +76,9 @@ def api_create_org():
         if gst_error:
             return jsonify({"ok": False, "msg": gst_error}), 400
 
+        if signup_block_for(admin_email):
+            return jsonify({"ok": False, "msg": SIGNUP_BLOCKED_MSG}), 403
+
         conflicting, match_type = check_duplicate_name(company_name)
         if not conflicting:
             conflicting, match_type = check_duplicate_gst(gst_number), "gst"
@@ -114,9 +119,13 @@ def api_create_org():
             "access_token": access_token,
             "step": "otp",
         })
-    except Exception as global_exc:
-        app_log.error("api_create_org global exception: %s", global_exc)
-        return jsonify({"ok": False, "msg": f"Server error: {global_exc}"}), 500
+    except Exception:
+        import secrets as _secrets
+        ref = _secrets.token_hex(4)
+        app_log.error("api_create_org failed (ref %s)", ref, exc_info=True)
+        # Never the exception text: it carried database error details to an
+        # unauthenticated caller (security review 2026-11-20).
+        return jsonify({"ok": False, "msg": f"Something went wrong. Please try again (reference {ref})."}), 500
 
 
 def _api_start_account(data):
@@ -264,11 +273,14 @@ def api_create_org_upload_documents():
     if not application:
         return jsonify({"ok": False, "msg": "Application not found."}), 404
 
+    # A rejected company is suspended; its re-upload stays suspended until
+    # the review approves it (see _save_application_documents).
+    was_rejected = application.get("doc_review_status") == "rejected"
     ok, error = _save_application_documents(application, request.files)
     if not ok:
         return jsonify({"ok": False, "msg": error}), 400
 
-    if application["status"] == "provisioned":
+    if application["status"] == "provisioned" and not was_rejected:
         portal_url = f"{_safe_app_url()}/{application['subdomain']}/login"
         return jsonify({"ok": True, "step": "provisioned", "portal_url": portal_url,
                         "msg": "Documents submitted -- your company is live. Log in below."})

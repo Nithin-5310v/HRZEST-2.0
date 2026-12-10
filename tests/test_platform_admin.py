@@ -27,7 +27,6 @@ Run with:
 import os
 import re
 import time
-import tempfile
 
 import pytest
 
@@ -126,7 +125,7 @@ class TestLoginFlow:
             "username": self.LOGIN_USERNAME, "password": self.LOGIN_PASSWORD,
         }, follow_redirects=False)
         assert resp.status_code == 200
-        assert b"Check Your Email" in resp.data
+        assert b'class="gotp' in resp.data and b'name="otp_code"' in resp.data  # the glass code step
         assert captured.get("otp"), "MFA OTP email was never 'sent'"
         with client.session_transaction() as sess:
             assert sess.get("platform_mfa_pending") is True
@@ -136,7 +135,7 @@ class TestLoginFlow:
     def test_login_without_pending_session_shows_credentials_step(self, client):
         resp = client.get("/super_admin/login", follow_redirects=False)
         assert resp.status_code == 200
-        assert b"Check Your Email" not in resp.data
+        assert b'name="otp_code"' not in resp.data and b'name="password"' in resp.data
 
     def test_restart_query_param_clears_pending_mfa_session(self, client, platform_admin_row, monkeypatch):
         self._capture_otp(monkeypatch)
@@ -156,7 +155,7 @@ class TestLoginFlow:
         })
         resp = client.post("/super_admin/login", data={"otp_code": "000000"})
         assert resp.status_code == 200
-        assert b"Invalid verification code." in resp.data
+        assert b"Invalid code: that is not the latest code we emailed." in resp.data
         with client.session_transaction() as sess:
             assert not sess.get("platform_admin_logged_in")
 
@@ -182,7 +181,7 @@ class TestLoginFlow:
             sess["platform_mfa_issued_at"] = time.time() - 400  # > _MFA_OTP_TTL_SEC (300)
         resp = client.get("/super_admin/login")
         assert resp.status_code == 200
-        assert b"Your code expired" in resp.data
+        assert b"Code expired: codes last 5 minutes." in resp.data
         with client.session_transaction() as sess:
             assert not sess.get("platform_mfa_pending")
 
@@ -198,8 +197,7 @@ class TestLoginFlow:
 class TestPlatformAdminRequiredGuard:
     def test_dashboard_requires_login(self, client):
         resp = client.get("/super_admin", follow_redirects=False)
-        assert resp.status_code in (301, 302)
-        assert resp.headers["Location"] == "/super_admin/login"
+        assert resp.status_code == 404  # OBS-07: no sign the console exists
 
     def test_idle_timeout_clears_session_and_redirects(self, client):
         _login_platform_admin(client)
@@ -346,8 +344,7 @@ class TestDashboard:
 class TestSetCosts:
     def test_requires_login(self, client):
         resp = client.post("/super_admin/costs", data={}, follow_redirects=False)
-        assert resp.status_code in (301, 302)
-        assert resp.headers["Location"] == "/super_admin/login"
+        assert resp.status_code == 404  # OBS-07: no sign the console exists
 
     def test_valid_costs_update(self, client, db_engine):
         _login_platform_admin(client)
@@ -405,8 +402,7 @@ class TestSetLeadStatus:
     def test_requires_login(self, client, lead_row):
         resp = client.post(f"/super_admin/leads/{lead_row}/status", data={"status": "contacted"},
                            follow_redirects=False)
-        assert resp.status_code in (301, 302)
-        assert resp.headers["Location"] == "/super_admin/login"
+        assert resp.status_code == 404  # OBS-07: no sign the console exists
 
     def test_valid_status_update(self, client, db_engine, lead_row):
         _login_platform_admin(client)
@@ -440,7 +436,7 @@ class TestNewCompanyFreeLink:
     def test_dashboard_links_to_the_free_registration_wizard(self, client):
         _login_platform_admin(client)
         page = client.get("/super_admin").get_data(as_text=True)
-        assert 'href="/create_org?free=1"' in page
+        assert 'href="/signup?free=1"' in page
         assert "/super_admin/tenants/create" not in page
 
     def test_direct_create_route_is_gone(self, client):
@@ -469,8 +465,7 @@ class TestTenantStatus:
     def test_requires_login(self, client, tenant_row):
         resp = client.post(f"/super_admin/tenants/{tenant_row}/status", data={"status": "suspended"},
                            follow_redirects=False)
-        assert resp.status_code in (301, 302)
-        assert resp.headers["Location"] == "/super_admin/login"
+        assert resp.status_code == 404  # OBS-07: no sign the console exists
 
     def test_suspend_and_reactivate(self, client, db_engine, tenant_row):
         _login_platform_admin(client)
@@ -520,8 +515,7 @@ class TestBulkTenantStatus:
         resp = client.post("/super_admin/tenants/bulk-status",
                            data={"status": "suspended", "tenant_ids": [str(i) for i in two_tenant_rows]},
                            follow_redirects=False)
-        assert resp.status_code in (301, 302)
-        assert resp.headers["Location"] == "/super_admin/login"
+        assert resp.status_code == 404  # OBS-07: no sign the console exists
 
     def test_bulk_deactivate_and_reactivate(self, client, db_engine, two_tenant_rows):
         _login_platform_admin(client)
@@ -589,8 +583,7 @@ class TestDeleteTenant:
         tenant_id, subdomain, _schema = deletable_tenant
         resp = client.post(f"/super_admin/tenants/{tenant_id}/delete",
                            data={"confirm_subdomain": subdomain}, follow_redirects=False)
-        assert resp.status_code in (301, 302)
-        assert resp.headers["Location"] == "/super_admin/login"
+        assert resp.status_code == 404  # OBS-07: no sign the console exists
 
     def test_wrong_confirmation_text_is_refused(self, client, db_engine, deletable_tenant):
         tenant_id, subdomain, schema = deletable_tenant
@@ -675,6 +668,16 @@ class TestDeleteTenant:
             cur.execute("DELETE FROM att_master.payment_orders WHERE tenant_id=%s", (tenant_id,))
             cur.close()
 
+    def test_delete_form_sends_what_was_typed(self, client, deletable_tenant):
+        """The confirmation box has to be submitted under the name the route
+        reads -- without it every delete was refused, however exactly the
+        subdomain was typed."""
+        _login_platform_admin(client)
+        html = client.get("/super_admin").get_data(as_text=True)
+        form = re.search(r'<form id="deleteTenantForm".*?</form>', html, re.S).group(0)
+        box = re.search(r'<input[^>]*id="delConfirmInput"[^>]*>', form).group(0)
+        assert 'name="confirm_subdomain"' in box
+
 
 class TestDashboardSearchPaginationAndExport:
     @pytest.fixture
@@ -716,8 +719,7 @@ class TestDashboardSearchPaginationAndExport:
 
     def test_export_payments_csv_requires_login(self, client):
         resp = client.get("/super_admin/export/payments.csv", follow_redirects=False)
-        assert resp.status_code in (301, 302)
-        assert resp.headers["Location"] == "/super_admin/login"
+        assert resp.status_code == 404  # OBS-07: no sign the console exists
 
     def test_export_payments_csv(self, client):
         _login_platform_admin(client)
@@ -750,8 +752,7 @@ class TestApplicationsQueueAndDetail:
 
     def test_queue_requires_login(self, client):
         resp = client.get("/super_admin/applications", follow_redirects=False)
-        assert resp.status_code in (301, 302)
-        assert resp.headers["Location"] == "/super_admin/login"
+        assert resp.status_code == 404  # OBS-07: no sign the console exists
 
     def test_queue_lists_pending_application(self, client, application_row):
         _login_platform_admin(client)
@@ -785,8 +786,7 @@ class TestApplicationsQueueAndDetail:
 
     def test_detail_requires_login(self, client, application_row):
         resp = client.get(f"/super_admin/applications/{application_row}", follow_redirects=False)
-        assert resp.status_code in (301, 302)
-        assert resp.headers["Location"] == "/super_admin/login"
+        assert resp.status_code == 404  # OBS-07: no sign the console exists
 
     def test_detail_shows_application(self, client, application_row):
         _login_platform_admin(client)
@@ -803,9 +803,15 @@ class TestApplicationsQueueAndDetail:
 
 class TestApplicationDocument:
     @pytest.fixture
-    def application_with_doc(self, db_engine):
-        fd, path = tempfile.mkstemp(suffix=".pdf")
-        with os.fdopen(fd, "wb") as f:
+    def application_with_doc(self, db_engine, tmp_path, monkeypatch):
+        # Where save_application_document() puts it: under private_uploads/,
+        # the only folder open_private() reads from (utils/storage.py).
+        from utils import storage
+        monkeypatch.setattr(storage, "_APP_ROOT", str(tmp_path))
+        folder = tmp_path / "private_uploads" / "tenant_applications" / "test"
+        folder.mkdir(parents=True)
+        path = str(folder / "registration_cert.pdf")
+        with open(path, "wb") as f:
             f.write(b"%PDF-1.4 fake certificate contents")
 
         cur = db_engine.cursor()
@@ -829,8 +835,7 @@ class TestApplicationDocument:
         app_id, _path = application_with_doc
         resp = client.get(f"/super_admin/applications/{app_id}/documents/registration_cert",
                           follow_redirects=False)
-        assert resp.status_code in (301, 302)
-        assert resp.headers["Location"] == "/super_admin/login"
+        assert resp.status_code == 404  # OBS-07: no sign the console exists
 
     def test_valid_doc_kind_streams_file_from_db_row(self, client, application_with_doc):
         _login_platform_admin(client)
@@ -942,8 +947,7 @@ class TestDuplicateAlerts:
 
     def test_list_requires_login(self, client):
         resp = client.get("/super_admin/duplicate-alerts", follow_redirects=False)
-        assert resp.status_code in (301, 302)
-        assert resp.headers["Location"] == "/super_admin/login"
+        assert resp.status_code == 404  # OBS-07: no sign the console exists
 
     def test_list_shows_alert(self, client, alert_row):
         _login_platform_admin(client)
@@ -954,8 +958,7 @@ class TestDuplicateAlerts:
 
     def test_acknowledge_requires_login(self, client, alert_row):
         resp = client.post(f"/super_admin/duplicate-alerts/{alert_row}/acknowledge", follow_redirects=False)
-        assert resp.status_code in (301, 302)
-        assert resp.headers["Location"] == "/super_admin/login"
+        assert resp.status_code == 404  # OBS-07: no sign the console exists
 
     def test_acknowledge_marks_alert(self, client, db_engine, alert_row):
         _login_platform_admin(client, username="ack_platform_admin")
@@ -994,8 +997,7 @@ class TestBulkAcknowledgeDuplicateAlerts:
     def test_requires_login(self, client, two_alert_rows):
         resp = client.post("/super_admin/duplicate-alerts/bulk-acknowledge",
                            data={"alert_ids": [str(i) for i in two_alert_rows]}, follow_redirects=False)
-        assert resp.status_code in (301, 302)
-        assert resp.headers["Location"] == "/super_admin/login"
+        assert resp.status_code == 404  # OBS-07: no sign the console exists
 
     def test_bulk_acknowledge_marks_all_selected(self, client, db_engine, two_alert_rows):
         _login_platform_admin(client, username="bulk_ack_admin")
@@ -1041,8 +1043,7 @@ class TestChat:
 
     def test_messages_requires_login(self, client, tenant_row):
         resp = client.get(f"/super_admin/chat/{tenant_row}/messages", follow_redirects=False)
-        assert resp.status_code in (301, 302)
-        assert resp.headers["Location"] == "/super_admin/login"
+        assert resp.status_code == 404  # OBS-07: no sign the console exists
 
     def test_messages_unknown_tenant_404s(self, client):
         _login_platform_admin(client)
@@ -1144,8 +1145,7 @@ class TestAuditLog:
 
     def test_requires_login(self, client):
         resp = client.get("/super_admin/audit-log", follow_redirects=False)
-        assert resp.status_code in (301, 302)
-        assert resp.headers["Location"] == "/super_admin/login"
+        assert resp.status_code == 404  # OBS-07: no sign the console exists
 
     def test_shows_platform_admin_scoped_events_only(self, client, audit_events):
         _login_platform_admin(client)
@@ -1215,8 +1215,7 @@ class TestCompanyProfile:
 
     def test_requires_login(self, client, crm_tenant):
         resp = client.get(f"/super_admin/companies/{crm_tenant}", follow_redirects=False)
-        assert resp.status_code in (301, 302)
-        assert resp.headers["Location"] == "/super_admin/login"
+        assert resp.status_code == 404  # OBS-07: no sign the console exists
 
     def test_unknown_company_flashes_not_found(self, client):
         _login_platform_admin(client)
@@ -1278,8 +1277,7 @@ class TestTenantNotes:
     def test_requires_login(self, client, crm_tenant):
         resp = client.post(f"/super_admin/companies/{crm_tenant}/notes", data={"note": "hi"},
                            follow_redirects=False)
-        assert resp.status_code in (301, 302)
-        assert resp.headers["Location"] == "/super_admin/login"
+        assert resp.status_code == 404  # OBS-07: no sign the console exists
 
     def test_add_note(self, client, db_engine, crm_tenant):
         _login_platform_admin(client, username="notes_admin")
@@ -1349,8 +1347,7 @@ class TestSupportTickets:
     def test_create_ticket_requires_login(self, client, ticket_tenant):
         resp = client.post(f"/super_admin/companies/{ticket_tenant}/tickets",
                            data={"subject": "x", "description": "y"}, follow_redirects=False)
-        assert resp.status_code in (301, 302)
-        assert resp.headers["Location"] == "/super_admin/login"
+        assert resp.status_code == 404  # OBS-07: no sign the console exists
 
     def test_create_ticket(self, client, db_engine, ticket_tenant):
         _login_platform_admin(client, username="ticket_creator_admin")
@@ -1398,8 +1395,7 @@ class TestSupportTickets:
 
     def test_queue_requires_login(self, client):
         resp = client.get("/super_admin/tickets", follow_redirects=False)
-        assert resp.status_code in (301, 302)
-        assert resp.headers["Location"] == "/super_admin/login"
+        assert resp.status_code == 404  # OBS-07: no sign the console exists
 
     def test_queue_default_filter_shows_open_ticket(self, client, open_ticket):
         _login_platform_admin(client)
@@ -1424,8 +1420,7 @@ class TestSupportTickets:
 
     def test_detail_requires_login(self, client, open_ticket):
         resp = client.get(f"/super_admin/tickets/{open_ticket}", follow_redirects=False)
-        assert resp.status_code in (301, 302)
-        assert resp.headers["Location"] == "/super_admin/login"
+        assert resp.status_code == 404  # OBS-07: no sign the console exists
 
     def test_detail_shows_ticket(self, client, open_ticket):
         _login_platform_admin(client)
@@ -1498,7 +1493,7 @@ class TestSupportTickets:
         resp = client.post(f"/super_admin/tickets/{open_ticket}/comment",
                            data={"comment": "Escalated to engineering."}, follow_redirects=True)
         assert resp.status_code == 200
-        assert b"Comment added." in resp.data
+        assert b"Reply sent to the company." in resp.data
         assert b"Escalated to engineering." in resp.data
         assert b"comment_admin" in resp.data
 

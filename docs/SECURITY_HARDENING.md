@@ -107,6 +107,34 @@ have revealed tampering.
    verification. The runtime role has no DDL, can only `INSERT`/`SELECT` the
    audit tables, and cannot read the chain head (the chain trigger is
    `SECURITY DEFINER`).
+6. **Retention for `security_events`** (`utils/event_retention.py`; off until
+   `SECURITY_EVENTS_RETENTION_DAYS` and `SECURITY_EVENTS_ARCHIVE_DIR` are set).
+   Nightly at 03:15, one worker, the oldest calendar month that ended before the
+   cut-off goes in four steps:
+   - its rows are walked in chain order from the chain's start, and each one must
+     still hash to its stored `row_hash`. A row that doesn't stops the run, and
+     nothing is deleted.
+   - they are written to `security_events-<YYYY-MM>-<ids>.jsonl.gz` with a
+     `.manifest.json` (counts, ids, the chain hash before and after, the file's
+     SHA-256).
+   - the file is read back and checked.
+   - in one owner-role transaction, the append-only trigger is switched off for
+     that transaction only, exactly those rows are deleted, and
+     `audit_chain_head.start_hash` is set to the last archived row's hash.
+
+   The verifier then walks from that start instead of the genesis value. Old
+   off-box anchors that now point into an archive count as present with
+   `scripts/verify_audit_chain.py --anchors … --archive-dir <dir>`.
+   - **Floor.** Nothing younger than 180 days is ever deleted (the CERT-In
+     directions' log-retention period for India), whatever the setting.
+   - **No new capability.** The trigger is unchanged, and deleting still needs
+     the table owner. Under the role split the runtime role can't do it.
+   - **Storage.** Keep the archive folder on a disk that is backed up, and
+     ideally copied off the server (in India). The app writes it and never
+     deletes it.
+   - **By hand.** `scripts/security_events_archive.py status | run [--all] | verify`.
+   - **In the console.** Retention appears under Posture, and each run is a
+     security event (`audit.retention_archived` / `audit.retention_failed`).
 
 **Roll-out.**
 ```bash
@@ -266,7 +294,8 @@ taken before this change are plaintext.
 every `DETECTIONS_INTERVAL_MINUTES` (5). ERROR-level rules page through the
 existing webhook/email alerting; all persist to `security_events` (SOC
 dashboard). Duplicate suppression is a per-(rule, key) cooldown claimed with an
-atomic upsert, so every gunicorn worker can schedule it.
+atomic upsert, so every gunicorn worker can schedule it. An ERROR-level rule also
+opens a case in the SOC console (one open case per rule).
 
 | Rule | Fires when |
 |---|---|
@@ -278,10 +307,38 @@ atomic upsert, so every gunicorn worker can schedule it.
 | `waf_burst_distributed` | ≥50 WAF blocks from ≥5 IPs in 5 min |
 | `pii_reveal_burst` | ≥20 masked-data reveals by one user in 10 min |
 | `mass_export` | ≥5 export/download actions by one actor in 10 min |
-| `sensitive_admin_change` | role / bank / payout / erase / payroll-unlock audit actions |
+| `sensitive_admin_change` | role / bank / payout / erase / payroll-unlock / recovery-email audit actions |
+| `mass_delete` | ≥`DETECT_MASS_DELETE_COUNT` (5) deletes (`delete_*` audit actions, `privacy.erase`) by one actor in 10 min |
+| `admin_new_country` | an admin (the admin sign-in: admins, HR, managers) signs in from a country the account never signed in from (`auth.new_login_ip`; needs the GeoIP files) |
+| `account_takeover_pattern` (ERROR) | a sign-in from an address the account never used, then within 60 min, from that address and company, **that same account's** password, MFA or recovery email changed (matched on the keyed `account_key`, so an admin resetting someone else's password is not a hit) |
+| `password_guessed` (ERROR) | a password accepted (`auth.password_accepted`, logged wherever a password checks out, before the emailed code) after ≥`DETECT_PASSWORD_GUESSED_FAILURES` (8) wrong ones for that account and company in the 2 h before |
+| `stuffing_success` (ERROR) | a password accepted from an address that failed against ≥`DETECT_STUFFING_SUCCESS_ACCOUNTS` (5) **other** accounts in the hour before |
+| `payroll_diversion_risk` (ERROR) | an employee's bank details changed (`update_bank_details`) within `DETECT_BANK_CHANGE_DAYS` (7) days before a salary disbursement run that pays them, or while the run waits for approval |
 | `impossible_travel` | one employee's accepted punches ≥200 km apart within 60 min |
 | `shared_device` | one device id punched for ≥3 employees in 24 h |
 | `repeat_mock_location` / `repeat_liveness_failure` / `photo_replay` | repeated spoofing signals per employee |
+| `payroll_off_hours` | pay, payslip or bank data viewed, exported or changed outside the company's working hours (its time zone, shift start/end ± `DETECT_OFF_HOURS_GRACE_MINUTES` (120), working days, holidays) |
+| `session_browser_switch` | a signed-in session is used from a different browser family (`utils/session_context.py`) |
+| `session_network_hopping` | one account's session moves across ≥`DETECT_SESSION_NETWORKS` (4) networks (IPv4 /24, IPv6 /48) in 30 min |
+| `http_error_spike` | one status (401, 403, 404, 429, or any 5xx) answered ≥100 times in 10 min **and** ≥5× its average 10 minutes over the day before (request telemetry, `utils/http_telemetry.py`) |
+| `watchlist_hit` (WARNING, or ERROR per entry) | any activity of an address, range (CIDR, at most /16 or IPv6 /32) or account an analyst put on the console's Watchlist: any security event except detections and the console's own, and firewall blocks of a watched address (`utils/soc_watchlist.py`). One alert per entry per `DETECT_WATCHLIST_ALERT_MINUTES` (30), counting everything since the previous one. Entries need a reason and expire after 1, 7, 30 or 90 days; adding, changing and removing them is in the SOC audit log |
+
+**When a rule cannot run.** Each rule runs on its own, with at most
+`DETECT_RULE_TIMEOUT_SECONDS` (30) per query: a rule that fails or times out is
+recorded and the others still run (before, one broken rule silently skipped
+every rule after it for that company). Every run is stored in
+`att_master.detection_runs` (14 days). The console's Detections view shows the
+engine's state and each failing rule with its error, the header shows a tag
+when the engine is failing or has not run for three intervals, and failing
+rules raise one `soc.detection_rule_failed` ERROR alert per 6 hours.
+
+**Suppressions.** An analyst can silence one rule for one address, range, account, or the exact finding an alert came from (its `detection_key`), for 1, 7 or 30 days, with a reason: from a detection's event drawer (Silence) or the Suppressions card on Detections (`utils/soc_suppressions.py`, `att_master.soc_suppressions`). The rule still fires for everything else and every other rule still fires for the same target. The engine counts each alert a suppression held back, with its latest description. If suppressions cannot be read, none applies. Adding and removing one is in the SOC audit log. Watchlist alerts cannot be suppressed: change or remove the watch instead.
+
+**Response times.** The console's Response times view (Assess) shows, per severity, how long alerts take to be acknowledged and closed and cases to be answered and resolved (median and 90th percentile), the share on time against targets, who acknowledges, and everything overdue now (`utils/soc_response.py`). Alerts fall in three classes: critical (CRITICAL events and detections at ERROR), high (other ERROR events) and medium (WARNING detections); cases use their own severity. Targets default to acknowledge in 15 min / 1 h / 4 h / 1 day (critical / high / medium / low) and resolve in 4 h / 24 h / 72 h / 7 days, set with `SOC_SLA_ACK_MINUTES` and `SOC_SLA_RESOLVE_HOURS` (`critical=15,high=60`). The header shows "N overdue" while a critical alert waits unacknowledged past its target, or a critical or high case has no response. Closing an alert counts as acknowledging it; a case is answered by the first change or note a person makes.
+
+**CERT-In reporting.** The CERT-In Directions of 28 April 2022 (section 70B(6) of the IT Act) require the incidents listed in their Annexure I to be reported to CERT-In within 6 hours of noticing them (incident@cert-in.org.in, phone 1800-11-4949, fax 1800-11-6969). CERT-In's FAQ (Q30) allows sending what is known within that time and the rest later. An analyst marks a case reportable from its drawer, choosing the Annexure I type and when the incident was noticed (`utils/soc_certin.py`, the `certin_*` columns of `att_master.soc_cases`). The drawer then counts down to the deadline, and the header shows "CERT-In due in …" or "CERT-In report overdue" until the report is recorded. Cases has a CERT-In filter, reports still owed first. Recording the report stores when, how (email, phone, fax or another way), any CERT-In reference, and who recorded it, with whether it was within the 6 hours. Copy report details / Download .txt gives the case's details for CERT-In's incident reporting form, with times in IST and UTC, the evidence with accounts masked, and the case timeline. The organisation's point of contact (Annexure II) and the affected systems are left for the analyst to add. A case can be flagged as involving personal data. The console then notes that the DPDP Act, 2023 may also require telling the Data Protection Board and the people affected, and says plainly that it has not verified that timing and does not count down to it. Marking, changing, taking back (only before it is reported) and recording the report go in the SOC audit log and the case timeline; each export goes in the audit log.
+
+**Passkeys.** A SOC user can sign in with a passkey instead of the emailed code and password (`utils/soc_passkeys.py`, `att_master.soc_passkeys`). A passkey is a WebAuthn credential the browser offers only on the console's own address, so a look-alike page cannot collect it, and every use needs the device's screen lock or biometrics: user verification is required both in the request and in the server's check. A person adds one from the console (Passkeys, under their name). This works only within 10 minutes of signing in, so a session left open cannot quietly enrol another device. Each person can have at most 10. Signing in with a passkey still needs an active account listed in `SOC_LOGIN_EMAILS`, not locked, from an allowed network. A passkey that fails verification counts toward the same lockout. The signature counter catches a cloned authenticator, and each challenge is used once and expires after 5 minutes. The challenge for adding a passkey is kept in `att_master.soc_passkey_challenges`, for the account and the session that asked. It is not in the session cookie, which the console's overlapping requests write back as they finish. The sign-in options name no account (discoverable credentials), so they say nothing about who has a passkey. People remove their own; an admin can remove all of a person's passkeys from Users & audit (a lost or stolen device). Adding, removing and each passkey sign-in (`login` with detail `passkey:<id>`) are in the SOC audit log. The relying party is the console's host, the pinned `ALLOWED_ORIGINS` host as for the app's other WebAuthn use, and only the request's own origin is accepted. The sign-in page's only script, `soc-login.js`, is optional: it shows the passkey button where the browser supports it. The passkey sign-in request is left out of the app's signature WAF (`_WAF_EXEMPT_PATHS`, headers still inspected) and, like the app's other WebAuthn routes, out of CRS rule 942440: its random base64url text can read as `0x` plus hex or as a `--` comment, and a 403 there would count toward banning the analyst's address. py_webauthn parses every field of it strictly and checks the signature. Passkeys left from the console's old second sign-in step (removed in November) have no name. The migration retires them rather than letting them become a full sign-in.
 
 Every threshold is an env var (`DETECT_*`). Loki rules for the dead-man's switch,
 detections, honeypot hits and "non-routable client IP" are in
@@ -302,8 +359,11 @@ against your baseline, and `security_events` is a single platform-level table
   pushes to GHCR, signs it keylessly (cosign/Sigstore), attaches a CycloneDX
   SBOM, and the host runs `scripts/deploy_verified_image.sh`, which refuses
   tag-addressed or unsigned images. The host no longer builds.
-* **DAST.** `.github/workflows/dast.yml` — ZAP baseline against `STAGING_URL`
-  (a repository variable; no-op until set). Never aim it at production.
+* **DAST.** `.github/workflows/dast.yml` — weekly ZAP *baseline* (passive: no attack
+  payloads) against `STAGING_URL`, a repository variable set to https://hrzest.com
+  until a separate staging site exists. Fails if the variable is missing. Findings go
+  to the run's `zap_scan` artifact, not a public issue. Never switch it to the active
+  full scan while it points at production.
 * **Infrastructure that existed only in comments** is now code:
   `scripts/host_hardening.sh` (ufw + NAT redirects + podman auto-update/restart +
   rootless-network check); `deploy.sh` rewritten to match the real Podman stack.

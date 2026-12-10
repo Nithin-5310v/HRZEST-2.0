@@ -17,14 +17,15 @@ import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 
 import AdminHeader from "../../components/admin/AdminHeader";
-import THEME from "../../constants/theme";
 import { useAuth } from "../../store/AuthContext";
 import { useTheme } from "../../store/ThemeContext";
 import {
   fetchShifts, createShift, fetchSettings, saveCompanySettings, saveGeoRadius,
   toggleCompanyFeature, fetchAdminProfile, changeAdminPassword, saveSalaryRules,
 } from "../../api/client";
+import { reportError } from "../../utils/crashReporting";
 
+import { errorMessage } from "../../api/errors";
 // company_settings.working_days is a free-form CSV of day abbreviations
 // (e.g. "Mon,Tue,Wed,Thu,Fri"), but this screen's UI is a simpler 3-chip
 // picker -- these two maps translate between them so the picker can stay
@@ -62,7 +63,6 @@ export default function SettingsScreen({ navigation, route }) {
   const [companyCode, setCompanyCode] = useState("");
   const [timezone, setTimezone] = useState("Asia/Kolkata");
   const [workingDays, setWorkingDays] = useState("Mon - Fri");
-  const [settingsLoading, setSettingsLoading] = useState(true);
   const [savingCompany, setSavingCompany] = useState(false);
   const [savingAttendance, setSavingAttendance] = useState(false);
   const [changingPassword, setChangingPassword] = useState(false);
@@ -77,7 +77,6 @@ export default function SettingsScreen({ navigation, route }) {
   // hardcoded 3-shift list this used to show regardless of what actually
   // existed in the database.
   const [shifts, setShifts] = useState([]);
-  const [shiftsLoading, setShiftsLoading] = useState(false);
   const [gracePeriod, setGracePeriod] = useState("15");
   const [savingShiftRules, setSavingShiftRules] = useState(false);
 
@@ -95,9 +94,7 @@ export default function SettingsScreen({ navigation, route }) {
   const [faceRecog, setFaceRecog] = useState(false);
 
   // Form States - Security
-  const [twoFactorActive, setTwoFactorActive] = useState(true);
   const [sessionTimeout, setSessionTimeout] = useState("30");
-  const [ipWhitelist, setIpWhitelist] = useState(false);
   const [currentPass, setCurrentPass] = useState("");
   const [newPass, setNewPass] = useState("");
   const [confirmPass, setConfirmPass] = useState("");
@@ -168,7 +165,6 @@ export default function SettingsScreen({ navigation, route }) {
   };
 
   const loadSettingsAndProfile = async () => {
-    setSettingsLoading(true);
     try {
       const [settingsRes, profileRes] = await Promise.all([
         fetchSettings().catch(() => null),
@@ -204,8 +200,6 @@ export default function SettingsScreen({ navigation, route }) {
       }
     } catch (_) {
       // Fail quiet -- fields just stay at their neutral defaults.
-    } finally {
-      setSettingsLoading(false);
     }
   };
 
@@ -282,8 +276,8 @@ export default function SettingsScreen({ navigation, route }) {
       Alert.alert("Error", "New password and confirmation do not match.");
       return;
     }
-    if (newPass.length < 8) {
-      Alert.alert("Error", "New password must be at least 8 characters.");
+    if (newPass.length < 12) {
+      Alert.alert("Error", "New password must be at least 12 characters.");
       return;
     }
     setChangingPassword(true);
@@ -318,14 +312,12 @@ export default function SettingsScreen({ navigation, route }) {
   };
 
   const loadShifts = async () => {
-    setShiftsLoading(true);
     try {
       const res = await fetchShifts();
       if (res?.data?.ok && Array.isArray(res.data.shifts)) {
         setShifts(res.data.shifts);
       }
-    } catch (_) {}
-    setShiftsLoading(false);
+    } catch (e) { reportError(e, { where: "SettingsScreen" }); }
   };
 
   useEffect(() => {
@@ -353,7 +345,7 @@ export default function SettingsScreen({ navigation, route }) {
         Alert.alert("Failed", res?.data?.msg || "Could not create shift.");
       }
     } catch (e) {
-      Alert.alert("Failed", e?.response?.data?.msg || "Could not create shift.");
+      Alert.alert("Failed", errorMessage(e, "Could not create shift."));
     }
   };
 
@@ -375,7 +367,7 @@ export default function SettingsScreen({ navigation, route }) {
             {tabs.map((tab) => {
               const isActive = activeTab === tab.id;
               return (
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   key={tab.id}
                   activeOpacity={0.8}
                   style={[styles.tabButton, isActive && styles.tabButtonActive]}
@@ -430,7 +422,7 @@ export default function SettingsScreen({ navigation, route }) {
                 <Text style={styles.label}>WORKING DAYS POLICY</Text>
                 <View style={styles.daysToggleRow}>
                   {["Mon - Fri", "Mon - Sat", "All 7 Days"].map((option) => (
-                    <TouchableOpacity
+                    <TouchableOpacity accessibilityRole="button"
                       key={option}
                       style={[
                         styles.chipBtn,
@@ -451,7 +443,7 @@ export default function SettingsScreen({ navigation, route }) {
                 </View>
               </View>
 
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={styles.saveButton}
                 activeOpacity={0.8}
                 onPress={handleSaveCompany}
@@ -477,7 +469,7 @@ export default function SettingsScreen({ navigation, route }) {
                   <Ionicons name="time" size={22} color={colors.primary} />
                   <Text style={[styles.cardHeaderTitle, { marginLeft: 8 }]}>Work Shifts & Grace Timings</Text>
                 </View>
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   style={styles.smallAddBtn}
                   onPress={() => setAddShiftModal(true)}
                 >
@@ -515,7 +507,7 @@ export default function SettingsScreen({ navigation, route }) {
                 </View>
               ))}
 
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={styles.saveButton}
                 activeOpacity={0.8}
                 onPress={() => handleSaveSalaryRules(setSavingShiftRules)}
@@ -602,7 +594,7 @@ export default function SettingsScreen({ navigation, route }) {
                 />
               </View>
 
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={styles.saveButton}
                 activeOpacity={0.8}
                 onPress={handleSaveAttendance}
@@ -675,7 +667,7 @@ export default function SettingsScreen({ navigation, route }) {
                 />
               </View>
 
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={styles.saveButton}
                 activeOpacity={0.8}
                 onPress={handleChangePassword}
@@ -814,7 +806,7 @@ export default function SettingsScreen({ navigation, route }) {
                 />
               </View>
 
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={styles.saveButton}
                 activeOpacity={0.8}
                 onPress={() => handleSaveSalaryRules(setSavingPayrollRules)}
@@ -876,7 +868,7 @@ export default function SettingsScreen({ navigation, route }) {
               <View style={styles.card}>
                 <Text style={[styles.cardHeaderTitle, { marginBottom: 14 }]}>Account Management & Actions</Text>
 
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   style={styles.actionRow}
                   activeOpacity={0.7}
                   onPress={() => setActiveTab("security")}
@@ -891,7 +883,7 @@ export default function SettingsScreen({ navigation, route }) {
                   <Ionicons name="chevron-forward" size={18} color={colors.textLight} />
                 </TouchableOpacity>
 
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   style={styles.actionRow}
                   activeOpacity={0.7}
                   onPress={() => setActiveTab("company")}
@@ -906,7 +898,7 @@ export default function SettingsScreen({ navigation, route }) {
                   <Ionicons name="chevron-forward" size={18} color={colors.textLight} />
                 </TouchableOpacity>
 
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   style={styles.actionRow}
                   activeOpacity={0.7}
                   onPress={() => setActiveTab("notifications")}
@@ -921,7 +913,7 @@ export default function SettingsScreen({ navigation, route }) {
                   <Ionicons name="chevron-forward" size={18} color={colors.textLight} />
                 </TouchableOpacity>
 
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   style={styles.logoutBtn}
                   activeOpacity={0.8}
                   onPress={signOut}
@@ -947,7 +939,7 @@ export default function SettingsScreen({ navigation, route }) {
             <View style={styles.modalCard}>
               <View style={styles.modalHeader}>
                 <Text style={styles.modalTitle}>Create New Work Shift</Text>
-                <TouchableOpacity onPress={() => setAddShiftModal(false)}>
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close" onPress={() => setAddShiftModal(false)}>
                   <Ionicons name="close" size={22} color="#475467" />
                 </TouchableOpacity>
               </View>
@@ -981,7 +973,7 @@ export default function SettingsScreen({ navigation, route }) {
                 </View>
               </View>
 
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={styles.saveButton}
                 activeOpacity={0.8}
                 onPress={handleAddShift}

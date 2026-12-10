@@ -18,6 +18,7 @@ import { API_BASE_URL } from "../config";
 import { useAuth } from "../store/AuthContext";
 import { WEB, WebPage, WebTopBar, WebNavButton, WebCard, WebCardHeader, WebButton, webAuthStyles } from "../theme/webAuthStyle";
 
+import { errorMessage } from "../api/errors";
 // Company signup is one step, the same as the website's (/create_org): the
 // company's name and the admin's account, then -- on this same card -- the
 // code emailed to verify the address. The code creates the company and
@@ -75,8 +76,8 @@ export default function CompanySignupScreen({ navigation }) {
       Alert.alert("Invalid Mobile Number", "Enter 10 to 15 digits, optionally starting with +.");
       return;
     }
-    if (password.length < 8) {
-      Alert.alert("Weak Password", "Password must be at least 8 characters.");
+    if (password.length < 12) {
+      Alert.alert("Weak Password", "Password must be at least 12 characters.");
       return;
     }
 
@@ -92,7 +93,7 @@ export default function CompanySignupScreen({ navigation }) {
         Alert.alert("Could Not Register", res?.data?.msg || "Please check your details and try again.");
       }
     } catch (err) {
-      Alert.alert("Could Not Register", err?.response?.data?.msg || err?.message || "Network error.");
+      Alert.alert("Could Not Register", errorMessage(err, "Network error."));
     }
     setLoading(false);
   };
@@ -120,7 +121,7 @@ export default function CompanySignupScreen({ navigation }) {
       }
       Alert.alert("Could Not Verify", data?.msg || "Please try again.");
     } catch (err) {
-      Alert.alert("Could Not Verify", err?.response?.data?.msg || err?.message || "Network error.");
+      Alert.alert("Could Not Verify", errorMessage(err, "Network error."));
     }
     setLoading(false);
   };
@@ -130,7 +131,7 @@ export default function CompanySignupScreen({ navigation }) {
       const res = await resendCompanySignupOtp(pending.applicationId, pending.accessToken);
       Alert.alert("Code Sent", res?.data?.msg || "A new code has been sent to your email.");
     } catch (err) {
-      Alert.alert("Could Not Resend", err?.response?.data?.msg || "Please wait a moment and try again.");
+      Alert.alert("Could Not Resend", errorMessage(err, "Please wait a moment and try again."));
     }
   };
 
@@ -163,7 +164,7 @@ export default function CompanySignupScreen({ navigation }) {
                     <Ionicons name="mail-outline" size={15} color={WEB.brand} />
                     <Text style={styles.enteredText} numberOfLines={1}>{pending.email}</Text>
                   </View>
-                  <TouchableOpacity onPress={() => setPending(null)} disabled={loading}>
+                  <TouchableOpacity accessibilityRole="button" onPress={() => setPending(null)} disabled={loading}>
                     <Text style={[webAuthStyles.link, styles.changeLink]}>Change details</Text>
                   </TouchableOpacity>
                 </View>
@@ -185,7 +186,7 @@ export default function CompanySignupScreen({ navigation }) {
 
                 <WebButton title="Verify & Open My Dashboard" onPress={handleVerify} loading={loading} />
 
-                <TouchableOpacity style={styles.centerLink} onPress={handleResend} disabled={loading}>
+                <TouchableOpacity accessibilityRole="button" style={styles.centerLink} onPress={handleResend} disabled={loading}>
                   <Text style={webAuthStyles.link}>Didn't get a code? Resend</Text>
                 </TouchableOpacity>
               </>
@@ -252,14 +253,14 @@ export default function CompanySignupScreen({ navigation }) {
                   <View>
                     <TextInput
                       style={[webAuthStyles.input, styles.passwordInput]}
-                      placeholder="At least 8 characters"
+                      placeholder="At least 12 characters"
                       placeholderTextColor={WEB.textSubtle}
                       value={adminPassword}
                       onChangeText={setAdminPassword}
                       secureTextEntry={!showPass}
                       autoCapitalize="none"
                     />
-                    <TouchableOpacity onPress={() => setShowPass(!showPass)} style={styles.eyeBtn}>
+                    <TouchableOpacity accessibilityRole="button" onPress={() => setShowPass(!showPass)} style={styles.eyeBtn}>
                       <Ionicons name={showPass ? "eye-off-outline" : "eye-outline"} size={18} color={WEB.textSubtle} />
                     </TouchableOpacity>
                   </View>
@@ -267,7 +268,7 @@ export default function CompanySignupScreen({ navigation }) {
 
                 <WebButton title="Send Verification Code" onPress={handleSendCode} loading={loading} />
 
-                <TouchableOpacity style={styles.centerLink} onPress={() => navigation.goBack()}>
+                <TouchableOpacity accessibilityRole="button" style={styles.centerLink} onPress={() => navigation.goBack()}>
                   <Text style={webAuthStyles.linkMuted}>Already registered? Sign in to your workspace →</Text>
                 </TouchableOpacity>
               </>

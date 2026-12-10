@@ -20,7 +20,7 @@ jobs:
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
-          python-version: "3.13"
+          python-version: "3.14"
           cache: pip
 
       - name: Install dependencies (for import checks)
@@ -48,7 +48,7 @@ jobs:
         continue-on-error: true
         run: |
           pip install --no-cache-dir uv
-          uv pip compile requirements.txt --universal --python-version 3.13 --generate-hashes -o requirements.lock
+          uv pip compile requirements.txt --universal --python-version 3.14 --generate-hashes -o requirements.lock
           git diff --exit-code requirements.lock || { echo "::warning title=requirements.lock is stale::run scripts/relock.sh"; exit 1; }
 
       - name: Check Python syntax
@@ -130,7 +130,7 @@ jobs:
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
-          python-version: "3.13"
+          python-version: "3.14"
 
       - name: Audit Python dependencies (pip-audit)
         # Scans requirements.txt/-dev.txt against the OSV vulnerability
@@ -162,7 +162,6 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: 1
-          trivyignores: .trivyignore
 
   sast:
     name: Static analysis (Bandit + Semgrep)
@@ -176,7 +175,7 @@ jobs:
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
-          python-version: "3.13"
+          python-version: "3.14"
 
       - name: Run Bandit SAST
         # -ll: only report medium+ severity. -iii: only high-confidence
@@ -209,7 +208,7 @@ jobs:
 
       - name: Upload Semgrep SARIF
         if: always()
-        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
           sarif_file: semgrep.sarif
         continue-on-error: true
@@ -245,7 +244,7 @@ jobs:
         # extra_args, so including it here duplicates the flag; v3.95.9's
         # parser rejects that outright ("flag 'fail' cannot be repeated"),
         # which is what was actually failing this job, not a real secret.
-        uses: trufflesecurity/trufflehog@ea68ca03c865c5f324e86e849ced20ed3cf9dbbb # v3.99.8
+        uses: trufflesecurity/trufflehog@4ef51f69ca6347aaa76a5e64a87eac9c0c909f71 # v3.100.1
         with:
           extra_args: --only-verified --exclude-paths=.github/trufflehog-exclude.txt
 
@@ -321,7 +320,7 @@ jobs:
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
-          python-version: "3.13"
+          python-version: "3.14"
           cache: pip
 
       - name: Install dependencies
@@ -345,10 +344,181 @@ jobs:
           FLASK_ENV: testing
         run: python -m pytest tests/ -v --tb=short --cov=. --cov-report=term-missing --cov-fail-under=40
 
+  test-role-split:
+    # tests/test_db_role_split.py skips itself unless the app runs as a
+    # restricted runtime role with a separate owner role (DB_OWNER_USER) --
+    # the production hardening in scripts/provision_db_roles.py. The `test`
+    # job connects as the postgres superuser, so without this job those checks
+    # (runtime role cannot run DDL, cannot rewrite audit_logs / security_events /
+    # soc_audit_log, cannot touch the chain head) never ran anywhere.
+    name: Pytest (least-privilege database roles)
+    runs-on: ubuntu-latest
+    needs: [lint, security, sast, secrets-scan]
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_testpass
+          POSTGRES_DB: att_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d att_test"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_NAME: att_test
+      # Throwaway passwords for roles that exist only in this job's database.
+      HRZEST_OWNER_ROLE: hrzest_owner
+      HRZEST_OWNER_PASS: owner_ci_pass
+      HRZEST_APP_ROLE: hrzest_app
+      HRZEST_APP_PASS: app_ci_pass
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.14"
+          cache: pip
+
+      - name: Install dependencies
+        # Same install as the `test` job (see the lint job for why dlib-bin).
+        run: |
+          pip install --no-cache-dir dlib-bin
+          pip install --no-cache-dir --no-deps face-recognition face-recognition-models
+          grep -v '^face-recognition' requirements.txt > /tmp/ci-requirements.txt
+          pip install --no-cache-dir -r /tmp/ci-requirements.txt -r requirements-dev.txt
+
+      - name: Provision the owner and runtime roles
+        env:
+          PG_ADMIN_USER: postgres
+          PG_ADMIN_PASS: ci_testpass
+        run: |
+          python scripts/provision_db_roles.py
+          # Test harness only: tests/conftest.py restores each test's snapshot with
+          # session_replication_role=replica, which a NOSUPERUSER owner may not set
+          # by default. The provisioning script never grants this in production.
+          python -c "import psycopg2; c = psycopg2.connect(host='127.0.0.1', user='postgres', password='ci_testpass', dbname='att_test'); c.autocommit = True; c.cursor().execute('GRANT SET ON PARAMETER session_replication_role TO hrzest_owner')"
+
+      - name: Run the role-split tests as the restricted runtime role
+        env:
+          DB_USER: hrzest_app
+          DB_PASS: app_ci_pass
+          DB_OWNER_USER: hrzest_owner
+          DB_OWNER_PASS: owner_ci_pass
+          SECRET_KEY: ci-test-secret-key-not-used-in-prod
+          FLASK_ENV: testing
+        # Fails on any skip too: these tests skip themselves when the split is not
+        # in effect, so a broken setup must not pass as a silent no-op again.
+        run: |
+          set -o pipefail
+          python -m pytest tests/test_db_role_split.py -v --tb=short -rs | tee /tmp/role-split.txt
+          if grep -qE "[0-9]+ skipped" /tmp/role-split.txt; then
+            echo "::error::Role-split tests were skipped: the restricted-role setup did not take effect."
+            exit 1
+          fi
+
+      - name: Run the SOC console tests as the restricted runtime role
+        # The SOC console as a hardened production host runs it: sign-in, passwords,
+        # passkeys, bans across company schemas, the audit trail and the daily
+        # summary all under the runtime role, which cannot alter schema or rewrite
+        # audit rows.
+        env:
+          DB_USER: hrzest_app
+          DB_PASS: app_ci_pass
+          DB_OWNER_USER: hrzest_owner
+          DB_OWNER_PASS: owner_ci_pass
+          SECRET_KEY: ci-test-secret-key-not-used-in-prod
+          FLASK_ENV: testing
+        run: >-
+          python -m pytest -v --tb=short
+          tests/test_soc_console.py tests/test_soc_ban_review.py tests/test_soc_password.py
+          tests/test_soc_passkeys.py tests/test_soc_digest.py tests/test_soc_posture_alerts.py tests/test_platform_admin_soc.py
+          tests/test_soc_loganalysis.py tests/test_soc_taxonomy.py tests/test_http_telemetry.py
+          tests/test_health_telemetry.py tests/test_soc_live_feed.py
+
+  e2e-soc:
+    # The SOC console in a real browser:
+    # - tests_e2e/test_soc_password.py: email -> code -> set a password, then
+    #   sign in again with it (a break locks every analyst out);
+    # - tests_e2e/test_soc_console_views.py: every view at desktop and phone
+    #   width, failing on a JS error, a failed /socperson call or a page wider
+    #   than the screen (none of which the API tests can see). It also adds a
+    #   passkey with Chromium's virtual authenticator and signs in with it, so
+    #   soc-passkeys.js, soc-login.js and py_webauthn's checks run together.
+    # The rest of tests_e2e/ stays a manual check (see its README).
+    name: Browser tests (SOC console)
+    runs-on: ubuntu-latest
+    needs: [lint, security, sast, secrets-scan]
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_testpass
+          POSTGRES_DB: att_test_e2e          # tests_e2e/ uses its own database
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d att_test_e2e"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.14"
+          cache: pip
+
+      - name: Install dependencies
+        # Same install as the `test` job (see the lint job for why dlib-bin).
+        run: |
+          pip install --no-cache-dir dlib-bin
+          pip install --no-cache-dir --no-deps face-recognition face-recognition-models
+          grep -v '^face-recognition' requirements.txt > /tmp/ci-requirements.txt
+          pip install --no-cache-dir -r /tmp/ci-requirements.txt -r requirements-dev.txt
+          echo "PLAYWRIGHT_VERSION=$(python -m playwright --version | awk '{print $2}')" >> "$GITHUB_ENV"
+
+      - name: Cache the Playwright browser
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ env.PLAYWRIGHT_VERSION }}
+
+      - name: Install Chromium and its system libraries
+        # The browser comes from the cache when present; its OS libraries are
+        # always installed (they live outside the cached directory).
+        run: |
+          python -m playwright install chromium
+          python -m playwright install-deps chromium
+
+      - name: Run the SOC sign-in and every console view in Chromium
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: 5432
+          DB_USER: postgres
+          DB_PASS: ci_testpass
+        run: >-
+          python -m pytest --browser chromium -v --tb=short
+          tests_e2e/test_soc_password.py tests_e2e/test_soc_console_views.py
+
   podman:
     name: Podman build
     runs-on: ubuntu-latest
-    needs: test
+    needs: [test, test-role-split, e2e-soc]
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -412,7 +582,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Build and push by digest
         id: build

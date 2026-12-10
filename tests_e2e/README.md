@@ -31,8 +31,8 @@ pytest tests_e2e/ --browser chromium
 ```
 
 Not part of `pytest tests/` or `pytest` with no args -- `pytest.ini`'s
-`testpaths = tests` already excludes this directory, and it isn't wired
-into CI (see below for why).
+`testpaths = tests` already excludes this directory. Only the SOC console
+flows run in CI (see "What runs in CI" below).
 
 `tests_e2e/conftest.py` starts the real app (the same `wsgi.py` entry
 point production/gunicorn use -- full migration bootstrap against
@@ -46,7 +46,7 @@ seeds and cleans up that row itself.
 
 ## What's covered, and what deliberately isn't
 
-Five flows, chosen to be both genuinely critical and achievable without a
+Seven flows, chosen to be both genuinely critical and achievable without a
 real detectable face photo (Add Employee's web form and `/api/employees`
 both reject a photo with no detected face via
 `face_recognition.face_encodings()` -- see `blueprints/employees/` --
@@ -62,19 +62,32 @@ external browser-driven test can't do):
 5. Admin changes their own password -> the old password stops working and
    the new one logs in (checked from fresh, cookie-less browser contexts,
    not by trusting this app's own logout redirect/cookie timing).
+6. SOC console sign-in (`test_soc_password.py`): email -> emailed code ->
+   set a password at the first sign-in (a mistyped repeat and a too-short
+   password are refused), then sign in again with it; a wrong password keeps
+   the console shut. The emailed code is captured in-process.
+7. Every SOC console view (`test_soc_console_views.py`), with realistic data
+   including a 400-character attack path, at desktop (1366px) and phone
+   (390px) width: fails on a JavaScript or console error, a failed
+   `/socperson` request, or a page wider than the screen, and opens an event's
+   detail drawer. `SOC_AUDIT_SHOTS=<dir>` also saves a screenshot of every view
+   for a human look.
 
 Not covered here: face-recognition check-in/photo upload (see above),
 payment flows (Razorpay has no sandbox reachable from a CI-shaped
 environment without real API keys), and anything requiring a second
 factor (MFA is disabled for this whole suite -- see "Running" above).
 
-## Why this isn't in CI (yet)
+## What runs in CI
 
-Wiring this into `.github/workflows/*.yml` would mean: a Postgres service
-(already true for the main suite), `playwright install chromium
---with-deps` (a real, non-trivial download+install on every run unless
-cached), and a meaningfully slower job (~1-2 minutes for 5 flows vs.
-seconds for the equivalent test-client-based coverage). Left as a manual
-verification step for now rather than a blocking gate on every push --
-revisit if these flows start catching real regressions the main suite
+Flows 6 and 7, the SOC console: `.github/workflows/deploy.yml`, job
+`e2e-soc`, which the image build waits for. The main suite cannot cover
+either (the sign-in forms as a browser submits them; a view that renders badly
+or throws), and a break in sign-in locks every analyst out of `/socperson`. The
+job caches the Chromium download by Playwright version; its system libraries
+are installed each run.
+
+The other flows stay a manual check. Wiring them in would mean a meaningfully
+slower job (~1-2 minutes vs. seconds for the equivalent test-client-based
+coverage); revisit if they start catching real regressions the main suite
 misses, which is the actual signal that the CI cost is worth paying.

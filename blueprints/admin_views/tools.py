@@ -4,7 +4,7 @@
 from extensions import app_log
 from flask import g, jsonify, request, session
 from utils import chat_utils
-from utils.auth import HR_ROLE, admin_required
+from utils.auth import HR_ROLE, admin_required, role_required
 from utils.email_utils import get_email_config, send_email_smtp
 from utils.graph_mail import GraphMailError
 from utils.helpers import company_now
@@ -13,7 +13,7 @@ from . import admin_views_bp
 
 # ── Instant SMTP Connection Test Endpoint ─────────────────────────────────────
 @admin_views_bp.route("/api/admin/test_email", methods=["POST"])
-@admin_required
+@role_required("admin")
 def api_test_email():
     """Send a diagnostic test email using current SMTP configuration."""
     data = request.get_json() or {}

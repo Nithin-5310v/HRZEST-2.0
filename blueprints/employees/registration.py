@@ -12,7 +12,8 @@ from flask import flash, jsonify, redirect, request, session
 from html import escape as _html_escape
 from qr_generator import generate_qr
 from urllib.parse import urlencode
-from utils.auth import HR_ROLE, admin_required, generate_password_hash, session_account_ok
+from utils.attendance_utils import standard_working_days_per_month
+from utils.auth import HR_ROLE, admin_required, generate_password_hash, require_access, session_or_bearer_required
 from utils.billing_notices import notify_employee_added
 from utils.email_utils import _mask_email, get_email_config, send_email_smtp
 from utils.helpers import (
@@ -33,6 +34,8 @@ from utils.storage import save_upload
 from utils.tenant_files import face_photo_path
 from utils.webauthn_utils import _enroll_fingerprint_from_form
 from . import employees_bp
+from utils.tokens import waf_safe_token
+from utils.data_cache import data_cache
 
 
 def _send_welcome_credentials_email(emp_id, name, email, password=None, must_change=True):
@@ -51,7 +54,7 @@ def _send_welcome_credentials_email(emp_id, name, email, password=None, must_cha
         return False
     token = secrets.token_hex(32)
     token_hash = hashlib.sha256(token.encode()).hexdigest()
-    expiry = datetime.datetime.utcnow() + datetime.timedelta(hours=24)
+    expiry = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) + datetime.timedelta(hours=24)
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
     cursor.execute("UPDATE employees SET reset_token=%s, reset_token_expiry=%s WHERE employee_id=%s",
@@ -123,13 +126,61 @@ def _next_emp_id(prefix, max_seq, requested_id):
     return f"{prefix}{max_seq + 1:0{width}d}"
 
 
+def assign_default_onboarding(cursor, db, emp_id):
+    """Give a new employee the company's default onboarding checklist, if
+    one is set and they don't have it yet. Shared by Add Employee and the
+    Excel import (bulk_import.py). Returns whether one was assigned."""
+    cursor.execute("SELECT default_onboarding_template_id FROM company_settings LIMIT 1")
+    _cs = cursor.fetchone()
+    _default_tpl = _cs[0] if _cs and _cs[0] else None
+    if not _default_tpl:
+        return False
+    cursor.execute("SELECT id FROM onboarding_templates WHERE id=%s AND is_active=1", (_default_tpl,))
+    if not cursor.fetchone():
+        return False
+    cursor.execute("""
+        SELECT id FROM employee_onboarding
+        WHERE employee_id=%s AND template_id=%s
+    """, (emp_id, _default_tpl))
+    if cursor.fetchone():
+        return False
+    _due = (company_today() + datetime.timedelta(days=30)).isoformat()
+    cursor.execute("""
+        INSERT INTO employee_onboarding (employee_id, template_id, assigned_date, due_date, status)
+        VALUES (%s, %s, %s, %s, 'In Progress') RETURNING id
+    """, (emp_id, _default_tpl, company_today().isoformat(), _due))
+    _ob_id = cursor.fetchone()[0]
+    db.commit()
+    cursor.execute("""
+        SELECT id, task_title, task_description, requires_document, due_days, sort_order
+        FROM onboarding_template_tasks WHERE template_id=%s ORDER BY sort_order, id
+    """, (_default_tpl,))
+    for _tt in cursor.fetchall():
+        cursor.execute("""
+            INSERT INTO employee_onboarding_tasks
+            (onboarding_id, template_task_id, employee_id, task_title,
+             task_description, requires_document, due_days, status)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,'Pending')
+        """, (_ob_id, _tt[0], emp_id, _tt[1], _tt[2], _tt[3], _tt[4]))
+    db.commit()
+    return True
+
+
 @employees_bp.route("/add_employee_page", methods=["POST"])
 @admin_required
+@require_access("employees", "edit")
 def add_employee_page():
     name = request.form.get("name", "").strip()
     emp_id = request.form.get("emp_id", "").strip()
     email = request.form.get("email", "").strip() or None
     role = request.form.get("role", "").strip() or None
+    # A brand-new hire always starts with no access role (plain employee
+    # portal) -- Access Role is set ONLY from Settings -> Roles & Access now
+    # ("Assign Someone New"), which also keeps the admin_users shadow
+    # account that login routing actually reads in sync. This route no
+    # longer reads an access_role field at all, so a forged one from, say,
+    # an HR session's add-employee request can't grant admin-side privileges.
+    access_role = None
     phone = request.form.get("phone", "").strip() or None
     date_of_joining = request.form.get("date_of_joining", "").strip() or None
     work_mode = request.form.get("work_mode", "office").strip() or "office"
@@ -165,11 +216,17 @@ def add_employee_page():
     edu_pcts = request.form.getlist("percentage[]")
     # The Add Employee form collects a monthly figure (matches how payroll
     # is actually quoted/discussed) and converts it to salary_per_day using
-    # the same 26-working-day divisor the rest of payroll already assumes
-    # (see blueprints/payroll.py's monthly_ctc <-> salary_per_day conversions).
+    # the same standard-working-days-per-month divisor the rest of payroll
+    # already assumes (see utils/attendance_utils.py's
+    # standard_working_days_per_month(), derived from this company's
+    # Settings -> Working Days, and utils/salary_utils.py's
+    # apply_statutory_deductions doing the same conversion in reverse).
     monthly_salary_raw = request.form.get("monthly_salary", "").strip()
     monthly_salary = float(monthly_salary_raw) if monthly_salary_raw else None
-    salary_per_day = round(monthly_salary / 26, 2) if monthly_salary is not None else None
+    salary_per_day = (
+        round(monthly_salary / standard_working_days_per_month(), 2)
+        if monthly_salary is not None else None
+    )
 
     if not name or not emp_id:
         flash("Name and Employee ID are required.", "error")
@@ -198,23 +255,18 @@ def add_employee_page():
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
 
-    # Which HR this new employee is managed by. An HR-role creator can only
-    # ever assign their own account -- never trusts a form value for this,
-    # so an HR session can't hand its own employees off to a DIFFERENT HR
-    # account it doesn't control. An admin (or other non-HR admin-side
-    # role) may pick any real, active HR account from the form, validated
-    # against admin_users itself rather than trusted as free text; leaving
-    # it unset is also valid (the employee stays unassigned/admin-only
-    # until an admin assigns one later).
-    if session.get("admin_role") == HR_ROLE:
+    # Which HR this new employee is managed by: any HR with dashboard access
+    # (blueprints/hr_team.hr_choices), checked here rather than trusted as
+    # free text. An HR adding someone may hand them to another HR, and is
+    # the default (an unknown choice falls back to themselves); an admin may
+    # also leave it unset (unassigned: only admins see the employee until an
+    # HR is assigned). Changing it later is an admin-only action.
+    from blueprints.hr_team import is_assignable_hr
+    assigned_hr_username = request.form.get("assigned_hr_username", "").strip() or None
+    if assigned_hr_username and not is_assignable_hr(cursor, assigned_hr_username):
+        assigned_hr_username = None
+    if session.get("admin_role") == HR_ROLE and not assigned_hr_username:
         assigned_hr_username = session.get("admin_username")
-    else:
-        assigned_hr_username = request.form.get("assigned_hr_username", "").strip() or None
-        if assigned_hr_username:
-            cursor.execute("SELECT 1 FROM admin_users WHERE username=%s AND role=%s AND COALESCE(is_active,1)=1",
-                           (assigned_hr_username, HR_ROLE))
-            if not cursor.fetchone():
-                assigned_hr_username = None
 
     # Auto-increment emp_id if already taken
     cursor.execute("SELECT employee_id FROM employees WHERE employee_id=%s", (emp_id,))
@@ -229,7 +281,7 @@ def add_employee_page():
     file = request.files.get("face")
     filepath = None
     if file and file.filename:
-        _img_ok, _img_err = _validate_image_file(file)
+        _img_ok, _img_err = _validate_image_file(file, person_photo=True)
         if not _img_ok:
             flash(_img_err, "error")
             cursor.close()
@@ -238,7 +290,7 @@ def add_employee_page():
         filepath = face_photo_path(emp_id)
         save_upload(file, filepath)
 
-    auto_pass = secrets.token_urlsafe(8)
+    auto_pass = waf_safe_token(8)
     hashed_pwd = generate_password_hash(auto_pass)
 
     # Retry up to 5 times in case of duplicate ID collision
@@ -291,16 +343,17 @@ def add_employee_page():
                         "shift_id, gender, dob, blood_group, address, city, state, pincode, "
                         "emergency_contact_name, emergency_contact_phone, emergency_contact_relation, "
                         "aadhar_number, pan_number, bank_name, bank_account, bank_ifsc, uan_number, "
-                        "assigned_hr_username, force_pin_change) "
+                        "assigned_hr_username, access_role, force_pin_change) "
                         "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,"
-                        "%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1)",
+                        "%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1)",
                         (name, emp_id, _enc_email, _email_bidx, role, _enc_phone, _phone_bidx,
                          filepath, qr_path, hashed_pwd,
                          date_of_joining, work_mode, work_lat, work_lon, company_id,
                          _mgr_id, _mgr_name, _dept, shift_id,
                          gender, dob, blood_group, address, city, state, pincode,
                          ec_name, ec_phone, ec_relation,
-                         aadhar, pan, bank_name, bank_account, bank_ifsc, uan, assigned_hr_username)
+                         aadhar, pan, bank_name, bank_account, bank_ifsc, uan, assigned_hr_username,
+                         access_role)
                     )
             if _seat_error:
                 cursor.close()
@@ -336,38 +389,13 @@ def add_employee_page():
 
     if registered:
         flash(f"Employee '{name}' registered! ID: {emp_id} | Password: {auto_pass}", "success")
+        if session.get("admin_role") == HR_ROLE and assigned_hr_username != session.get("admin_username"):
+            from blueprints.hr_team import hr_label
+            flash(f"{name} is assigned to {hr_label(cursor, assigned_hr_username)}, who manages them from now on.",
+                  "success")
         # Auto-assign default onboarding template if configured
-        cursor.execute("SELECT default_onboarding_template_id FROM company_settings LIMIT 1")
-        _cs = cursor.fetchone()
-        _default_tpl = _cs[0] if _cs and _cs[0] else None
-        if _default_tpl:
-            cursor.execute("SELECT id FROM onboarding_templates WHERE id=%s AND is_active=1", (_default_tpl,))
-            if cursor.fetchone():
-                cursor.execute("""
-                    SELECT id FROM employee_onboarding
-                    WHERE employee_id=%s AND template_id=%s
-                """, (emp_id, _default_tpl))
-                if not cursor.fetchone():
-                    _due = (company_today() + datetime.timedelta(days=30)).isoformat()
-                    cursor.execute("""
-                        INSERT INTO employee_onboarding (employee_id, template_id, assigned_date, due_date, status)
-                        VALUES (%s, %s, %s, %s, 'In Progress') RETURNING id
-                    """, (emp_id, _default_tpl, company_today().isoformat(), _due))
-                    _ob_id = cursor.fetchone()[0]
-                    db.commit()
-                    cursor.execute("""
-                        SELECT id, task_title, task_description, requires_document, due_days, sort_order
-                        FROM onboarding_template_tasks WHERE template_id=%s ORDER BY sort_order, id
-                    """, (_default_tpl,))
-                    for _tt in cursor.fetchall():
-                        cursor.execute("""
-                            INSERT INTO employee_onboarding_tasks
-                            (onboarding_id, template_task_id, employee_id, task_title,
-                             task_description, requires_document, due_days, status)
-                            VALUES (%s,%s,%s,%s,%s,%s,%s,'Pending')
-                        """, (_ob_id, _tt[0], emp_id, _tt[1], _tt[2], _tt[3], _tt[4]))
-                    db.commit()
-                    flash("Onboarding checklist auto-assigned.", "success")
+        if assign_default_onboarding(cursor, db, emp_id):
+            flash("Onboarding checklist auto-assigned.", "success")
         if email:
             try:
                 if _send_welcome_credentials_email(emp_id, name, email, auto_pass):
@@ -390,9 +418,9 @@ def add_employee_page():
 
 
 @employees_bp.route("/api/generate_emp_id")
+@session_or_bearer_required(session_kinds=("admin",), token_types=(), msg="not logged in")
+@data_cache("employees")
 def generate_emp_id():
-    if not session.get("admin_logged_in") or not session_account_ok():
-        return jsonify({"error": "not logged in"}), 401
     company_id_raw = request.args.get("company_id", "").strip()
     if not company_id_raw.isdigit() and session.get("active_company_id"):
         company_id_raw = str(session.get("active_company_id"))

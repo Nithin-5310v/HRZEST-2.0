@@ -30,6 +30,8 @@ from .applications import (
     send_org_signup_otp_email,
 )
 from .duplicates import (
+    SIGNUP_BLOCKED_MSG,
+    signup_block_for,
     _record_duplicate_alert,
     check_duplicate_admin_email,
     check_duplicate_gst,
@@ -57,8 +59,10 @@ def get_started_page():
     return redirect("/")
 
 
-@org_bp.route("/create_org", methods=["GET"])
+@org_bp.route("/signup", methods=["GET"])
 def create_org_page():
+    """The public sign-up page. Its old address, GET /create_org, redirects
+    here (create_org_old_address below); the form still posts to /create_org."""
     # Flashed messages live in the session cookie, not scoped to any one
     # page -- an unrelated admin-session-expiry notice (category
     # "warning", queued by app.py's _enforce_session_lifetime /
@@ -70,8 +74,7 @@ def create_org_page():
     # category "error" -- keep only those, drop everything else.
     if session.get("_flashes"):
         session["_flashes"] = [f for f in session["_flashes"] if f[0] == "error"]
-    from utils.analytics import track_page_view
-    track_page_view("/create_org")
+    # Page views are counted by blueprints/seo.py for every public page.
     return render_template(
         "create_org.html",
         per_employee_paise=get_per_employee_paise(),
@@ -80,6 +83,15 @@ def create_org_page():
         free_registration=request.args.get("free") == "1" and _free_registration_allowed(),
         portal_base=_safe_app_url(),
     )
+
+
+@org_bp.route("/create_org", methods=["GET"])
+def create_org_old_address():
+    """Old address of the sign-up page: 301 to /signup. Only ?free=1 (a
+    platform admin's free registration) is carried over; the target is
+    never built from raw request input (tests/test_qa_open_redirect.py)."""
+    free = request.args.get("free") == "1"
+    return redirect("/signup?free=1" if free else "/signup", 301)
 
 
 @org_bp.route("/create_org", methods=["POST"])
@@ -96,7 +108,7 @@ def create_org():
     free_registration = request.form.get("signup_plan", "").strip().lower() == "free"
     if free_registration and not _free_registration_allowed():
         flash("Free registration can only be started from the Platform Admin dashboard.", "error")
-        return redirect("/create_org")
+        return redirect("/signup")
 
     if turnstile_enabled():
         token = request.form.get("cf-turnstile-response", "")
@@ -143,6 +155,8 @@ def _check_new_signup(company_name, admin_email, admin_mobile, admin_password):
     error = _validate_signup_account(company_name, admin_email, admin_mobile, admin_password)
     if error:
         return error
+    if signup_block_for(admin_email):
+        return SIGNUP_BLOCKED_MSG
     conflicting, match_type = check_duplicate_name(company_name)
     if not conflicting:
         conflicting, match_type = check_duplicate_admin_email(admin_email), "email"
@@ -194,7 +208,7 @@ def create_org_verify_otp_page():
     application = _load_application(request.args.get("application_id", ""), session.get("org_access_token"))
     if not application or application["status"] != "started":
         flash("Your registration session has ended. Please start again.", "error")
-        return redirect("/create_org")
+        return redirect("/signup")
     return render_template(
         "create_org.html", code_step=True, application=application,
         free_registration=bool(application["free_registration"]),
@@ -214,7 +228,7 @@ def create_org_verify_otp():
     application = _load_application(application_id, session.get("org_access_token"))
     if not application:
         flash("Application not found. Please start again.", "error")
-        return redirect("/create_org")
+        return redirect("/signup")
     if application["status"] == "otp_verified" and not application["company_name"]:
         # Verified before step 1 asked for the company name: the old
         # company-profile step still finishes it.
@@ -235,7 +249,7 @@ def create_org_verify_otp():
                         application_id, error)
         flash(error if error == _GENERIC_DUPLICATE_MSG else
               f"Could not set up your company: {error}. Please contact support.", "error")
-        return redirect("/create_org")
+        return redirect("/signup")
 
     session.pop("org_access_token", None)
     session.pop("org_free_registration", None)
@@ -308,6 +322,9 @@ def _save_company_profile(application, fields, logo_file):
     error = _validate_company_profile(company_name, subdomain, gst_number)
     if error:
         return False, error, None, None
+    # Again here: the block may have been set after step 1.
+    if signup_block_for(application["admin_email"]):
+        return False, SIGNUP_BLOCKED_MSG, None, None
 
     conflicting, match_type = check_duplicate_name(company_name)
     if not conflicting:
@@ -325,7 +342,7 @@ def _save_company_profile(application, fields, logo_file):
             return False, f"Company logo: {logo_err}", None, None
 
     from utils.razorpay_utils import accepting_online_payments, payments_enabled
-    # "trial" is only ever chosen explicitly (the "2-Day Free Trial" option,
+    # "trial" is only ever chosen explicitly (the "30-Day Free Trial" option,
     # blueprints/trial_billing.TRIAL_DURATION_DAYS long, beside "Pay now").
     # A platform admin's free registration has no payment step and is
     # billed by manual invoice -- as is everyone while online payments are
@@ -372,7 +389,7 @@ def create_org_profile_page():
     application = _load_profile_application(request.args.get("application_id", ""), session.get("org_access_token"))
     if not application:
         flash("Verify your email first, or start a new registration.", "error")
-        return redirect("/create_org")
+        return redirect("/signup")
     return _render_profile_page(application)
 
 
@@ -386,7 +403,7 @@ def create_org_profile():
     application = _load_profile_application(request.form.get("application_id", ""), session.get("org_access_token"))
     if not application:
         flash("Verify your email first, or start a new registration.", "error")
-        return redirect("/create_org")
+        return redirect("/signup")
     ok, error, _portal_url, _checkin_url = _save_company_profile(application, request.form, request.files.get("logo"))
     if not ok:
         flash(error, "error")
@@ -401,7 +418,7 @@ def create_org_resend_otp():
     application = _load_application(application_id, session.get("org_access_token"))
     if not application or application["status"] != "started":
         flash("This application can no longer receive a new code.", "error")
-        return redirect("/create_org")
+        return redirect("/signup")
 
     otp_code = _generate_otp()
     from database import get_master_db
@@ -442,8 +459,11 @@ def create_org_upload_documents():
     application = _load_application(application_id, access_token)
     if not application:
         flash("Application not found. Please start again.", "error")
-        return redirect("/create_org")
+        return redirect("/signup")
 
+    # A rejected company is suspended; its re-upload stays suspended until
+    # the review approves it (see _save_application_documents).
+    was_rejected = application.get("doc_review_status") == "rejected"
     ok, error = _save_application_documents(application, request.files)
     if not ok:
         flash(error, "error")
@@ -457,7 +477,11 @@ def create_org_upload_documents():
     # please-wait screen, which only still applies to a legacy in-flight
     # application that somehow reached here pre-provisioned.
     if application["status"] == "provisioned":
-        flash("Documents submitted -- your company is live. Log in below.", "info")
+        if was_rejected:
+            flash("Documents submitted -- we'll review them and email you. "
+                  "You can log in again once they're approved.", "info")
+        else:
+            flash("Documents submitted -- your company is live. Log in below.", "info")
         return redirect(f"/create_org/status/{application['id']}")
     return redirect(f"/create_org/pending?application_id={application['id']}")
 
@@ -494,7 +518,7 @@ def create_org_status_page(application_id):
         application = _fetch_application_row(application_id)
     if not application:
         flash("Application not found.", "error")
-        return redirect("/create_org")
+        return redirect("/signup")
     portal_url = f"{_safe_app_url()}/{application['subdomain']}/login" if application["status"] == "provisioned" else None
     return render_template("create_org_status.html", application=application, portal_url=portal_url,
                            access_token=access_token)
