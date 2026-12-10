@@ -76,6 +76,14 @@ _WIPE_TABLES = [
 # Never touch these — schema bookkeeping, not tenant data.
 _PRESERVE_TABLES = {"_applied_migrations"}
 
+# Append-only tables refuse TRUNCATE with a statement-level trigger named
+# trg_<table>_no_truncate (migrations/audit_integrity.py's APPEND_ONLY_TABLES;
+# a test keeps the two lists equal). A factory reset is the one sanctioned
+# truncate: _truncate() switches that guard off and back on inside this run's
+# single transaction, so no other session ever sees it off. Like
+# utils/event_retention.py, that needs the table owner.
+_NO_TRUNCATE_GUARDED = {"audit_logs", "security_events", "consent_records", "soc_audit_log"}
+
 _UPLOAD_DIRS = [
     "dataset",
     # QR codes and employee documents both moved to private storage
@@ -113,6 +121,29 @@ def _row_count(cur, schema, table):
     return cur.fetchone()[0]
 
 
+def _has_trigger(cur, schema, table, trigger):
+    cur.execute(
+        "SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid "
+        "JOIN pg_namespace n ON n.oid = c.relnamespace "
+        "WHERE n.nspname=%s AND c.relname=%s AND t.tgname=%s",
+        (schema, table, trigger),
+    )
+    return cur.fetchone() is not None
+
+
+def _truncate(cur, schema, table):
+    """TRUNCATE ... CASCADE, with an append-only table's no-truncate guard
+    off for this one statement (a database older than the guard has none)."""
+    guard = f"trg_{table}_no_truncate" if table in _NO_TRUNCATE_GUARDED else None
+    if guard and not _has_trigger(cur, schema, table, guard):
+        guard = None
+    if guard:
+        cur.execute(f'ALTER TABLE "{schema}"."{table}" DISABLE TRIGGER "{guard}"')
+    cur.execute(f'TRUNCATE TABLE "{schema}"."{table}" CASCADE')
+    if guard:
+        cur.execute(f'ALTER TABLE "{schema}"."{table}" ENABLE TRIGGER "{guard}"')
+
+
 def plan(schemas):
     """Read-only pass: returns {schema: {table: row_count}} for reporting."""
     conn = db.get_db_connection()
@@ -138,7 +169,7 @@ def execute(schemas):
             if table in _PRESERVE_TABLES:
                 continue
             if _table_exists(cur, schema, table):
-                cur.execute(f'TRUNCATE TABLE "{schema}"."{table}" CASCADE')
+                _truncate(cur, schema, table)
                 print(f"  wiped {schema}.{table}")
         # company_settings gets one fresh default row (setup_done=0) rather
         # than being left empty, matching what init_db() does on first boot.

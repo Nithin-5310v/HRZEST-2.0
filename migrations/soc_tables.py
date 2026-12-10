@@ -12,9 +12,9 @@ able to read or write these rows.
                   username + password + authenticator login and are no longer read
   soc_cases       triage / incident cases opened from events, detections or logs
   soc_case_notes  analyst notes on a case
-  soc_audit_log   every SOC login and action. Append-only: a trigger rejects
-                  UPDATE and DELETE, so an analyst (or an attacker holding an
-                  analyst session) cannot quietly rewrite their own trail.
+  soc_audit_log   every SOC login and action. Append-only: triggers reject
+                  UPDATE, DELETE and TRUNCATE, so an analyst (or an attacker
+                  holding an analyst session) cannot quietly rewrite their own trail.
   soc_ban_reviews addresses automated detections want banned, awaiting an
                   analyst's ban / dismiss / trust decision
   soc_alert_states where each alert stands: acknowledged or closed, by whom and
@@ -29,6 +29,7 @@ The trigger is a speed bump against the application role, not a defence
 against a database owner; for that, ship these rows off-box with the rest of
 the audit stream (see docs/SECURITY_HARDENING.md).
 """
+from .audit_integrity import no_truncate_trigger_sql
 
 STATEMENTS = [
     """
@@ -131,6 +132,8 @@ STATEMENTS = [
     BEFORE UPDATE OR DELETE ON soc_audit_log
     FOR EACH ROW EXECUTE FUNCTION soc_audit_log_immutable()
     """,
+    # The row trigger above never sees TRUNCATE; this statement-level one does.
+    *no_truncate_trigger_sql("soc_audit_log", "soc_audit_log_immutable"),
     # Addresses the WAF / rate limiter / honeypots want banned, waiting for an
     # analyst's decision (utils/soc_ban_review.py). One row per address.
     """
