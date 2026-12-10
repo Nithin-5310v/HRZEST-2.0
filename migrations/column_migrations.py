@@ -4,6 +4,7 @@ import psycopg2
 
 from extensions import app_log
 from utils.auth import generate_password_hash, check_password_hash
+from .audit_integrity import no_truncate_trigger_sql
 from .core_tables import _attach_updated_at_trigger
 
 
@@ -448,6 +449,8 @@ def _run_privacy_tables_migration(cursor, db):
             cursor.execute(
                 "CREATE TRIGGER trg_consent_records_immutable BEFORE UPDATE OR DELETE ON consent_records "
                 "FOR EACH ROW EXECUTE FUNCTION _reject_audit_mutation()")
+            for stmt in no_truncate_trigger_sql("consent_records"):
+                cursor.execute(stmt)
         db.commit()
     except psycopg2.Error as exc:
         db.rollback()

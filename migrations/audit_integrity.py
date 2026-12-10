@@ -45,6 +45,27 @@ CHAINED_TABLES = {
     ),
 }
 
+# Every append-only table. Their row triggers refuse UPDATE and DELETE, but a
+# row trigger never sees TRUNCATE (it empties the table without visiting a
+# row), so each one also gets a statement-level BEFORE TRUNCATE guard calling
+# the same rejecting function. scripts/factory_reset.py is the one sanctioned
+# truncate and switches the guard off inside its own transaction.
+APPEND_ONLY_TABLES = ("audit_logs", "security_events", "consent_records", "soc_audit_log")
+
+
+def no_truncate_trigger(table: str) -> str:
+    return f"trg_{table}_no_truncate"
+
+
+def no_truncate_trigger_sql(table: str, fn: str = "_reject_audit_mutation") -> list:
+    """DROP + CREATE of `table`'s BEFORE TRUNCATE guard (idempotent). Only
+    constant table and function names are ever passed in."""
+    name = no_truncate_trigger(table)
+    return [
+        f"DROP TRIGGER IF EXISTS {name} ON {table}",
+        f"CREATE TRIGGER {name} BEFORE TRUNCATE ON {table} FOR EACH STATEMENT EXECUTE FUNCTION {fn}()",
+    ]
+
 
 def bypass_allowed() -> bool:
     return (os.environ.get("APP_ENV", "production") == "development"
@@ -128,6 +149,8 @@ def init_audit_integrity(cursor, db):
             BEFORE UPDATE OR DELETE ON {tbl}
             FOR EACH ROW EXECUTE FUNCTION _reject_audit_mutation()
         """)
+        for stmt in no_truncate_trigger_sql(tbl):
+            cursor.execute(stmt)
 
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS audit_chain_head (

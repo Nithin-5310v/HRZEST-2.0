@@ -203,6 +203,14 @@ Every request passes these before it reaches a route (order and details in
 - **Tamper-evident audit log:** `audit_logs` and `security_events` are
   hash-chained and append-only for the app's own database role
   (`migrations/audit_integrity.py`, `scripts/verify_audit_chain.py`).
+- **Append-only guards:** `audit_logs`, `security_events`, `consent_records`
+  and `att_master.soc_audit_log` each have a row trigger refusing UPDATE and
+  DELETE and a statement trigger refusing TRUNCATE (row triggers never see a
+  TRUNCATE). The list is `APPEND_ONLY_TABLES` in
+  `migrations/audit_integrity.py`. `scripts/factory_reset.py` is the only
+  sanctioned truncate and switches the TRUNCATE guard off inside its own
+  transaction; retention (`utils/event_retention.py`) does the same for its
+  DELETE.
 - **Security events:** `log_security_event(...)` (`extensions.py`) writes
   structured events; CRITICAL ones also go to the alert webhook.
 - **Detections and the SOC console:** `utils/detections.py`,
