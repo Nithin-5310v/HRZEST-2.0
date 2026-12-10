@@ -114,7 +114,10 @@ def seat_cap(db_engine):
 
     def set_cap(cap):
         cur = db_engine.cursor()
-        cur.execute("UPDATE company_settings SET paid_employee_slots=%s WHERE id=1", (cap,))
+        # The seeded row's id is whatever the sequence produced when the
+        # baseline snapshot was captured (it isn't guaranteed to be 1) --
+        # key on the single shared row itself.
+        cur.execute("UPDATE company_settings SET paid_employee_slots=%s", (cap,))
         cur.close()
         invalidate_settings_cache()
     set_cap(10)

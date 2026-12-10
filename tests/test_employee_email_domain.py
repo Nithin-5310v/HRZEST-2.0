@@ -81,7 +81,9 @@ def _cleanup_employee(db_engine, emp_id):
 
 def _set_domain(db_engine, domain):
     cur = db_engine.cursor()
-    cur.execute("UPDATE company_settings SET email_domain=%s WHERE id=1", (domain,))
+    # The seeded settings row's id is whatever the sequence produced when the
+    # baseline snapshot was captured (it isn't guaranteed to be literal 1).
+    cur.execute("UPDATE company_settings SET email_domain=%s", (domain,))
     cur.close()
     from utils.helpers import invalidate_settings_cache
     invalidate_settings_cache()

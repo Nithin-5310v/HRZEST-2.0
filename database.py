@@ -942,9 +942,23 @@ _MASTER_SCHEMA = "att_master"
 
 
 def get_master_db():
-    """Return a connection scoped to the att_master tenant-registry schema."""
+    """Return a connection scoped to the att_master tenant-registry schema.
+
+    Also installs the row-level-security session variable
+    (migrations/row_level_security.py): with the DB role split configured,
+    att_master's policies only show this tenant's registry rows. Platform
+    surfaces (the SOC console, webhooks, signup) borrow with no tenant set
+    and keep full visibility via the empty-session-var clause."""
+    from migrations.row_level_security import _set_session_tenant
+    tenant_db = None
+    try:
+        from flask import g as _flask_g
+        tenant_db = getattr(_flask_g, "tenant_db", None)
+    except RuntimeError:
+        pass
     pool, conn = _borrow()
     _set_search_path(conn, _MASTER_SCHEMA)
+    _set_session_tenant(conn, tenant_db)
     return _PooledConnection(pool, conn)
 
 
