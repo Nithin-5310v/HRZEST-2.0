@@ -14,6 +14,7 @@
          130KB library synchronously during initial parse, so deferring it
          lets the rest of the page render without waiting on it. #}
     <script src="{{ static_url('jsQR.min.js') }}" defer></script>
+    <script src="{{ static_url('js/hz-beep.js') }}" defer></script>
     <style>
       * { margin: 0; padding: 0; box-sizing: border-box; font-family: "Segoe UI", sans-serif; }
 
@@ -764,6 +765,8 @@
         $("errorBox").textContent    = "❌ " + msg;   // text, never HTML (QA SEC-03)
         $("errorBox").style.display  = "block";
         $("statusBar").style.display = "none";
+        // Every error on this page means the check-in/out didn't happen.
+        if (window.HZBeep) HZBeep.fail();
       }
       function setPhase(phase) {
         const lbl = $("phaseLabel");
@@ -950,6 +953,7 @@
       }
 
       async function handleFingerprintVerify() {
+        if (window.HZBeep) HZBeep.prime();   // this click allows the result's sound
         const btn      = $("fpVerifyBtn");
         const isFpOnly = (selectedCombo === "fingerprint_only");
 
@@ -965,6 +969,7 @@
           btn.textContent = "👆 Verify Biometric";
           $("fpHint").textContent = msg;
           $("fpHint").style.color = "#f59e0b";
+          if (window.HZBeep) HZBeep.fail();
         }
 
         function toBytes(b64url) {
@@ -1258,6 +1263,9 @@
 
       /* ── Main flow entry ── */
       async function startFlow() {
+        // The Start click allows sound: the success/failure beep plays when
+        // the result arrives, after the scan (static/js/hz-beep.js).
+        if (window.HZBeep) HZBeep.prime();
         $("startBtn").disabled       = true;
         $("resultBox").style.display = "none";
         $("errorBox").style.display  = "none";
@@ -1409,6 +1417,7 @@
 
         populateResult(result);
         $("resultBox").style.display = "block";
+        if (window.HZBeep) HZBeep.ok();
         $("subText").textContent     = "Click Start to scan your QR code & verify face";
       }
 
