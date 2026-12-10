@@ -611,6 +611,8 @@
         document.getElementById("wfhError").textContent   = "❌ " + msg;
         document.getElementById("wfhError").style.display = "block";
         document.getElementById("wfhStatus").style.display= "none";
+        // Every error here means the check-in/out didn't happen.
+        if (window.HZBeep) HZBeep.fail();
       }
       function wfhSetPhase(phase) {
         var lbl = document.getElementById("wfhPhaseLabel");
@@ -763,6 +765,9 @@
       }
 
       async function startWfhFlow() {
+        // The Start click allows sound: the success/failure beep plays when
+        // the result arrives, after the scan (static/js/hz-beep.js).
+        if (window.HZBeep) HZBeep.prime();
         var combo = pickAuthCombo();
         if (!combo) { wfhShowError("No check-in method is enabled. Contact your admin."); return; }
 
@@ -866,6 +871,7 @@
             ) + "<span style='color:#64748b;'>Status</span><span style='font-weight:700;color:#16a34a;'>" + escHtml(resStatus) + "</span></div>" +
             (resType ? "<div style='display:flex;justify-content:space-between;padding:7px 0;font-size:15px;'><span style='color:#64748b;'>Attendance Type</span><span style='font-weight:700;color:#16a34a;'>" + escHtml(resType) + "</span></div>" : "");
           resBox.style.display = "block";
+          if (window.HZBeep) HZBeep.ok();
         } catch(err) {
           stopWfhCamera();
           document.getElementById("wfhStartBtn").disabled = false;

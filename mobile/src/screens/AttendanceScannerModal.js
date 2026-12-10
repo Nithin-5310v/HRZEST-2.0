@@ -14,6 +14,7 @@ import { getDeviceId } from '../utils/deviceId';
 import useCameraHandoff, { CAMERA_HANDOFF_DELAY_MS } from '../utils/useCameraHandoff';
 import { takeSelfieWithPhoneCamera } from '../utils/phoneCamera';
 import CameraStartupOverlay from '../components/attendance/CameraStartupOverlay';
+import CheckinBeep from '../components/attendance/CheckinBeep';
 import { queuePunch } from '../utils/offlineQueue';
 import { useAuth } from '../store/AuthContext';
 
@@ -45,7 +46,24 @@ const COMBO_META = {
   [COMBO_FACE_FP]:        { icon: 'body-outline',       label: 'Face + Fingerprint',    desc: 'Capture face and verify fingerprint (no QR)' },
 };
 
-export default function AttendanceScannerModal({ visible, onClose, onSuccess }) {
+// The success / failure sound (components/attendance/CheckinBeep.js) is
+// mounted beside the scanner for as long as it is open: the scanner shows a
+// different <Modal> per step, and a sound player inside one of them would
+// be reloaded at every step.
+export default function AttendanceScannerModal(props) {
+  const beepRef = useRef(null);
+  return (
+    <>
+      {props.visible ? <CheckinBeep ref={beepRef} /> : null}
+      <ScannerModalBody {...props} beepRef={beepRef} />
+    </>
+  );
+}
+
+function ScannerModalBody({ visible, onClose, onSuccess, beepRef }) {
+  // Two quick rising notes when the check-in/out was recorded (or saved
+  // offline), two low buzzes when it wasn't.
+  const beep = (kind) => beepRef?.current?.[kind]?.();
   const { user }                        = useAuth();
   // The signed-in person's own employee ID: an employee's, or the owner
   // admin's linked profile when the admin app's Me tab opens this.
@@ -208,11 +226,13 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
           action === 'logout' ? '✅ Checked Out ⏱' :
           action === 'relogin' ? '🔄 Re-Login Recorded 📍' : '✅ Attendance Recorded 📍';
         const msg = `${res.data.name || targetId}\nStatus: ${res.data.status || 'Verified'}\nTime: ${res.data.time || timeNow}${res.data.shift ? '\nShift: ' + res.data.shift : ''}`;
+        beep('ok');
         Alert.alert(title, msg, [
           { text: 'OK', onPress: () => { onSuccess && onSuccess(res.data); onClose(); } },
         ]);
       } else {
         const errMsg = res?.data?.msg || 'Could not verify attendance.';
+        beep('fail');
         Alert.alert('Verification Failed ❌', errMsg, [
           { text: 'Retry', onPress: () => { setScanned(false); setProcessing(false); setStep('qr'); } },
           { text: 'Cancel', onPress: onClose },
@@ -227,12 +247,14 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
         // of just erroring out with nothing recorded.
         try {
           await queuePunch(coords?.lat ?? null, coords?.lon ?? null, { mocked: !!coords?.mocked });
+          beep('ok');
           Alert.alert(
             'Saved Offline 📍',
             `Could not reach the server, but your check-in at ${timeNow} was saved on this device and will sync automatically once you're back online.`,
             [{ text: 'OK', onPress: () => { onSuccess && onSuccess({ offline: true }); onClose(); } }]
           );
         } catch {
+          beep('fail');
           Alert.alert('Verification Error ❌', 'Connection error and could not save offline. Please try again.', [
             { text: 'Retry', onPress: () => { setScanned(false); setProcessing(false); setStep('qr'); } },
             { text: 'Cancel', onPress: onClose },
@@ -240,6 +262,7 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
         }
       } else {
         const errMsg = e.response?.data?.msg || e.message || 'Connection error. Please try again.';
+        beep('fail');
         Alert.alert('Verification Error ❌', errMsg, [
           { text: 'Retry', onPress: () => { setScanned(false); setProcessing(false); setStep('qr'); } },
           { text: 'Cancel', onPress: onClose },
@@ -305,6 +328,7 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
       photo = await cameraRef.current.takePictureAsync({ quality: 0.75 });
     } catch {
       setProcessing(false);
+      beep('fail');
       Alert.alert('Camera Error', 'Failed to capture photo. Please try again.', [
         { text: 'Retry', onPress: () => setProcessing(false) },
         { text: 'Cancel', onPress: onClose },
@@ -313,6 +337,7 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
     }
     if (!photo?.uri) {
       setProcessing(false);
+      beep('fail');
       Alert.alert('Camera Error', 'No photo captured. Please try again.', [
         { text: 'Retry', onPress: () => setProcessing(false) },
         { text: 'Cancel', onPress: onClose },
@@ -367,6 +392,7 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
       const isEnrolled = await LocalAuthentication.isEnrolledAsync();
       if (!hasHw || !isEnrolled) {
         setProcessing(false);
+        beep('fail');
         Alert.alert(
           'Biometric Not Available',
           'No fingerprint or face-ID is enrolled on this device. Please set it up in device settings.',
@@ -383,6 +409,7 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
         nonce = nonceRes.data?.nonce;
       } catch {
         setProcessing(false);
+        beep('fail');
         Alert.alert('Server Error', 'Could not start fingerprint verification. Please check your connection and try again.', [
           { text: 'Retry', onPress: () => setProcessing(false) },
           { text: 'Cancel', onPress: onClose },
@@ -403,6 +430,7 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
           if (!attestRes.data?.ok) throw new Error();
         } catch {
           setProcessing(false);
+          beep('fail');
           Alert.alert('Fingerprint Failed', 'Could not confirm your fingerprint with the server. Please try again.', [
             { text: 'Retry', onPress: () => setProcessing(false) },
             { text: 'Cancel', onPress: onClose },
@@ -418,6 +446,7 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
         }
       } else {
         setProcessing(false);
+        beep('fail');
         Alert.alert('Fingerprint Failed', 'Could not verify your fingerprint. Please try again.', [
           { text: 'Retry', onPress: () => setProcessing(false) },
           { text: 'Cancel', onPress: onClose },
@@ -425,6 +454,7 @@ export default function AttendanceScannerModal({ visible, onClose, onSuccess }) 
       }
     } catch (e) {
       setProcessing(false);
+      beep('fail');
       Alert.alert('Biometric Error', e.message || 'Authentication error. Please try again.');
     }
     setProcessing(false);
