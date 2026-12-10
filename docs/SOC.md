@@ -217,13 +217,13 @@ GEN_ADMIN_USER=admin GEN_ADMIN_PASSWORD=... python scripts/generate_real_events.
 * Every response is `no-store` and `noindex`; its JS/CSS are served only to a signed-in session, except the sign-in page's stylesheet and its one optional script, `soc-login.js`, which only shows the passkey button.
 * Every query is parameterised and runs read-only with a statement timeout. Event data is rendered as text only (no `innerHTML`, no inline script), enforced by `tests/test_soc_frontend_static.py`.
 * Authenticated analysts are exempt from the WAF only on `/socperson/api/` so they can search for attack strings; the login page stays inspected, except the passkey sign-in's WebAuthn body, whose random base64url reads as attack text by chance (`docs/SECURITY_HARDENING.md`, *Passkeys*). Pasted logs are uploaded as a file for the same reason.
-* Every login, failure and action goes to `att_master.soc_audit_log` (append-only by trigger) and is mirrored into the normal security stream so it ships off-box with everything else.
+* Every login, failure and action goes to `att_master.soc_audit_log` (append-only: triggers refuse UPDATE, DELETE and TRUNCATE) and is mirrored into the normal security stream so it ships off-box with everything else.
 
 ## Limits to know about
 
 * Each event records the company its request ran as (`security_events.tenant`, also inside the hash-chained `extra_json`). Events from before that was recorded fall back to the first segment of the request path, which usually does not name the company (the company prefix is taken out of the path before the app sees it), so older company activity is mostly unattributed. Platform pages belong to no company.
 * Locations are estimates from a free offline database (see [IP locations](#ip-locations)). There is no threat-intelligence enrichment: reputation, VPN and hosting checks have to be done outside the console (the owning network's name is often a hint).
-* The append-only trigger stops the application role from rewriting the SOC audit trail, not a database owner; forward it off-box for that (see `SECURITY_HARDENING.md`).
+* The append-only triggers stop the application role from rewriting or emptying the SOC audit trail, not a database owner (who can switch a trigger off); forward it off-box for that (see `SECURITY_HARDENING.md`).
 * Cross-tenant views read each tenant in turn (cached 45 s, 300 tenants max, short per-tenant timeout); a tenant that errors is skipped and counted.
 * The Logs view was checked against a real Loki 3.4.2 holding lines labelled the way both log pipelines label them (`app="hrms"`, `env`, `level`, `security_event`): searches, `| json` filters, Loki's reason for a malformed query, and the refusal of metric queries. The automated browser test uses a stand-in that answers the same way, since CI has no Loki.
 * It complements, and does not replace, a SIEM: it sees what this application emits, not your hosts or network.
