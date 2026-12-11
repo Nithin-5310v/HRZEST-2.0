@@ -1561,3 +1561,40 @@ body::after {
 @media (prefers-reduced-motion: reduce) {
   body::after, .callout.banner.bad, .callout.banner.high, .view { animation: none !important; }
 }
+
+
+/* ── Rules the console still uses, kept from before the ops-deck skin ──────
+   The skin replaced soc.css from an older base, which dropped these. Each
+   is still rendered: the header's live dot and engine/CERT-In tags
+   (soc-core.js), the CERT-In clock and checkbox (soc-certin.js), IP
+   locations, and the two-line request path in event lists (soc-views.js;
+   without .wrap/.clamp2 a long path widens the whole page). */
+.live { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--muted); white-space: nowrap; padding: 4px 10px;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--panel); font-variant-numeric: tabular-nums; }
+.live .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 60%, transparent); animation: livepulse 2s infinite; }
+.live.stale .dot { background: var(--muted); animation: none; }
+@keyframes livepulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 55%, transparent); } 70% { box-shadow: 0 0 0 7px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
+@media (max-width: 600px) { .live { padding: 4px 8px; } .live #liveText { display: none; } }
+
+.threat.engine { text-decoration: none; text-transform: none; letter-spacing: 0; }
+.threat.engine.failing, .threat.engine.never { color: var(--medium); }
+.threat.engine.stalled { color: var(--high); }
+.threat.engine.stalled::before { animation: pulse 1.6s ease-out infinite; }
+.threat.engine.overdue { color: var(--high); }
+.threat.engine.certin { color: var(--medium); }
+.threat.engine.certin.overdue { color: var(--critical); }
+.threat.engine.certin.overdue::before { animation: pulse 1.6s ease-out infinite; }
+
+.certin-clock { font-weight: 700; font-size: 15px; }
+.certin-clock.good { color: var(--ok); } .certin-clock.warn { color: var(--medium); } .certin-clock.bad { color: var(--critical); }
+.check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; margin-bottom: 10px; }
+.check input { margin-top: 3px; accent-color: var(--accent); flex: none; }
+
+.geo { margin-left: 7px; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.geo[hidden] { display: none; }
+
+.list li { min-width: 0; }
+.wrap { overflow-wrap: anywhere; word-break: break-word; min-width: 0; }
+.clamp2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.side-foot { flex-wrap: wrap; }
+@media (prefers-reduced-motion: reduce) { .live .dot { animation: none !important; } }

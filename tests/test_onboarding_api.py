@@ -1,4 +1,4 @@
-﻿"""The app's onboarding APIs (blueprints/onboarding.py): GET /api/onboarding,
+"""The app's onboarding APIs (blueprints/onboarding.py): GET /api/onboarding,
 GET /api/onboarding/<ob_id>/tasks and POST /api/onboarding/task/<task_id>/update.
 Admin token, gated by the role's Onboarding access, and -- like the web
 pages -- limited to the caller's own team for a team-scoped role."""
@@ -192,4 +192,3 @@ class TestTeamScope:
                            headers=team["headers"])
         assert resp.status_code == 404
         assert _task(db_engine, pending)[0] == "Pending"
-

@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """Billing blueprint tests -- /api/billing/create_order and
 /api/billing/verify_payment (blueprints/billing.py).
 
@@ -520,4 +520,3 @@ class TestSignupPaymentCapturedWebhook:
             assert not provision_calls
         finally:
             _cleanup(db_engine, application_id=application_id)
-

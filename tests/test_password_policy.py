@@ -346,7 +346,7 @@ class TestProductionDefaults:
             cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
         )
         assert out.returncode == 0, out.stderr[-2000:]
-        lines = [l for l in out.stdout.splitlines() if l.startswith("RESULT|")]
+        lines = [ln for ln in out.stdout.splitlines() if ln.startswith("RESULT|")]
         assert lines, out.stdout + out.stderr[-500:]
         return lines[-1]
 
@@ -376,7 +376,7 @@ class TestProductionDefaults:
             cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
         )
         assert out.returncode == 0, out.stderr[-2000:]
-        lines = [l for l in out.stdout.splitlines() if l.startswith("RESULT|")]
+        lines = [ln for ln in out.stdout.splitlines() if ln.startswith("RESULT|")]
         assert lines, out.stdout + out.stderr[-500:]
         import json
         import re as _re

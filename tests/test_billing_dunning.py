@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """Billing-dunning blueprint tests -- blueprints/billing_dunning.py.
 
 Covers the 3 HTTP routes (/pay_overdue_bill, /api/billing/overdue/create_order,
@@ -719,4 +719,3 @@ class TestGraceAndLockStateMachine:
             cur = db_engine.cursor()
             cur.execute("DELETE FROM att_master.tenants WHERE id=%s", (broken_tenant_id,))
             cur.close()
-

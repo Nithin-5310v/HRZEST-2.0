@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """Delete my admin account -- only after choosing the new Administrator
 (owner's request, 2026-12-01; blueprints/admin_handover.py)."""
 import pytest
@@ -118,4 +118,3 @@ def test_own_employee_profile_is_kept_or_deleted(owner, db_engine, mail, action,
     cur.execute("SELECT 1 FROM employees WHERE employee_id='OWN01'")
     assert bool(cur.fetchone()) is kept
     cur.close()
-

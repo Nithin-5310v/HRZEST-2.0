@@ -1,4 +1,4 @@
-﻿"""Tests for utils/document_verification.py's automated company-KYC
+"""Tests for utils/document_verification.py's automated company-KYC
 review pipeline, and blueprints/auth.py's new login gate that requires
 doc_review_status='approved' before an admin session can complete.
 
@@ -547,4 +547,3 @@ class TestLoginGateBlocksOnlyRejectedDocuments:
             cur.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
             cur.execute("DELETE FROM att_master.tenants WHERE subdomain=%s", (subdomain,))
             cur.close()
-
