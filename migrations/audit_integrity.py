@@ -133,10 +133,16 @@ def _chain_fn_sql(table: str) -> str:
 
 
 def init_audit_integrity(cursor, db):
-    """Idempotent; runs on every boot for every schema (public + tenants)."""
+    """Idempotent; runs on every boot for every schema (public + tenants).
+
+    Only the current schema's own tables count. Connections run with
+    `search_path = <schema>, public`, so a bare to_regclass('audit_logs') in a
+    schema without that table finds public's: its triggers would be rebuilt
+    around functions created in this schema, and a later DROP SCHEMA ...
+    CASCADE of this schema would take public's guards with it."""
     present = []
     for tbl in CHAINED_TABLES:
-        cursor.execute("SELECT to_regclass(%s)", (tbl,))
+        cursor.execute("SELECT to_regclass(format('%%I.%%I', current_schema(), %s::text))", (tbl,))
         if cursor.fetchone()[0] is not None:
             present.append(tbl)
     if not present:
