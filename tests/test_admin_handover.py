@@ -7,7 +7,7 @@ import blueprints.admin_handover as handover
 from tests.test_admin_views_routes import _admin_session
 
 URL = "/profile/delete_account"
-GOOD = {"successor": "emp:TST001", "password": "Test@1234", "confirm": "DELETE"}
+GOOD = {"successor": "emp:TST001", "password": "Kettle@Orbit-2026", "confirm": "DELETE"}
 
 
 @pytest.fixture

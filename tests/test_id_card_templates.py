@@ -71,11 +71,11 @@ def company_employee(db_engine, temp_company):
         "INSERT INTO employees (employee_id, name, email, password, force_pin_change, company_id, "
         "blood_group, phone, date_of_joining) "
         "VALUES (%s,%s,%s,%s,0,%s,%s,%s,%s)",
-        ("IDC001", "Card Holder", "card@test.local", generate_password_hash("EmpPass@1"),
+        ("IDC001", "Card Holder", "card@test.local", generate_password_hash("Wobble@Lantern-9"),
          temp_company, "O+", "9999999999", "2022-03-15"),
     )
     cur.close()
-    yield {"employee_id": "IDC001", "password": "EmpPass@1"}
+    yield {"employee_id": "IDC001", "password": "Wobble@Lantern-9"}
     cur = db_engine.cursor()
     cur.execute("DELETE FROM employees WHERE employee_id='IDC001'")
     cur.close()

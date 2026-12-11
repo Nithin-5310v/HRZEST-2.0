@@ -16,6 +16,8 @@ cleanup after each test.
 """
 import pytest
 
+from tests.signup_flow import PASSWORD as SIGNUP_PASSWORD
+
 ADMIN_A = "tpi_admin_a@test.local"   # company A's admin; signup makes the email the username
 
 
@@ -76,7 +78,7 @@ class TestPathBasedLogin:
     def test_login_under_company_slug_sets_tenant_session(self, client, two_tenants):
         slug_a, schema_a, _, _ = two_tenants
         resp = client.post(f"/{slug_a}/login", data={
-            "identifier": ADMIN_A, "password": "password-1234",
+            "identifier": ADMIN_A, "password": SIGNUP_PASSWORD,
         }, follow_redirects=False)
         assert resp.status_code == 302
         assert resp.headers["Location"].startswith(f"/{slug_a}/")
@@ -105,7 +107,7 @@ class TestCrossTenantSessionIsolation:
         slug_a, schema_a, slug_b, schema_b = two_tenants
 
         client.post(f"/{slug_a}/login", data={
-            "identifier": ADMIN_A, "password": "password-1234",
+            "identifier": ADMIN_A, "password": SIGNUP_PASSWORD,
         }, follow_redirects=False)
         with client.session_transaction() as sess:
             assert sess.get("tenant_slug") == slug_a  # sanity check
@@ -129,7 +131,7 @@ class TestCrossTenantSessionIsolation:
         the SAME company's URL must never trigger a false-positive clear."""
         slug_a, schema_a, _, _ = two_tenants
         client.post(f"/{slug_a}/login", data={
-            "identifier": ADMIN_A, "password": "password-1234",
+            "identifier": ADMIN_A, "password": SIGNUP_PASSWORD,
         }, follow_redirects=False)
 
         resp = client.get(f"/{slug_a}/admin", follow_redirects=False)
@@ -145,7 +147,7 @@ class TestCrossTenantSessionIsolation:
         mismatch -- only an actual DIFFERENT company's URL should clear."""
         slug_a, _, _, _ = two_tenants
         client.post(f"/{slug_a}/login", data={
-            "identifier": ADMIN_A, "password": "password-1234",
+            "identifier": ADMIN_A, "password": SIGNUP_PASSWORD,
         }, follow_redirects=False)
 
         resp = client.get("/healthz", follow_redirects=False)
@@ -174,7 +176,7 @@ class TestBareLoginKeepsSessionCompany:
 
         client.get(f"/{slug_a}/login")
         resp = client.post("/login", data={
-            "identifier": ADMIN_A, "password": "password-1234",
+            "identifier": ADMIN_A, "password": SIGNUP_PASSWORD,
         }, follow_redirects=False)
         assert resp.headers["Location"] == "/mfa_verify"
 
@@ -190,7 +192,7 @@ class TestBareLoginKeepsSessionCompany:
         slug_a, schema_a, _, _ = two_tenants
         client.get(f"/{slug_a}/login")
         resp = client.post("/login", data={
-            "identifier": ADMIN_A, "password": "password-1234",
+            "identifier": ADMIN_A, "password": SIGNUP_PASSWORD,
         }, follow_redirects=False)
         assert resp.status_code == 302
         with client.session_transaction() as sess:
@@ -254,9 +256,17 @@ class TestSignInStaysInItsCompany:
         with client.session_transaction() as sess:
             assert not any(sess.get(key) for key in ("mfa_pending", "mfa_user", "mfa_challenge_id"))
 
-    def test_a_binding_without_a_slug_must_be_the_urls_company(self, client, two_tenants):
+    def test_a_binding_without_a_slug_must_be_the_urls_company(self, client, db_engine, two_tenants):
         slug_a, _, slug_b, _ = two_tenants
-        login = {"identifier": ADMIN_A, "password": "password-1234"}
+        # A REAL password (the one signup set for ADMIN_A): the second act
+        # below asserts a successful sign-in STAYS bound to its company --
+        # which needs the login to actually succeed. Failed attempts record
+        # toward the 4-attempt lockout in the persistent att_test database;
+        # clear any stale count so this run starts clean.
+        login = {"identifier": ADMIN_A, "password": SIGNUP_PASSWORD}
+        cur = db_engine.cursor()
+        cur.execute("DELETE FROM login_attempts WHERE identifier=%s", (ADMIN_A,))
+        cur.close()
 
         # Bound to A with no slug recorded: B's URL used to record B's slug
         # and keep serving A's data under it.
@@ -303,7 +313,7 @@ class TestFormFieldCannotSelectTenant:
         # Log in as tenant A's admin -- session/tenant_db is now bound to
         # schema_a, exactly like every other request in this file.
         client.post(f"/{slug_a}/login", data={
-            "identifier": ADMIN_A, "password": "password-1234",
+            "identifier": ADMIN_A, "password": SIGNUP_PASSWORD,
         }, follow_redirects=False)
         with client.session_transaction() as sess:
             assert sess.get("tenant_db") == schema_a  # sanity check

@@ -53,7 +53,7 @@ class TestGetAdminEmails:
         cur.execute(
             "INSERT INTO admin_users (username, password, email) VALUES (%s,%s,%s) "
             "ON CONFLICT (username) DO NOTHING",
-            ("helper_email_admin", generate_password_hash("Test@1234"), "helperadmin@test.local"),
+            ("helper_email_admin", generate_password_hash("Kettle@Orbit-2026"), "helperadmin@test.local"),
         )
         try:
             emails = email_utils.get_admin_emails()

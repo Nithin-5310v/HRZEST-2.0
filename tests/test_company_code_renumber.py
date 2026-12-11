@@ -26,7 +26,7 @@ from utils.helpers import encrypt_amount
 ORG_FORM = {"company_code": "NEW", "display_name": "Owner", "job_title": "Director", "email": "owner@test.local",
             "mobile": "9876543210", "industry": "Information Technology", "company_size": "1-10",
             "address": "1 Main Road", "city": "", "state": "", "postal_code": "", "country": "",
-            "current_password": "Test@1234"}        # the email changes: seed_admin's password confirms it
+            "current_password": "Kettle@Orbit-2026"}        # the email changes: seed_admin's password confirms it
 
 
 def _one(cur, sql, args=()):
@@ -137,7 +137,7 @@ def test_organization_page_moves_everyone_onto_the_new_code(client, seed_admin, 
     assert 'data-id-count="3"' in page and "moves all 3 employee ID(s) onto the new code" in page
     assert client.post("/profile/details", data=ORG_FORM).status_code == 302
     messages = _flashes(client)
-    assert any("3 employee ID(s) renumbered: EMP003 → NEW003, MAG001 → NEW001, MAG002 → NEW002" in m
+    assert any("3 employee ID(s) renumbered: EMP003 \u2192 NEW003, MAG001 \u2192 NEW001, MAG002 \u2192 NEW002" in m
                for m in messages), messages
 
     cur = db_engine.cursor()

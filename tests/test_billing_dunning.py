@@ -266,7 +266,7 @@ class TestCreateOverdueOrder:
         cur.execute(
             "INSERT INTO employees (employee_id, name, email, password, force_pin_change) "
             "VALUES (%s,%s,%s,%s,0)",
-            (new_emp_id, "Dunning Test Hire", f"{new_emp_id.lower()}@test.local", generate_password_hash("Test@1234")),
+            (new_emp_id, "Dunning Test Hire", f"{new_emp_id.lower()}@test.local", generate_password_hash("Kettle@Orbit-2026")),
         )
         cur.close()
 

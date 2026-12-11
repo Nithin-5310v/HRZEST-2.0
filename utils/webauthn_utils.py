@@ -41,8 +41,10 @@ try:
 except Exception as _wa_err:
     webauthn = None
     _webauthn_available = False
-    print(f"⚠  webauthn unavailable ({_wa_err}). Fingerprint features disabled. (Needs Python 3.8+; "
-          f"runs fine in the production Podman image, which uses Python 3.11.)")
+    # ASCII-only: a cp1252 Windows console can't encode the non-ASCII marker.
+    print("WARN: webauthn unavailable (%s). Fingerprint features disabled. "
+          "(Needs Python 3.8+; runs fine in the production Podman image, "
+          "which uses Python 3.11.)" % _wa_err)
 
 _IP_RE = re.compile(r'^\d{1,3}(\.\d{1,3}){3}$')
 

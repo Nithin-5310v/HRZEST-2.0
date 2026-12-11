@@ -43,7 +43,7 @@ def tokens(client, db_engine, seed_admin):
                     "ON CONFLICT (username) DO UPDATE SET password=EXCLUDED.password, role=EXCLUDED.role",
                     (user, generate_password_hash(PASSWORD), role, f"{user}@test.local"))
     db_engine.commit()
-    out = {"admin": client.post("/api/login", json={"username": "test_admin", "password": "Test@1234"}).get_json()}
+    out = {"admin": client.post("/api/login", json={"username": "test_admin", "password": "Kettle@Orbit-2026"}).get_json()}
     for user in ("aud_hr", "aud_mgr"):
         out[user] = client.post("/api/login", json={"username": user, "password": PASSWORD}).get_json()
     out = {k: v.get("token") for k, v in out.items()}

@@ -34,7 +34,7 @@ def _admin_user(db_engine, username, role):
     from utils.auth import generate_password_hash
     cur = db_engine.cursor()
     cur.execute("INSERT INTO admin_users (username, password, role, email, is_active) VALUES (%s,%s,%s,%s,1)",
-                (username, generate_password_hash("Test@1234"), role, f"{username.lower()}@test.local"))
+                (username, generate_password_hash("Kettle@Orbit-2026"), role, f"{username.lower()}@test.local"))
     cur.close()
 
 

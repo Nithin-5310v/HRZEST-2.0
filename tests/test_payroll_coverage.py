@@ -661,7 +661,7 @@ class TestEmployeeDataIsEscapedInGeneratedHtml:
         cur.execute(
             "INSERT INTO employees (employee_id, name, email, password, force_pin_change) "
             "VALUES (%s,%s,%s,%s,0) ON CONFLICT (employee_id) DO NOTHING",
-            (hostile_id, "Markup Id Employee", "markup@test.local", generate_password_hash("EmpPass@1")),
+            (hostile_id, "Markup Id Employee", "markup@test.local", generate_password_hash("Wobble@Lantern-9")),
         )
         try:
             with client.session_transaction() as sess:

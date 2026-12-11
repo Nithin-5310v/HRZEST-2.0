@@ -10,10 +10,23 @@ instance. Set them in .env.test or export before running:
 import datetime
 import os
 import time
+import types
+import psycopg2
 import pytest
 from dotenv import load_dotenv
 
 load_dotenv()
+
+# The suite runs at the PRODUCTION floor (12): main's tests assert the
+# "at least 12 characters" wording verbatim through the routes, and
+# running the suite at a different floor than what ships would make those
+# assertions meaningless. The fixture passwords below are therefore all
+# >= 12 chars and clear every policy layer (length, personal-context
+# words, the offline corpus, and -- with PASSWORD_BREACH_CHECK off here --
+# the HIBP lookup, whose HTTP call tests mock themselves).
+# PASSWORD_COMMON_LIST stays "true": the whole point is that
+# "password"/"qwerty" get refused everywhere.
+os.environ.setdefault("PASSWORD_BREACH_CHECK", "false")
 
 # The tests take "today" from the process clock (datetime.date.today()),
 # while the app uses company_today() -- Asia/Kolkata unless a company sets
@@ -628,11 +641,21 @@ def _restore_snapshot(cur, schema_snapshots, extra_schemas):
     a recovery lasting many hours. DELETE keeps the files. FK checks and
     triggers are off (session_replication_role=replica) only while the
     tables are emptied and refilled, so the order doesn't matter; the
-    setval() calls below take the place of RESTART IDENTITY."""
+    setval() calls below take the place of RESTART IDENTITY.
+
+    When the test process itself runs as the RESTRICTED runtime role (the
+    DB-role-split verification -- tests/test_db_role_split.py, run with
+    DB_USER=<runtime>), SET session_replication_role needs superuser and
+    snapshot restore cannot work at all. In that mode the restore is
+    skipped: that suite seeds and cleans up its own rows and does not rely
+    on the baseline restore (its own docstring says so)."""
     for schema in extra_schemas:
         cur.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')  # nosec B608 -- schema name sourced from information_schema, not external input
 
-    cur.execute("SET session_replication_role = replica")
+    try:
+        cur.execute("SET session_replication_role = replica")
+    except psycopg2.errors.InsufficientPrivilege:
+        return  # restricted-role mode: restore unsupported, see docstring
     try:
         deletes = "; ".join(
             f'DELETE FROM "{schema}"."{table}"'
@@ -832,9 +855,9 @@ def seed_admin(db_engine):
     cur.execute(
         "INSERT INTO admin_users (username, password, email) VALUES (%s,%s,%s) "
         "ON CONFLICT (username) DO UPDATE SET password=EXCLUDED.password, email=EXCLUDED.email",
-        ("test_admin", generate_password_hash("Test@1234"), "admin@test.local"),
+        ("test_admin", generate_password_hash("Kettle@Orbit-2026"), "admin@test.local"),
     )
-    yield {"username": "test_admin", "password": "Test@1234"}
+    yield {"username": "test_admin", "password": "Kettle@Orbit-2026"}
     cur.execute("DELETE FROM admin_users WHERE username='test_admin'")
     cur.close()
 
@@ -852,9 +875,9 @@ def seed_employee(db_engine):
         "INSERT INTO employees (employee_id, name, email, password, force_pin_change) "
         "VALUES (%s,%s,%s,%s,0) ON CONFLICT (employee_id) DO UPDATE SET name=EXCLUDED.name, "
         "email=EXCLUDED.email, password=EXCLUDED.password, force_pin_change=0",
-        ("TST001", "Test Employee", "emp@test.local", generate_password_hash("EmpPass@1")),
+        ("TST001", "Test Employee", "emp@test.local", generate_password_hash("Wobble@Lantern-9")),
     )
-    yield {"employee_id": "TST001", "password": "EmpPass@1", "name": "Test Employee"}
+    yield {"employee_id": "TST001", "password": "Wobble@Lantern-9", "name": "Test Employee"}
     cur.execute("DELETE FROM employees WHERE employee_id='TST001'")
     cur.execute("DELETE FROM api_tokens WHERE identity='TST001'")
     cur.close()
@@ -874,9 +897,9 @@ def seed_hr_admin(db_engine):
         "INSERT INTO admin_users (username, password, role, email, is_active) VALUES (%s,%s,%s,%s,1) "
         "ON CONFLICT (username) DO UPDATE SET password=EXCLUDED.password, role=EXCLUDED.role, "
         "email=EXCLUDED.email, is_active=1",
-        ("test_hr_admin", generate_password_hash("Test@1234"), HR_ROLE, "hr@test.local"),
+        ("test_hr_admin", generate_password_hash("Kettle@Orbit-2026"), HR_ROLE, "hr@test.local"),
     )
-    yield {"username": "test_hr_admin", "password": "Test@1234"}
+    yield {"username": "test_hr_admin", "password": "Kettle@Orbit-2026"}
     cur.execute("DELETE FROM admin_users WHERE username='test_hr_admin'")
     cur.close()
 
@@ -895,9 +918,9 @@ def seed_assigned_employee(db_engine, seed_hr_admin):
         "ON CONFLICT (employee_id) DO UPDATE SET assigned_hr_username=EXCLUDED.assigned_hr_username, "
         "name=EXCLUDED.name, email=EXCLUDED.email, password=EXCLUDED.password, force_pin_change=0",
         ("TST002", "Test Assigned Employee", "emp2@test.local",
-         generate_password_hash("EmpPass@1"), seed_hr_admin["username"]),
+         generate_password_hash("Wobble@Lantern-9"), seed_hr_admin["username"]),
     )
-    yield {"employee_id": "TST002", "password": "EmpPass@1", "name": "Test Assigned Employee"}
+    yield {"employee_id": "TST002", "password": "Wobble@Lantern-9", "name": "Test Assigned Employee"}
     cur.execute("DELETE FROM employees WHERE employee_id='TST002'")
     cur.execute("DELETE FROM api_tokens WHERE identity='TST002'")
     cur.close()
@@ -917,9 +940,9 @@ def seed_manager_admin(db_engine):
         "INSERT INTO admin_users (username, password, role, email, is_active) VALUES (%s,%s,%s,%s,1) "
         "ON CONFLICT (username) DO UPDATE SET password=EXCLUDED.password, role=EXCLUDED.role, "
         "email=EXCLUDED.email, is_active=1",
-        ("test_manager_admin", generate_password_hash("Test@1234"), MANAGER_ROLE, "manager@test.local"),
+        ("test_manager_admin", generate_password_hash("Kettle@Orbit-2026"), MANAGER_ROLE, "manager@test.local"),
     )
-    yield {"username": "test_manager_admin", "password": "Test@1234"}
+    yield {"username": "test_manager_admin", "password": "Kettle@Orbit-2026"}
     cur.execute("DELETE FROM admin_users WHERE username='test_manager_admin'")
     cur.close()
 
@@ -938,12 +961,53 @@ def seed_direct_report(db_engine, seed_manager_admin):
         "VALUES (%s,%s,%s,%s,0,%s) "
         "ON CONFLICT (employee_id) DO UPDATE SET manager_id=EXCLUDED.manager_id",
         ("TST003", "Test Direct Report", "emp3@test.local",
-         generate_password_hash("EmpPass@1"), seed_manager_admin["username"]),
+         generate_password_hash("Wobble@Lantern-9"), seed_manager_admin["username"]),
     )
-    yield {"employee_id": "TST003", "password": "EmpPass@1", "name": "Test Direct Report"}
+    yield {"employee_id": "TST003", "password": "Wobble@Lantern-9", "name": "Test Direct Report"}
     cur.execute("DELETE FROM employees WHERE employee_id='TST003'")
     cur.execute("DELETE FROM api_tokens WHERE identity='TST003'")
     cur.close()
+
+
+# ── Environment shim: face_recognition may be uninstalled ───────────────────
+# dlib (face_recognition's only hard dependency) has no prebuilt wheel for
+# Windows/py3.12 and needs a working MSVC+CMake toolchain to build, so dev
+# machines and CI runners without that toolchain cannot install it. The
+# production Podman image has it; tests that touch face matching monkeypatch
+# utils.face_utils.face_recognition anyway, so give those tests a stub object
+# to patch when the real library is absent. Tests that assert the real
+# library's presence (tests/test_face_utils.py::TestModuleAvailabilityFlag)
+# skip themselves in that case.
+def _install_face_stub_if_missing():
+    import utils.face_utils as _fu
+    if _fu.face_recognition is not None:
+        return
+    stub = types.SimpleNamespace(  # attrs patched per-test
+        load_image_file=lambda *a, **k: None,
+        face_encodings=lambda *a, **k: [],
+        face_locations=lambda *a, **k: [],
+        compare_faces=lambda *a, **k: [False],
+        face_distance=lambda *a, **k: [1.0],
+    )
+    _fu.face_recognition = stub
+    _fu._face_recognition_available = True
+    # Split modules re-import the name from utils.face_utils; refresh those
+    # module attributes too so monkeypatch/mocker.patch can patch them there.
+    import sys as _sys
+    for mod_name, mod in list(_sys.modules.items()):
+        if mod_name.startswith(("blueprints.", "utils.")) and getattr(mod, "face_recognition", "missing") is None:
+            mod.face_recognition = stub
+            if getattr(mod, "_face_recognition_available", None) is False:
+                mod._face_recognition_available = True
+
+
+_install_face_stub_if_missing()
+
+
+def _skip_if_no_face_recognition():
+    import utils.face_utils as _fu
+    if not _fu._face_recognition_available:
+        pytest.skip("face_recognition (dlib) not installed in this environment")
 
 
 @pytest.fixture

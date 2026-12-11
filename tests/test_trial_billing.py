@@ -469,7 +469,7 @@ class TestTrialSignupIntegration:
             # not the newly provisioned "att_e2e_trial_org" schema, and the
             # login would fail (wrong schema's admin_users table).
             login_resp = client.post(f"/{subdomain}/login", data={
-                "identifier": "e2e-trial@test.local", "password": "password123",
+                "identifier": "e2e-trial@test.local", "password": "Wobble-Lantern-9@e2e",
             }, follow_redirects=True)
             assert login_resp.status_code == 200
 

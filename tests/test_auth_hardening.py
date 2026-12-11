@@ -902,10 +902,12 @@ class TestDependencyCompat:
             "print('CLAMD', hasattr(clamd, 'ClamdNetworkSocket'))\n"
         )
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        # UTF-8 output: face_utils' "unavailable" warning would not encode in a
-        # Windows pipe's default code page.
-        out = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=180,
-                             env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+        # UTF-8 output: the fallback messages print a "\u26a0" marker; without
+        # this the Windows cp1252 console/pipe raises UnicodeEncodeError inside
+        # the child. setdefault so an outer env already setting it wins.
+        env = dict(os.environ)
+        env.setdefault("PYTHONIOENCODING", "utf-8")
+        out = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=180, env=env)
         assert out.returncode == 0, out.stderr[-2000:]
         assert "CLAMD True" in out.stdout
         import importlib.util

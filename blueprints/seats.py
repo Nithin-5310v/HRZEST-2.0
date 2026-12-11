@@ -221,8 +221,10 @@ def verify_payment():
     try:
         db = get_db_connection()
         cur = db.cursor()
+        # The seeded settings row's id is whatever the sequence produced
+        # (production seeds exactly one row; not guaranteed to be literal 1).
         cur.execute(
-            "UPDATE company_settings SET paid_employee_slots = COALESCE(paid_employee_slots, 0) + %s WHERE id=1",
+            "UPDATE company_settings SET paid_employee_slots = COALESCE(paid_employee_slots, 0) + %s",
             (seats_purchased,)
         )
         db.commit()

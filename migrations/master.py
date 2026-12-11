@@ -822,7 +822,24 @@ def _init_master_soc_tables():
         db.close()
     except Exception as _e:
         app_log.warning("init_master_db SOC tables failed: %s", _e, exc_info=True)
+    _init_master_rls()
     _init_master_telemetry_tables()
+
+
+def _init_master_rls():
+    """Row-level security on the shared registry tables (migrations/
+    row_level_security.py) -- the defence-in-depth layer behind the app's
+    own tenant scoping. Own try block: a failure here must not roll back
+    registry setup, and RLS only bites once the DB role split is on."""
+    from migrations.row_level_security import init_row_level_security
+    try:
+        db = get_master_db()
+        cur = db.cursor()
+        init_row_level_security(cur, db)
+        cur.close()
+        db.close()
+    except Exception as _e:
+        app_log.warning("init_master_db RLS failed: %s", _e, exc_info=True)
 
 
 def _init_master_telemetry_tables():

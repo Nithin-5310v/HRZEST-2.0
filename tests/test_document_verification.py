@@ -423,7 +423,7 @@ class TestLoginGateBlocksOnlyRejectedDocuments:
             with flask_app.app_context():
                 ok, error, portal_url, checkin_url = provision_tenant(
                     "KYC Gate Pending Co", subdomain, "kycgate_admin",
-                    _gph("Test@1234"), "kycgate@test.local", subscription_status="trialing",
+                    _gph("Kettle@Orbit-2026"), "kycgate@test.local", subscription_status="trialing",
                 )
             assert ok, error
             cur = db_engine.cursor()
@@ -433,7 +433,7 @@ class TestLoginGateBlocksOnlyRejectedDocuments:
             app_id = _insert_application(db_engine, tenant_id, "KYC Gate Pending Co", "kycgate_admin",
                                          "kycgate@test.local", doc_review_status=doc_review_status)
 
-            resp = self._admin_session_login(client, subdomain, "kycgate_admin", "Test@1234")
+            resp = self._admin_session_login(client, subdomain, "kycgate_admin", "Kettle@Orbit-2026")
             assert resp.status_code in (301, 302)
             with client.session_transaction() as sess:
                 assert sess.get("admin_logged_in") is True
@@ -459,7 +459,7 @@ class TestLoginGateBlocksOnlyRejectedDocuments:
             with flask_app.app_context():
                 ok, error, portal_url, checkin_url = provision_tenant(
                     "KYC Gate Rejected Co", subdomain, "kycgatebad_admin",
-                    _gph("Test@1234"), "kycgatebad@test.local", subscription_status="trialing",
+                    _gph("Kettle@Orbit-2026"), "kycgatebad@test.local", subscription_status="trialing",
                 )
             assert ok, error
             cur = db_engine.cursor()
@@ -469,7 +469,7 @@ class TestLoginGateBlocksOnlyRejectedDocuments:
             app_id = _insert_application(db_engine, tenant_id, "KYC Gate Rejected Co", "kycgatebad_admin",
                                          "kycgatebad@test.local", doc_review_status="rejected")
 
-            resp = self._admin_session_login(client, subdomain, "kycgatebad_admin", "Test@1234")
+            resp = self._admin_session_login(client, subdomain, "kycgatebad_admin", "Kettle@Orbit-2026")
             assert resp.status_code == 200
             assert b"were not approved" in resp.data
             with client.session_transaction() as sess:
@@ -496,7 +496,7 @@ class TestLoginGateBlocksOnlyRejectedDocuments:
             with flask_app.app_context():
                 ok, error, portal_url, checkin_url = provision_tenant(
                     "KYC Gate Approved Co", subdomain, "kycgateok_admin",
-                    _gph("Test@1234"), "kycgateok@test.local", subscription_status="trialing",
+                    _gph("Kettle@Orbit-2026"), "kycgateok@test.local", subscription_status="trialing",
                 )
             assert ok, error
             cur = db_engine.cursor()
@@ -506,7 +506,7 @@ class TestLoginGateBlocksOnlyRejectedDocuments:
             app_id = _insert_application(db_engine, tenant_id, "KYC Gate Approved Co", "kycgateok_admin",
                                          "kycgateok@test.local", doc_review_status="approved")
 
-            resp = self._admin_session_login(client, subdomain, "kycgateok_admin", "Test@1234")
+            resp = self._admin_session_login(client, subdomain, "kycgateok_admin", "Kettle@Orbit-2026")
             assert resp.status_code in (301, 302)
             with client.session_transaction() as sess:
                 assert sess.get("admin_logged_in") is True
@@ -535,10 +535,10 @@ class TestLoginGateBlocksOnlyRejectedDocuments:
             with flask_app.app_context():
                 ok, error, portal_url, checkin_url = provision_tenant(
                     "No Application Co", subdomain, "noapp_admin",
-                    _gph("Test@1234"), "noapp@test.local",
+                    _gph("Kettle@Orbit-2026"), "noapp@test.local",
                 )
             assert ok, error
-            resp = self._admin_session_login(client, subdomain, "noapp_admin", "Test@1234")
+            resp = self._admin_session_login(client, subdomain, "noapp_admin", "Kettle@Orbit-2026")
             assert resp.status_code in (301, 302)
             with client.session_transaction() as sess:
                 assert sess.get("admin_logged_in") is True
