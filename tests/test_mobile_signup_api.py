@@ -194,7 +194,7 @@ class TestOlderAppBuilds:
             codes = capture_codes(monkeypatch)
             resp = client.post("/api/create_org", json={
                 "company_name": "Old App Co", "subdomain": "old-app-co", "admin_username": "oldapp",
-                "admin_email": "owner@oldapp.test", "admin_password": "OldApp-Compat-Pass@1",
+                "admin_email": "owner@oldapp.test", "admin_password": "Legacy-Bridge-9@oldco",
                 "email_domain": "oldapp.test", "gst_number": random_gst(),
             })
             body = resp.get_json()

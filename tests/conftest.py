@@ -1,4 +1,4 @@
-"""
+﻿"""
 Pytest configuration and fixtures.
 
 Tests run against a real test PostgreSQL database (att_test) to avoid
@@ -17,16 +17,16 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-# The suite's fixture passwords ("password123", "Test@1234", ...) are 8-11
-# chars; the production floor is 12 (utils/auth.py). Rather than rewriting
-# every fixture password (and every test that asserts on the "at least 8
-# characters" message verbatim), relax BOTH knobs for the test process --
-# but keep the common-list ON, asserting the same rejection via a longer
-# common password. tests/test_password_policy.py asserts the production
-# defaults directly.
-os.environ.setdefault("PASSWORD_MIN_LENGTH", "8")
-# PASSWORD_COMMON_LIST stays at its "true" default: the whole point of
-# these tests is that "password"/"qwerty" get refused everywhere.
+# The suite runs at the PRODUCTION floor (12): main's tests assert the
+# "at least 12 characters" wording verbatim through the routes, and
+# running the suite at a different floor than what ships would make those
+# assertions meaningless. The fixture passwords below are therefore all
+# >= 12 chars and clear every policy layer (length, personal-context
+# words, the offline corpus, and -- with PASSWORD_BREACH_CHECK off here --
+# the HIBP lookup, whose HTTP call tests mock themselves).
+# PASSWORD_COMMON_LIST stays "true": the whole point is that
+# "password"/"qwerty" get refused everywhere.
+os.environ.setdefault("PASSWORD_BREACH_CHECK", "false")
 
 # The tests take "today" from the process clock (datetime.date.today()),
 # while the app uses company_today() -- Asia/Kolkata unless a company sets
@@ -101,7 +101,7 @@ _ensure_test_database(os.environ["DB_NAME"])
 os.environ["APP_ENV"] = "development"   # avoids HTTPS-only cookies
 os.environ["SECRET_KEY"] = "test-secret-key-not-for-production"
 # utils/helpers.py's PII-encryption bootstrap hard-fails at import time if
-# this is missing, in every environment including tests — no dev/test
+# this is missing, in every environment including tests â€” no dev/test
 # exception, by design (see utils/helpers.py). Fixed test-only key, not a
 # real secret.
 os.environ["ENCRYPTION_KEY"] = "_jboJL8OrI9muPNyf0xCNrakSo_Iz5EbJSQ1KpDcAgY="
@@ -172,7 +172,7 @@ _auth._argon2 = type(PRODUCTION_ARGON2)(time_cost=1, memory_cost=1024, paralleli
 
 # wsgi.py (the real production entrypoint) registers the migrated
 # blueprints on the shared `app` instance from extensions.py BEFORE
-# importing app.py — mirror that exact order here. app.py's
+# importing app.py â€” mirror that exact order here. app.py's
 # _register_api_v1_aliases() runs at import time and mirrors whatever
 # routes are already in app.url_map, so blueprints registered AFTER
 # `import app` would silently lose their /api/v1/* aliases (a real gap
@@ -195,22 +195,22 @@ flask_app.wsgi_app = CanonicalHostMiddleware(flask_app.wsgi_app)
 
 # Import app AFTER blueprints are registered so all module-level reads pick
 # up test values AND _register_api_v1_aliases() sees the full route set.
-import app as _app_module  # noqa: F401 — triggers route registration + init_db
+import app as _app_module  # noqa: F401 â€” triggers route registration + init_db
 
 # Fall back to typical local-Postgres defaults ONLY if .env (already loaded
-# by database.py's load_dotenv() above) didn't provide them — setting these
+# by database.py's load_dotenv() above) didn't provide them â€” setting these
 # before the imports would permanently lock out the real .env values, since
 # load_dotenv() never overrides an already-set env var.
 os.environ.setdefault("DB_PORT", "5432")
 os.environ.setdefault("DB_USER", os.getenv("DB_USER", "postgres"))
 os.environ.setdefault("DB_PASS", os.getenv("DB_PASS", ""))
 
-# Disable Flask-Limiter for all tests — its .enabled attribute is set at init
+# Disable Flask-Limiter for all tests â€” its .enabled attribute is set at init
 # time (not dynamically from config), so we patch the instance directly.
 _app_module.limiter.enabled = False
 
 # Disable the mandatory-admin-MFA-enrollment gate (app.py's
-# _enforce_admin_mfa_enrollment) for the suite by default — most tests log in
+# _enforce_admin_mfa_enrollment) for the suite by default â€” most tests log in
 # admin sessions directly via session_transaction without an enrolled TOTP
 # secret, same reasoning as disabling the rate limiter above. Tests for the
 # gate itself (tests/test_mandatory_admin_mfa.py) re-enable it locally.
@@ -450,7 +450,7 @@ def _init_test_db(db_engine):
 def _reset_login_attempts(db_engine, _init_test_db):
     """Clear login_attempts before the session starts.
 
-    att_test is a persistent database, not recreated per run — tests that
+    att_test is a persistent database, not recreated per run â€” tests that
     intentionally trigger failed logins (wrong password, unknown user)
     accumulate failed_count across every past run. Once a hardcoded test
     identifier crosses _LOGIN_MAX_ATTEMPTS, locked_until gets set and never
@@ -523,7 +523,7 @@ def _purge_stale_fixture_rows(db_engine, _init_test_db):
     cur.close()
 
 
-# ── Per-test database isolation ──────────────────────────────────────────────
+# â”€â”€ Per-test database isolation â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 # The suite previously shared one persistent att_test database across every
 # test with no reset between tests -- rows (and mutated config: several
 # tests POST to /settings and never revert it) leaked from one test into the
@@ -855,9 +855,9 @@ def seed_admin(db_engine):
     cur.execute(
         "INSERT INTO admin_users (username, password, email) VALUES (%s,%s,%s) "
         "ON CONFLICT (username) DO UPDATE SET password=EXCLUDED.password, email=EXCLUDED.email",
-        ("test_admin", generate_password_hash("Test@1234"), "admin@test.local"),
+        ("test_admin", generate_password_hash("Kettle@Orbit-2026"), "admin@test.local"),
     )
-    yield {"username": "test_admin", "password": "Test@1234"}
+    yield {"username": "test_admin", "password": "Kettle@Orbit-2026"}
     cur.execute("DELETE FROM admin_users WHERE username='test_admin'")
     cur.close()
 
@@ -875,9 +875,9 @@ def seed_employee(db_engine):
         "INSERT INTO employees (employee_id, name, email, password, force_pin_change) "
         "VALUES (%s,%s,%s,%s,0) ON CONFLICT (employee_id) DO UPDATE SET name=EXCLUDED.name, "
         "email=EXCLUDED.email, password=EXCLUDED.password, force_pin_change=0",
-        ("TST001", "Test Employee", "emp@test.local", generate_password_hash("EmpPass@1")),
+        ("TST001", "Test Employee", "emp@test.local", generate_password_hash("Wobble@Lantern-9")),
     )
-    yield {"employee_id": "TST001", "password": "EmpPass@1", "name": "Test Employee"}
+    yield {"employee_id": "TST001", "password": "Wobble@Lantern-9", "name": "Test Employee"}
     cur.execute("DELETE FROM employees WHERE employee_id='TST001'")
     cur.execute("DELETE FROM api_tokens WHERE identity='TST001'")
     cur.close()
@@ -897,9 +897,9 @@ def seed_hr_admin(db_engine):
         "INSERT INTO admin_users (username, password, role, email, is_active) VALUES (%s,%s,%s,%s,1) "
         "ON CONFLICT (username) DO UPDATE SET password=EXCLUDED.password, role=EXCLUDED.role, "
         "email=EXCLUDED.email, is_active=1",
-        ("test_hr_admin", generate_password_hash("Test@1234"), HR_ROLE, "hr@test.local"),
+        ("test_hr_admin", generate_password_hash("Kettle@Orbit-2026"), HR_ROLE, "hr@test.local"),
     )
-    yield {"username": "test_hr_admin", "password": "Test@1234"}
+    yield {"username": "test_hr_admin", "password": "Kettle@Orbit-2026"}
     cur.execute("DELETE FROM admin_users WHERE username='test_hr_admin'")
     cur.close()
 
@@ -918,9 +918,9 @@ def seed_assigned_employee(db_engine, seed_hr_admin):
         "ON CONFLICT (employee_id) DO UPDATE SET assigned_hr_username=EXCLUDED.assigned_hr_username, "
         "name=EXCLUDED.name, email=EXCLUDED.email, password=EXCLUDED.password, force_pin_change=0",
         ("TST002", "Test Assigned Employee", "emp2@test.local",
-         generate_password_hash("EmpPass@1"), seed_hr_admin["username"]),
+         generate_password_hash("Wobble@Lantern-9"), seed_hr_admin["username"]),
     )
-    yield {"employee_id": "TST002", "password": "EmpPass@1", "name": "Test Assigned Employee"}
+    yield {"employee_id": "TST002", "password": "Wobble@Lantern-9", "name": "Test Assigned Employee"}
     cur.execute("DELETE FROM employees WHERE employee_id='TST002'")
     cur.execute("DELETE FROM api_tokens WHERE identity='TST002'")
     cur.close()
@@ -940,9 +940,9 @@ def seed_manager_admin(db_engine):
         "INSERT INTO admin_users (username, password, role, email, is_active) VALUES (%s,%s,%s,%s,1) "
         "ON CONFLICT (username) DO UPDATE SET password=EXCLUDED.password, role=EXCLUDED.role, "
         "email=EXCLUDED.email, is_active=1",
-        ("test_manager_admin", generate_password_hash("Test@1234"), MANAGER_ROLE, "manager@test.local"),
+        ("test_manager_admin", generate_password_hash("Kettle@Orbit-2026"), MANAGER_ROLE, "manager@test.local"),
     )
-    yield {"username": "test_manager_admin", "password": "Test@1234"}
+    yield {"username": "test_manager_admin", "password": "Kettle@Orbit-2026"}
     cur.execute("DELETE FROM admin_users WHERE username='test_manager_admin'")
     cur.close()
 
@@ -961,15 +961,15 @@ def seed_direct_report(db_engine, seed_manager_admin):
         "VALUES (%s,%s,%s,%s,0,%s) "
         "ON CONFLICT (employee_id) DO UPDATE SET manager_id=EXCLUDED.manager_id",
         ("TST003", "Test Direct Report", "emp3@test.local",
-         generate_password_hash("EmpPass@1"), seed_manager_admin["username"]),
+         generate_password_hash("Wobble@Lantern-9"), seed_manager_admin["username"]),
     )
-    yield {"employee_id": "TST003", "password": "EmpPass@1", "name": "Test Direct Report"}
+    yield {"employee_id": "TST003", "password": "Wobble@Lantern-9", "name": "Test Direct Report"}
     cur.execute("DELETE FROM employees WHERE employee_id='TST003'")
     cur.execute("DELETE FROM api_tokens WHERE identity='TST003'")
     cur.close()
 
 
-# ── Environment shim: face_recognition may be uninstalled ────────────────────
+# â”€â”€ Environment shim: face_recognition may be uninstalled â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 # dlib (face_recognition's only hard dependency) has no prebuilt wheel for
 # Windows/py3.12 and needs a working MSVC+CMake toolchain to build, so dev
 # machines and CI runners without that toolchain cannot install it. The
@@ -1030,3 +1030,4 @@ def totp_setup(monkeypatch):
         return data
     setup.sent = sent
     return setup
+

@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """Changing the company code moves every employee onto it (owner's
 requests, 2026-12-01 and 12-02; utils/employee_ids.py).
 
@@ -26,7 +26,7 @@ from utils.helpers import encrypt_amount
 ORG_FORM = {"company_code": "NEW", "display_name": "Owner", "job_title": "Director", "email": "owner@test.local",
             "mobile": "9876543210", "industry": "Information Technology", "company_size": "1-10",
             "address": "1 Main Road", "city": "", "state": "", "postal_code": "", "country": "",
-            "current_password": "Test@1234"}        # the email changes: seed_admin's password confirms it
+            "current_password": "Kettle@Orbit-2026"}        # the email changes: seed_admin's password confirms it
 
 
 def _one(cur, sql, args=()):
@@ -83,7 +83,7 @@ def mag(db_engine):
     return day
 
 
-# ── the plan ────────────────────────────────────────────────────────────────
+# â”€â”€ the plan â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def test_every_code_style_id_moves_keeping_its_number(db_engine, mag):
     cur = db_engine.cursor()
@@ -129,7 +129,7 @@ def test_foreign_keys_follow_a_renamed_id(db_engine):
     cur.close()
 
 
-# ── through the Organization page ───────────────────────────────────────────
+# â”€â”€ through the Organization page â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def test_organization_page_moves_everyone_onto_the_new_code(client, seed_admin, db_engine, mag):
     _admin_session(client, seed_admin["username"])
@@ -137,7 +137,7 @@ def test_organization_page_moves_everyone_onto_the_new_code(client, seed_admin, 
     assert 'data-id-count="3"' in page and "moves all 3 employee ID(s) onto the new code" in page
     assert client.post("/profile/details", data=ORG_FORM).status_code == 302
     messages = _flashes(client)
-    assert any("3 employee ID(s) renumbered: EMP003 → NEW003, MAG001 → NEW001, MAG002 → NEW002" in m
+    assert any("3 employee ID(s) renumbered: EMP003 â†’ NEW003, MAG001 â†’ NEW001, MAG002 â†’ NEW002" in m
                for m in messages), messages
 
     cur = db_engine.cursor()
@@ -188,7 +188,7 @@ def test_no_code_shows_blank_not_comp(client, seed_admin, db_engine, seed_employ
     assert 'name="company_code" value=""' in page and 'data-prefix="EMP"' in page
 
 
-# ── Settings and group companies ────────────────────────────────────────────
+# â”€â”€ Settings and group companies â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def test_settings_code_change_renumbers_and_bad_codes_are_refused(client, seed_admin, db_engine, mag):
     _admin_session(client, seed_admin["username"])
@@ -218,7 +218,7 @@ def test_group_company_code_change_renames_employees_with_attendance(client, see
     cur.close()
 
 
-# ── the QR badge ────────────────────────────────────────────────────────────
+# â”€â”€ the QR badge â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def _decode(png):
     cv2 = pytest.importorskip("cv2")
@@ -263,3 +263,4 @@ def test_an_employee_downloads_their_own_badge(client, seed_employee):
     assert resp.status_code == 200
     width, height = Image.open(io.BytesIO(resp.data)).size
     assert width != height and height > 400                             # a badge, not the bare code
+

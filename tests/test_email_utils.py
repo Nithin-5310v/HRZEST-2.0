@@ -1,7 +1,7 @@
-"""Unit tests for utils/email_utils.py — SMTP config resolution, message
+﻿"""Unit tests for utils/email_utils.py â€” SMTP config resolution, message
 building/escaping, the DB-backed send queue, and new-login-IP notification
 logic. The infinite-loop background worker (_email_queue_worker) is not
-exercised here — it has no meaningful unit-testable boundary short of
+exercised here â€” it has no meaningful unit-testable boundary short of
 either mocking away `while True` or opening a real SMTP connection.
 """
 import utils.email_utils as email_utils
@@ -53,7 +53,7 @@ class TestGetAdminEmails:
         cur.execute(
             "INSERT INTO admin_users (username, password, email) VALUES (%s,%s,%s) "
             "ON CONFLICT (username) DO NOTHING",
-            ("helper_email_admin", generate_password_hash("Test@1234"), "helperadmin@test.local"),
+            ("helper_email_admin", generate_password_hash("Kettle@Orbit-2026"), "helperadmin@test.local"),
         )
         try:
             emails = email_utils.get_admin_emails()
@@ -252,3 +252,4 @@ class TestNotifyIfNewLoginIp:
     def test_db_error_is_swallowed(self, monkeypatch):
         monkeypatch.setattr(email_utils, "get_db_connection", _raise)
         email_utils.notify_if_new_login_ip("helper_notify_err", "admin", "9.9.9.9", "Name", "a@b.com")
+

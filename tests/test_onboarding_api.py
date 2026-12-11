@@ -1,4 +1,4 @@
-"""The app's onboarding APIs (blueprints/onboarding.py): GET /api/onboarding,
+﻿"""The app's onboarding APIs (blueprints/onboarding.py): GET /api/onboarding,
 GET /api/onboarding/<ob_id>/tasks and POST /api/onboarding/task/<task_id>/update.
 Admin token, gated by the role's Onboarding access, and -- like the web
 pages -- limited to the caller's own team for a team-scoped role."""
@@ -34,7 +34,7 @@ def _admin_user(db_engine, username, role):
     from utils.auth import generate_password_hash
     cur = db_engine.cursor()
     cur.execute("INSERT INTO admin_users (username, password, role, email, is_active) VALUES (%s,%s,%s,%s,1)",
-                (username, generate_password_hash("Test@1234"), role, f"{username.lower()}@test.local"))
+                (username, generate_password_hash("Kettle@Orbit-2026"), role, f"{username.lower()}@test.local"))
     cur.close()
 
 
@@ -192,3 +192,4 @@ class TestTeamScope:
                            headers=team["headers"])
         assert resp.status_code == 404
         assert _task(db_engine, pending)[0] == "Pending"
+

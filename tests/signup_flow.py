@@ -14,11 +14,13 @@ from tests.conftest import patch_package  # noqa: E402
 FAKE_PDF = b"%PDF-1.4\n" + b"x" * 20
 FAKE_PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 20
 MOBILE = "+91 98765 43210"
-# A real password under BOTH password-policy layers: it must clear the
-# length floor and be absent from utils/auth.py's common-password corpus
-# ("password-1234" would be rejected -- signup routes through the same
-# validate_new_password() every other set/change/reset path uses).
-PASSWORD = "Signup-Demo-Pass@7"
+# A real password under ALL THREE password-policy layers: it must clear
+# the length floor, be absent from utils/auth.py's common-password
+# corpus, and contain no word of the signup context (the company name,
+# "Signup Test ...", and the admin email's local part) -- the
+# personal-context rule rejects "Signup-..." against a company literally
+# named "Signup Test ...". ("password-1234" fails the corpus layer.)
+PASSWORD = "Kettle-Orbit-Demo@7"
 
 
 def random_gst():

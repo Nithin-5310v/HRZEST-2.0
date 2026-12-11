@@ -222,13 +222,6 @@ def validate_new_password(pw: str, context=()):
     return (True, None) if ok else (False, PASSWORD_ERRORS[code])
 
 
-def validate_new_password(pw: str, context=()):
-    """Return (True, None) if pw meets the bar, else (False, error_message).
-    See check_new_password()."""
-    ok, code = check_new_password(pw, context)
-    return (True, None) if ok else (False, PASSWORD_ERRORS[code])
-
-
 def own_company_name():
     """This request's company name, for a password context -- "" if unknown
     or still the 'My Company' placeholder every company starts with. Only

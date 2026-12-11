@@ -1,4 +1,4 @@
-"""
+﻿"""
 Coverage tests for blueprints/payroll.py.
 Targets uncovered lines: _upsert_co_features, save_salary_rules branches,
 view_salary company filter, send_salary_email, send_all_salary_emails,
@@ -12,7 +12,7 @@ import hashlib
 import secrets
 
 
-# ── helpers ───────────────────────────────────────────────────────────────────
+# â”€â”€ helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def _admin_session(client, seed_admin):
     client.post("/login", data={
@@ -63,7 +63,7 @@ def _make_api_token(db_engine, token_type="admin", identity="test_admin"):
     return raw, cleanup
 
 
-# ── _upsert_co_features ────────────────────────────────────────────────────────
+# â”€â”€ _upsert_co_features â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 class TestUpsertCoFeatures:
 
@@ -78,7 +78,7 @@ class TestUpsertCoFeatures:
 
     def test_unknown_column_logs_error_and_returns(self, mocker):
         # _upsert_co_features now lives in utils/helpers.py (moved during the
-        # podman-migration/master merge) — patch its own bound app_log, not payroll's.
+        # podman-migration/master merge) â€” patch its own bound app_log, not payroll's.
         from utils.helpers import _upsert_co_features
         mock_log = mocker.patch("utils.helpers.settings.app_log")
         _upsert_co_features(1, {"bad_col_xyz": True})
@@ -95,7 +95,7 @@ class TestUpsertCoFeatures:
         assert mock_conn.commit.called
 
 
-# ── save_salary_rules ──────────────────────────────────────────────────────────
+# â”€â”€ save_salary_rules â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 class TestSaveSalaryRules:
 
@@ -162,7 +162,7 @@ class TestSaveSalaryRules:
         assert "payroll" in rv.headers["Location"]
 
 
-# ── view_salary ────────────────────────────────────────────────────────────────
+# â”€â”€ view_salary â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 class TestViewSalary:
 
@@ -180,7 +180,7 @@ class TestViewSalary:
         assert rv.status_code == 200
 
 
-# ── update_salary ─────────────────────────────────────────────────────────────
+# â”€â”€ update_salary â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 class TestUpdateSalary:
 
@@ -221,7 +221,7 @@ class TestUpdateSalary:
         assert float(_unpay(row[0])) == 1500.0
 
 
-# ── send_salary_email ─────────────────────────────────────────────────────────
+# â”€â”€ send_salary_email â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 class TestSendSalaryEmail:
 
@@ -272,7 +272,7 @@ class TestSendSalaryEmail:
             cur.close()
 
 
-# ── send_all_salary_emails ────────────────────────────────────────────────────
+# â”€â”€ send_all_salary_emails â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 class TestSendAllSalaryEmails:
 
@@ -302,7 +302,7 @@ class TestSendAllSalaryEmails:
             cur.close()
 
 
-# ── lock_payroll / unlock_payroll ─────────────────────────────────────────────
+# â”€â”€ lock_payroll / unlock_payroll â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 class TestLockUnlockPayroll:
 
@@ -330,7 +330,7 @@ class TestLockUnlockPayroll:
         assert data["ok"] is True
 
 
-# ── my_payslip_summary ─────────────────────────────────────────────────────────
+# â”€â”€ my_payslip_summary â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 class TestMyPayslipSummary:
 
@@ -363,7 +363,7 @@ class TestMyPayslipSummary:
         assert data["salary_per_day"] == 0.0
 
 
-# ── apply_hike ────────────────────────────────────────────────────────────────
+# â”€â”€ apply_hike â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 class TestApplyHike:
 
@@ -384,7 +384,7 @@ class TestApplyHike:
         assert "performance" in rv.headers["Location"]
 
 
-# ── award_performance_bonus ───────────────────────────────────────────────────
+# â”€â”€ award_performance_bonus â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 class TestAwardPerformanceBonus:
 
@@ -404,7 +404,7 @@ class TestAwardPerformanceBonus:
         assert rv.status_code == 302
 
 
-# ── save_hike_config ──────────────────────────────────────────────────────────
+# â”€â”€ save_hike_config â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 class TestSaveHikeConfig:
 
@@ -438,13 +438,13 @@ class TestSaveHikeConfig:
         cur.close()
 
 
-# ── api_salary_config GET/POST ────────────────────────────────────────────────
+# â”€â”€ api_salary_config GET/POST â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 class TestApiSalaryConfig:
 
     def test_get_returns_salary_list(self, client, db_engine, seed_admin):
         # api_role_required looks up admin_users.role for the token's identity
-        # ("test_admin", _make_api_token's default) — needs seed_admin's row to exist.
+        # ("test_admin", _make_api_token's default) â€” needs seed_admin's row to exist.
         raw, cleanup = _make_api_token(db_engine)
         try:
             rv = client.get("/api/salary_config",
@@ -510,13 +510,13 @@ class TestApiSalaryConfig:
         assert rv.status_code == 401
 
 
-# ── api_salary_report ─────────────────────────────────────────────────────────
+# â”€â”€ api_salary_report â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 class TestApiSalaryReport:
 
     def test_returns_salary_data(self, client, db_engine, seed_admin):
         # api_role_required looks up admin_users.role for the token's identity
-        # ("test_admin", _make_api_token's default) — needs seed_admin's row to exist.
+        # ("test_admin", _make_api_token's default) â€” needs seed_admin's row to exist.
         raw, cleanup = _make_api_token(db_engine)
         try:
             today = datetime.date.today()
@@ -535,7 +535,7 @@ class TestApiSalaryReport:
         assert rv.status_code == 401
 
 
-# ── build_salary_slip_html (direct call) ──────────────────────────────────────
+# â”€â”€ build_salary_slip_html (direct call) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 class TestBuildSalarySlipHtml:
 
@@ -610,7 +610,7 @@ class TestBuildSalarySlipHtml:
         assert "Bob" in html
 
 
-# ── HTML documents built from employee data must escape it ────────────────────
+# â”€â”€ HTML documents built from employee data must escape it â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 class TestEmployeeDataIsEscapedInGeneratedHtml:
     """my_attendance_pdf and download_tax_statement assemble whole HTML pages
@@ -661,7 +661,7 @@ class TestEmployeeDataIsEscapedInGeneratedHtml:
         cur.execute(
             "INSERT INTO employees (employee_id, name, email, password, force_pin_change) "
             "VALUES (%s,%s,%s,%s,0) ON CONFLICT (employee_id) DO NOTHING",
-            (hostile_id, "Markup Id Employee", "markup@test.local", generate_password_hash("EmpPass@1")),
+            (hostile_id, "Markup Id Employee", "markup@test.local", generate_password_hash("Wobble@Lantern-9")),
         )
         try:
             with client.session_transaction() as sess:
@@ -673,3 +673,4 @@ class TestEmployeeDataIsEscapedInGeneratedHtml:
         finally:
             cur.execute("DELETE FROM employees WHERE employee_id=%s", (hostile_id,))
             cur.close()
+

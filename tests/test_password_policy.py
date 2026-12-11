@@ -80,26 +80,24 @@ class TestCommonPasswordCorpus:
     @pytest.mark.parametrize(
         "pw",
         [
-            "P@ssw0rd",
-            "P@ssword123",
-            "Qwerty12345",
+            "P@ssword123456",          # corpus form after leet collapse
+            "Qwerty12345678",
             "qwertyuiop1234",
-            "AdminPass@2024",  # weak substring
-            "Welcome@Home",  # weak substring
-            "12345678",
+            "AdminPass@2024x",         # weak substring
+            "Welcome@Home2026",        # weak substring
             "123456789012345",
-            "changeme",
-            "Changeme@2025",
-            "qwertyuiop-dress-7",  # corpus word (qwerty) above the suite floor
+            "changeme-Pass@1",
+            "Changeme@2025-x",
+            "qwertyuiop-dress-7",      # corpus word (qwerty) + filler
             "aaaaaaaaaaaaaaaa",        # repeated-char run of 6+
-            "abcdefgh",                # sequential run
-            "654321zzz",               # reverse sequential run
+            "abcdefgh123456",          # sequential run
+            "654321zzz9999",           # reverse sequential run
         ],
     )
     def test_common_or_weak_substring_rejected(self, pw):
-        # All of these clear the (test-process) length floor of 8, so they
-        # must be rejected by the corpus/substring/pattern check specifically.
-        assert len(pw) >= 8, "keep this list at >= 8 chars so the corpus branch is what's asserted"
+        # All of these clear the length floor, so they must be rejected by
+        # the corpus/substring/pattern check specifically (not by length).
+        assert len(pw) >= auth.MIN_PASSWORD_LENGTH
         ok, err = auth.validate_new_password(pw)
         assert ok is False, pw
         assert "common" in err.lower() or "guessable" in err.lower(), pw
@@ -132,18 +130,16 @@ class TestCommonPasswordCorpus:
         assert str(auth.MIN_PASSWORD_LENGTH) in err
         assert auth._is_common_password(pw) is True
 
-    def test_product_name_password_is_rejected_at_any_length(self):
-        # "hrzest@2026" is 11 chars. The personal-context check (which
-        # always contains "hrzest") runs before the corpus, so the message
-        # is the personal one -- that's the intended ordering (cheapest,
-        # most specific first). Either layer refusing is the point.
-        pw = "hrzest@2026"
-        assert len(pw) == 11
+    def test_product_name_password_is_rejected_by_the_context_rule(self):
+        # "hrzest" is ALWAYS a personal-context word (main's rule), so a
+        # product-name password is refused there at any length -- before the
+        # corpus even runs. The corpus layer agrees it's common.
+        pw = "hrzest@2026x"
+        assert len(pw) == 12
         ok, err = auth.validate_new_password(pw)
         assert ok is False
-        assert ("common" in err.lower() or "guessable" in err.lower()
-                or "HRzest" in err)
-        assert auth._is_common_password(pw) is True  # the corpus layer agrees
+        assert "HRzest" in err
+        assert auth._is_common_password(pw) is True
 
     @pytest.mark.parametrize(
         "pw",

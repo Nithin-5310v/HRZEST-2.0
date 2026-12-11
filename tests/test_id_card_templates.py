@@ -1,4 +1,4 @@
-"""Tests for per-company logo upload and custom ID card templates:
+﻿"""Tests for per-company logo upload and custom ID card templates:
 - blueprints/admin_views.py's add_company/edit_company logo handling and the
   new id_card_template upload/editor/save_positions/reset routes
 - blueprints/employees.py's _build_id_card_buf dispatch between the default
@@ -71,11 +71,11 @@ def company_employee(db_engine, temp_company):
         "INSERT INTO employees (employee_id, name, email, password, force_pin_change, company_id, "
         "blood_group, phone, date_of_joining) "
         "VALUES (%s,%s,%s,%s,0,%s,%s,%s,%s)",
-        ("IDC001", "Card Holder", "card@test.local", generate_password_hash("EmpPass@1"),
+        ("IDC001", "Card Holder", "card@test.local", generate_password_hash("Wobble@Lantern-9"),
          temp_company, "O+", "9999999999", "2022-03-15"),
     )
     cur.close()
-    yield {"employee_id": "IDC001", "password": "EmpPass@1"}
+    yield {"employee_id": "IDC001", "password": "Wobble@Lantern-9"}
     cur = db_engine.cursor()
     cur.execute("DELETE FROM employees WHERE employee_id='IDC001'")
     cur.close()
@@ -658,7 +658,7 @@ class TestIdCardRendering:
             bx, by = int(0.1 * W), int(0.4 * H)
             bw, bh = int(0.8 * W), int(0.15 * H)
             # Scan the whole box: over a dark-navy template, auto-contrast text
-            # must render some near-white glyph pixels — a fixed dark-gray
+            # must render some near-white glyph pixels â€” a fixed dark-gray
             # default (the old behavior) would stay unreadably dim throughout.
             max_brightness = max(
                 sum(img.getpixel((x, y)))
@@ -682,3 +682,4 @@ class TestMyIdCardMatchesAdminDownload:
         from blueprints.employees import _build_id_card_buf
         direct_buf = _build_id_card_buf(company_employee["employee_id"])
         assert mine.data == direct_buf.getvalue()
+
