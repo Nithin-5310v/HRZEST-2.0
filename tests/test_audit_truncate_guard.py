@@ -87,6 +87,32 @@ def test_guard_is_an_enabled_before_truncate_statement_trigger(db_engine, qualif
     assert enabled == "O"
 
 
+def test_setting_up_another_schema_leaves_public_guards_alone(db_engine):
+    """Connections run with search_path '<schema>, public'. Setting up a schema
+    that holds only security_events must not rebuild public.audit_logs's
+    triggers around functions living in that schema: dropping the schema would
+    then take public's guards with it (tests/test_event_retention.py's fixture
+    did exactly this, so in a randomly ordered run the guard tests above failed)."""
+    from migrations import audit_integrity as ai
+    scratch = "truncate_guard_it"
+    cur = db_engine.cursor()
+    cur.execute(f"DROP SCHEMA IF EXISTS {scratch} CASCADE")
+    cur.execute(f"CREATE SCHEMA {scratch}")
+    try:
+        cur.execute(f"SET search_path TO {scratch}, public")
+        cur.execute(f"CREATE TABLE {scratch}.security_events (LIKE public.security_events INCLUDING DEFAULTS)")
+        cur.execute(f"ALTER TABLE {scratch}.security_events ADD PRIMARY KEY (id)")
+        ai.init_audit_integrity(cur, db_engine)
+    finally:
+        cur.execute("SET search_path TO public")
+        cur.execute(f"DROP SCHEMA IF EXISTS {scratch} CASCADE")
+    for trigger in ("trg_audit_logs_immutable", "trg_audit_logs_chain", no_truncate_trigger("audit_logs")):
+        cur.execute("SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.audit_logs'::regclass AND tgname = %s",
+                    (trigger,))
+        assert cur.fetchone(), f"public.audit_logs lost {trigger}"
+    cur.close()
+
+
 def test_factory_reset_knows_every_guarded_table():
     assert _factory_reset()._NO_TRUNCATE_GUARDED == set(APPEND_ONLY_TABLES)
 
