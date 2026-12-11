@@ -16,6 +16,8 @@ cleanup after each test.
 """
 import pytest
 
+from tests.signup_flow import PASSWORD as SIGNUP_PASSWORD
+
 ADMIN_A = "tpi_admin_a@test.local"   # company A's admin; signup makes the email the username
 
 

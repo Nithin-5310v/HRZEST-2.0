@@ -88,7 +88,8 @@ def dummy_password_check(pw: str) -> None:
 # silently drift to something weaker on one path.
 # 12 since the 2026-11-20 security review (was 8), in line with NIST SP 800-63B
 # for passwords guarding payroll and identity data. New passwords only.
-MIN_PASSWORD_LENGTH = 12
+# PASSWORD_MIN_LENGTH may override it per deployment (never below 8).
+MIN_PASSWORD_LENGTH = max(8, int(os.environ.get("PASSWORD_MIN_LENGTH", "12")))
 # Argon2 hashes any length; this only stops absurd inputs.
 MAX_PASSWORD_LENGTH = 256
 # Shorter context words ("ltd", "pvt", a 3-letter name) are too generic to block.
