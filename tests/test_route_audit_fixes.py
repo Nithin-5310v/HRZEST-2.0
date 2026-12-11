@@ -1,12 +1,12 @@
-"""Authorization gaps found by the route audit for the 2026-11 security
+﻿"""Authorization gaps found by the route audit for the 2026-11 security
 review (OBS-07: "confirm server-side authentication plus role checks").
 
 Company used by the team-scope tests (same shape as test_role_hierarchy.py):
 
     Administrator
-    └── Senior (team role)  SNR01
-        ├── Junior (team)   JNR01 ── EMPA1
-        └── Junior (team)   JNR02 ── EMPB1
+    â””â”€â”€ Senior (team role)  SNR01
+        â”œâ”€â”€ Junior (team)   JNR01 â”€â”€ EMPA1
+        â””â”€â”€ Junior (team)   JNR02 â”€â”€ EMPB1
 """
 import time
 
@@ -43,7 +43,7 @@ def tokens(client, db_engine, seed_admin):
                     "ON CONFLICT (username) DO UPDATE SET password=EXCLUDED.password, role=EXCLUDED.role",
                     (user, generate_password_hash(PASSWORD), role, f"{user}@test.local"))
     db_engine.commit()
-    out = {"admin": client.post("/api/login", json={"username": "test_admin", "password": "Test@1234"}).get_json()}
+    out = {"admin": client.post("/api/login", json={"username": "test_admin", "password": "Kettle@Orbit-2026"}).get_json()}
     for user in ("aud_hr", "aud_mgr"):
         out[user] = client.post("/api/login", json={"username": user, "password": PASSWORD}).get_json()
     out = {k: v.get("token") for k, v in out.items()}
@@ -56,7 +56,7 @@ def tokens(client, db_engine, seed_admin):
     cur.close()
 
 
-# ── Bearer routes that were open to every admin-side token ──────────────────
+# â”€â”€ Bearer routes that were open to every admin-side token â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 class TestApiRoleChecks:
     def test_proxy_checkin_is_company_admin_only(self, client, tokens):
         body = {"employee_id": "NOBODY-1", "lat": 1, "lon": 1}
@@ -112,7 +112,7 @@ class TestDeactivatedAdminSession:
             cur.close()
 
 
-# ── Team scope on single-record admin routes ────────────────────────────────
+# â”€â”€ Team scope on single-record admin routes â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 @pytest.fixture
 def team(client, db_engine, seed_admin):
     from utils.helpers.rbac import assign_employee_role, create_role, set_permissions
@@ -204,3 +204,4 @@ def test_route_guard_registry_still_complete():
     """The new POST /api/holidays endpoint is decorated, not allow-listed."""
     view = flask_app.view_functions["leave.api_add_holiday"]
     assert getattr(view, "_hrz_auth_guard", None) or getattr(view, "__wrapped__", None)
+

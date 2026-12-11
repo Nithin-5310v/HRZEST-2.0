@@ -254,9 +254,17 @@ class TestSignInStaysInItsCompany:
         with client.session_transaction() as sess:
             assert not any(sess.get(key) for key in ("mfa_pending", "mfa_user", "mfa_challenge_id"))
 
-    def test_a_binding_without_a_slug_must_be_the_urls_company(self, client, two_tenants):
+    def test_a_binding_without_a_slug_must_be_the_urls_company(self, client, db_engine, two_tenants):
         slug_a, _, slug_b, _ = two_tenants
-        login = {"identifier": ADMIN_A, "password": "password-1234"}
+        # A REAL password (the one signup set for ADMIN_A): the second act
+        # below asserts a successful sign-in STAYS bound to its company --
+        # which needs the login to actually succeed. Failed attempts record
+        # toward the 4-attempt lockout in the persistent att_test database;
+        # clear any stale count so this run starts clean.
+        login = {"identifier": ADMIN_A, "password": SIGNUP_PASSWORD}
+        cur = db_engine.cursor()
+        cur.execute("DELETE FROM login_attempts WHERE identifier=%s", (ADMIN_A,))
+        cur.close()
 
         # Bound to A with no slug recorded: B's URL used to record B's slug
         # and keep serving A's data under it.

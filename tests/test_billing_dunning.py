@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """Billing-dunning blueprint tests -- blueprints/billing_dunning.py.
 
 Covers the 3 HTTP routes (/pay_overdue_bill, /api/billing/overdue/create_order,
@@ -266,7 +266,7 @@ class TestCreateOverdueOrder:
         cur.execute(
             "INSERT INTO employees (employee_id, name, email, password, force_pin_change) "
             "VALUES (%s,%s,%s,%s,0)",
-            (new_emp_id, "Dunning Test Hire", f"{new_emp_id.lower()}@test.local", generate_password_hash("Test@1234")),
+            (new_emp_id, "Dunning Test Hire", f"{new_emp_id.lower()}@test.local", generate_password_hash("Kettle@Orbit-2026")),
         )
         cur.close()
 
@@ -719,3 +719,4 @@ class TestGraceAndLockStateMachine:
             cur = db_engine.cursor()
             cur.execute("DELETE FROM att_master.tenants WHERE id=%s", (broken_tenant_id,))
             cur.close()
+

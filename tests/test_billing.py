@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """Billing blueprint tests -- /api/billing/create_order and
 /api/billing/verify_payment (blueprints/billing.py).
 
@@ -48,7 +48,7 @@ def _insert_application(db_engine, status="approved_pending_payment", **override
         "subdomain": overrides.pop("subdomain", f"billing-test-{suffix}"),
         "admin_username": overrides.pop("admin_username", f"billing_admin_{suffix}"),
         "admin_email": overrides.pop("admin_email", f"billing-{suffix}@test.local"),
-        "admin_password_hash": overrides.pop("admin_password_hash", generate_password_hash("Test@1234")),
+        "admin_password_hash": overrides.pop("admin_password_hash", generate_password_hash("Kettle@Orbit-2026")),
         "email_domain": overrides.pop("email_domain", "test.local"),
         "access_token": access_token,
         "access_token_hash": overrides.pop("access_token_hash", _hash_token(access_token)),
@@ -520,3 +520,4 @@ class TestSignupPaymentCapturedWebhook:
             assert not provision_calls
         finally:
             _cleanup(db_engine, application_id=application_id)
+

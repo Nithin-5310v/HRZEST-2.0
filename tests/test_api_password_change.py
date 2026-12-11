@@ -1,4 +1,4 @@
-"""The app's own-password change APIs: POST /api/admin/password (admin
+﻿"""The app's own-password change APIs: POST /api/admin/password (admin
 Bearer token, blueprints/auth.py) and POST /api/employee/change-password
 (employee Bearer token, blueprints/employee_portal/portal.py) -- the Bearer
 twins of the web Settings and portal password forms."""
@@ -40,12 +40,12 @@ def _token_count(db_engine, identity):
     return n
 
 
-# ── POST /api/admin/password ─────────────────────────────────────────────────
+# â”€â”€ POST /api/admin/password â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 class TestAdminPasswordApi:
     URL = "/api/admin/password"
 
-    def _body(self, current="Test@1234", new=NEW_PASSWORD, confirm=None):
+    def _body(self, current="Kettle@Orbit-2026", new=NEW_PASSWORD, confirm=None):
         return {"current_password": current, "new_password": new,
                 "confirm_password": new if confirm is None else confirm}
 
@@ -71,7 +71,7 @@ class TestAdminPasswordApi:
         at another account."""
         cur = db_engine.cursor()
         cur.execute("INSERT INTO admin_users (username, password, email) VALUES (%s,%s,%s)",
-                    ("route_other_admin", generate_password_hash("Test@1234"), "other@test.local"))
+                    ("route_other_admin", generate_password_hash("Kettle@Orbit-2026"), "other@test.local"))
         cur.close()
         before = _stored_hash(db_engine, "admin_users", "username", "route_other_admin")
         headers = _bearer(db_engine, seed_admin["username"], "admin")
@@ -81,12 +81,12 @@ class TestAdminPasswordApi:
         assert check_password_hash(_stored_hash(db_engine, "admin_users", "username", "test_admin"), NEW_PASSWORD)
 
     @pytest.mark.parametrize("body,needle", [
-        ({"current_password": "Test@1234", "new_password": NEW_PASSWORD, "confirm_password": "different-one-123"},
+        ({"current_password": "Kettle@Orbit-2026", "new_password": NEW_PASSWORD, "confirm_password": "different-one-123"},
          "must match"),
-        ({"current_password": "Test@1234", "new_password": "", "confirm_password": ""}, "must match"),
-        ({"current_password": "Test@1234", "new_password": "short-1", "confirm_password": "short-1"},
+        ({"current_password": "Kettle@Orbit-2026", "new_password": "", "confirm_password": ""}, "must match"),
+        ({"current_password": "Kettle@Orbit-2026", "new_password": "short-1", "confirm_password": "short-1"},
          "at least 12"),
-        ({"current_password": "Test@1234", "new_password": "test_admin-is-me-2026",
+        ({"current_password": "Kettle@Orbit-2026", "new_password": "test_admin-is-me-2026",
           "confirm_password": "test_admin-is-me-2026"}, "must not contain"),
         ({"current_password": "wrong-current-pass", "new_password": NEW_PASSWORD, "confirm_password": NEW_PASSWORD},
          "incorrect"),
@@ -101,12 +101,12 @@ class TestAdminPasswordApi:
         assert _token_count(db_engine, seed_admin["username"]) == 1
 
 
-# ── POST /api/employee/change-password ───────────────────────────────────────
+# â”€â”€ POST /api/employee/change-password â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 class TestEmployeePasswordApi:
     URL = "/api/employee/change-password"
 
-    def _body(self, current="EmpPass@1", new=NEW_PASSWORD):
+    def _body(self, current="Wobble@Lantern-9", new=NEW_PASSWORD):
         return {"current_password": current, "new_password": new}
 
     def test_needs_an_employee_token(self, client):
@@ -131,9 +131,9 @@ class TestEmployeePasswordApi:
 
     @pytest.mark.parametrize("body,status", [
         ({"current_password": "", "new_password": NEW_PASSWORD}, 400),
-        ({"current_password": "EmpPass@1", "new_password": ""}, 400),
-        ({"current_password": "EmpPass@1", "new_password": "short-1"}, 400),
-        ({"current_password": "EmpPass@1", "new_password": "tst001-my-own-id"}, 400),
+        ({"current_password": "Wobble@Lantern-9", "new_password": ""}, 400),
+        ({"current_password": "Wobble@Lantern-9", "new_password": "short-1"}, 400),
+        ({"current_password": "Wobble@Lantern-9", "new_password": "tst001-my-own-id"}, 400),
         ({"current_password": "wrong-current-pass", "new_password": NEW_PASSWORD}, 401),
     ])
     def test_refusals_leave_the_password_alone(self, client, db_engine, seed_employee, body, status):
@@ -150,3 +150,4 @@ class TestEmployeePasswordApi:
         resp = client.post(self.URL, json={"current_password": 12345, "new_password": NEW_PASSWORD},
                            headers=headers)
         assert resp.status_code == 400
+
