@@ -469,16 +469,15 @@ class TestForceChangePin:
         assert b"do not match" in rv.data or b"not match" in rv.data
 
     def test_post_common_password_shows_error(self, client, seed_employee):
-        # "12345678" is both common-listed AND (at 8 chars) at the exact
-        # floor -- use a longer common password so the common-list branch
-        # is what's being asserted, not the length floor.
+        # "qwertyuiop" is a weak substring; padded to 14 chars so the
+        # common-list branch is what's being asserted, not the length floor
+        # (audit P4.2). The shared rule's message is what the page must show.
         self._fpc_session(client, seed_employee)
         rv = client.post("/force_change_pin", data={
-            "new_password": "qwertyuiop1234", "confirm_password": "qwertyuiop1234",
+            "new_password": "qwertyuiop-dress-7", "confirm_password": "qwertyuiop-dress-7",
         })
         assert rv.status_code == 200
-        # Refused by the shared rule (12+ characters, not breached; audit P4.2).
-        assert b"at least 12 characters" in rv.data
+        assert b"too common" in rv.data
 
     def test_post_success_clears_fpc_and_redirects(self, client, seed_employee, db_engine):
         self._fpc_session(client, seed_employee)

@@ -137,7 +137,7 @@ def test_organization_page_moves_everyone_onto_the_new_code(client, seed_admin, 
     assert 'data-id-count="3"' in page and "moves all 3 employee ID(s) onto the new code" in page
     assert client.post("/profile/details", data=ORG_FORM).status_code == 302
     messages = _flashes(client)
-    assert any("3 employee ID(s) renumbered: EMP003 â†’ NEW003, MAG001 â†’ NEW001, MAG002 â†’ NEW002" in m
+    assert any("3 employee ID(s) renumbered: EMP003 \u2192 NEW003, MAG001 \u2192 NEW001, MAG002 \u2192 NEW002" in m
                for m in messages), messages
 
     cur = db_engine.cursor()

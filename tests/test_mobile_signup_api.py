@@ -8,12 +8,13 @@ that still sends everything in one request keeps working the old way (its
 company is provisioned at the code step)."""
 import io
 
-from tests.signup_flow import FAKE_PDF, FAKE_PNG, MOBILE, capture_codes, random_gst
+from tests.signup_flow import FAKE_PDF, FAKE_PNG, MOBILE, PASSWORD, capture_codes, random_gst
 from tests.test_org import _drop_schema
 
 _SIGNUP = {"company_name": "Mobile Signup Co", "admin_email": "Owner@MobileSignup.test", "admin_mobile": MOBILE,
-           # Not in the common-password corpus (tests/signup_flow.py's note).
-           "admin_password": "Signup-Demo-Pass@7"}
+           # signup_flow.PASSWORD: clears every policy layer and is free of
+           # this company's context words ("mobile", "signup", "owner").
+           "admin_password": PASSWORD}
 _SLUG = "mobile-signup-co"
 _SCHEMA = "att_mobile_signup_co"
 
@@ -99,7 +100,7 @@ class TestCodeCreatesTheCompanyAndSignsIn:
             # The app's own login, under the company's prefix, takes the
             # email as the username, capitals and all.
             login = client.post(f"/{_SLUG}/api/login", json={
-                "username": "Owner@MobileSignup.test", "password": "Signup-Demo-Pass@7"}).get_json()
+                "username": "Owner@MobileSignup.test", "password": PASSWORD}).get_json()
             assert login["ok"] and login["username"] == "owner@mobilesignup.test"
         finally:
             _drop_schema(db_engine, _SCHEMA)
