@@ -35,8 +35,20 @@ def _no_cutoff(db_engine):
 
 
 def _sign_out_everyone(actor="test"):
+    """Set the cut-off, then wait until this process's clock has passed it.
+
+    The cut-off is PostgreSQL's NOW(); a session's start is time.time(). On
+    Windows before Python 3.13, time.time() reads a coarse clock
+    (GetSystemTimeAsFileTime, 15.6 ms ticks) that can lag the database's by up
+    to a tick, so a sign-in made straight afterwards could look older than the
+    cut-off and be refused (Jenkins develop #181). A person never signs in
+    within a tick of it; the wait is at most one, capped at a second."""
     with flask_app.app_context():
-        return session_cutoff.sign_out_everyone(actor)
+        cut = session_cutoff.sign_out_everyone(actor)
+    deadline = time.monotonic() + 1
+    while time.time() <= cut and time.monotonic() < deadline:
+        time.sleep(0.002)
+    return cut
 
 
 def _token(db_engine, kind, identity, minutes_ago=0):
