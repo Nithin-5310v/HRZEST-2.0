@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """Changing the company code moves every employee onto it (owner's
 requests, 2026-12-01 and 12-02; utils/employee_ids.py).
 
@@ -83,7 +83,7 @@ def mag(db_engine):
     return day
 
 
-# â”€â”€ the plan â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+# ── the plan ────────────────────────────────────────────────────────────────
 
 def test_every_code_style_id_moves_keeping_its_number(db_engine, mag):
     cur = db_engine.cursor()
@@ -129,7 +129,7 @@ def test_foreign_keys_follow_a_renamed_id(db_engine):
     cur.close()
 
 
-# â”€â”€ through the Organization page â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+# ── through the Organization page ───────────────────────────────────────────
 
 def test_organization_page_moves_everyone_onto_the_new_code(client, seed_admin, db_engine, mag):
     _admin_session(client, seed_admin["username"])
@@ -188,7 +188,7 @@ def test_no_code_shows_blank_not_comp(client, seed_admin, db_engine, seed_employ
     assert 'name="company_code" value=""' in page and 'data-prefix="EMP"' in page
 
 
-# â”€â”€ Settings and group companies â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+# ── Settings and group companies ────────────────────────────────────────────
 
 def test_settings_code_change_renumbers_and_bad_codes_are_refused(client, seed_admin, db_engine, mag):
     _admin_session(client, seed_admin["username"])
@@ -218,7 +218,7 @@ def test_group_company_code_change_renames_employees_with_attendance(client, see
     cur.close()
 
 
-# â”€â”€ the QR badge â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+# ── the QR badge ────────────────────────────────────────────────────────────
 
 def _decode(png):
     cv2 = pytest.importorskip("cv2")
@@ -263,4 +263,3 @@ def test_an_employee_downloads_their_own_badge(client, seed_employee):
     assert resp.status_code == 200
     width, height = Image.open(io.BytesIO(resp.data)).size
     assert width != height and height > 400                             # a badge, not the bare code
-

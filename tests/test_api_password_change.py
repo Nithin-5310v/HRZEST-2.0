@@ -1,4 +1,4 @@
-﻿"""The app's own-password change APIs: POST /api/admin/password (admin
+"""The app's own-password change APIs: POST /api/admin/password (admin
 Bearer token, blueprints/auth.py) and POST /api/employee/change-password
 (employee Bearer token, blueprints/employee_portal/portal.py) -- the Bearer
 twins of the web Settings and portal password forms."""
@@ -40,7 +40,7 @@ def _token_count(db_engine, identity):
     return n
 
 
-# â”€â”€ POST /api/admin/password â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+# ── POST /api/admin/password ─────────────────────────────────────────────────
 
 class TestAdminPasswordApi:
     URL = "/api/admin/password"
@@ -101,7 +101,7 @@ class TestAdminPasswordApi:
         assert _token_count(db_engine, seed_admin["username"]) == 1
 
 
-# â”€â”€ POST /api/employee/change-password â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+# ── POST /api/employee/change-password ───────────────────────────────────────
 
 class TestEmployeePasswordApi:
     URL = "/api/employee/change-password"
@@ -150,4 +150,3 @@ class TestEmployeePasswordApi:
         resp = client.post(self.URL, json={"current_password": 12345, "new_password": NEW_PASSWORD},
                            headers=headers)
         assert resp.status_code == 400
-

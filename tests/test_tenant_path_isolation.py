@@ -1,4 +1,4 @@
-﻿"""
+"""
 Path-based tenant resolution + cross-tenant session isolation.
 
 Tenants are now identified by URL path (www.hrzest.com/<company-slug>/...)
@@ -337,4 +337,3 @@ class TestFormFieldCannotSelectTenant:
         cur.close()
         assert row is not None
         assert row[0] is None, "cross-tenant company_id form field wrote into another tenant's schema"
-

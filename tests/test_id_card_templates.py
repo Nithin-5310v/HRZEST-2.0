@@ -1,4 +1,4 @@
-﻿"""Tests for per-company logo upload and custom ID card templates:
+"""Tests for per-company logo upload and custom ID card templates:
 - blueprints/admin_views.py's add_company/edit_company logo handling and the
   new id_card_template upload/editor/save_positions/reset routes
 - blueprints/employees.py's _build_id_card_buf dispatch between the default
@@ -658,7 +658,7 @@ class TestIdCardRendering:
             bx, by = int(0.1 * W), int(0.4 * H)
             bw, bh = int(0.8 * W), int(0.15 * H)
             # Scan the whole box: over a dark-navy template, auto-contrast text
-            # must render some near-white glyph pixels â€” a fixed dark-gray
+            # must render some near-white glyph pixels — a fixed dark-gray
             # default (the old behavior) would stay unreadably dim throughout.
             max_brightness = max(
                 sum(img.getpixel((x, y)))
@@ -682,4 +682,3 @@ class TestMyIdCardMatchesAdminDownload:
         from blueprints.employees import _build_id_card_buf
         direct_buf = _build_id_card_buf(company_employee["employee_id"])
         assert mine.data == direct_buf.getvalue()
-
