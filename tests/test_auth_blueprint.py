@@ -131,6 +131,8 @@ class TestChangeAdminPassword:
 
     def test_successful_password_change_redirects_ok(self, client, seed_admin, db_engine):
         _admin_session(client, seed_admin)
+        # "Kettle#Orbit99": clears the personal-context rule (nothing from
+        # the admin's own words), the offline corpus, and the floor.
         rv = client.post("/change_admin_password", data={
             "current_password": seed_admin["password"],
             "new_password":     "Kettle#Orbit99",
@@ -467,9 +469,12 @@ class TestForceChangePin:
         assert b"do not match" in rv.data or b"not match" in rv.data
 
     def test_post_common_password_shows_error(self, client, seed_employee):
+        # "12345678" is both common-listed AND (at 8 chars) at the exact
+        # floor -- use a longer common password so the common-list branch
+        # is what's being asserted, not the length floor.
         self._fpc_session(client, seed_employee)
         rv = client.post("/force_change_pin", data={
-            "new_password": "12345678", "confirm_password": "12345678",
+            "new_password": "qwertyuiop1234", "confirm_password": "qwertyuiop1234",
         })
         assert rv.status_code == 200
         # Refused by the shared rule (12+ characters, not breached; audit P4.2).

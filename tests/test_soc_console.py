@@ -505,7 +505,7 @@ class TestIsolation:
     @pytest.mark.parametrize("slug", ["socperson", "soc"])
     def test_the_console_path_is_never_a_company_slug(self, slug):
         from blueprints.org import _validate_new_tenant_fields
-        err = _validate_new_tenant_fields("Soc Inc", slug, "admin1", "password123", "a@b.co", "b.co")
+        err = _validate_new_tenant_fields("Soc Inc", slug, "admin1", "Reserved-Sub-Check@1", "a@b.co", "b.co")
         assert err and "reserved" in err.lower()
 
     def test_console_is_only_reachable_at_the_canonical_path(self, soc):

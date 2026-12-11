@@ -92,11 +92,8 @@ class TestHomeRegistrationSuccess:
         )
 
         resp = client.post("/create_org", data={
-            "company_name": "Home Form Valid Co",
-            "admin_email": "hf@homeformvalid.test",
-            "admin_mobile": "9876543210",
-            "admin_password": "password-1234",
-            "return_to": "home",
+            "company_name": "Home Form Valid Co", "admin_email": "hf@homeformvalid.test",
+            "admin_mobile": "9876543210", "admin_password": "Home-Demo-Pass@1", "return_to": "home",
         })
 
         assert resp.status_code == 302

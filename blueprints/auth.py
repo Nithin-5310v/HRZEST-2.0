@@ -1484,6 +1484,11 @@ def force_change_pin():
     if request.method == "POST":
         new_pwd = request.form.get("new_password", "").strip()
         confirm = request.form.get("confirm_password", "").strip()
+        # Personal-context words (the employee's own id, the company name)
+        # come from main's security review; the common-password/pattern
+        # corpus lives inside validate_new_password (utils/auth.py) --
+        # previously a 4-entry inline tuple only on this one route.
+        # Single source of truth, same error text.
         _pw_ok, _pw_err = validate_new_password(new_pwd, (emp_id, own_company_name()))
         if not _pw_ok:
             error = _pw_err

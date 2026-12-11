@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SOC Dashboard — Platform Admin Console</title>
+    <link rel="stylesheet" href="{{ static_url('shared.min.css') }}" />
+    <link rel="stylesheet" href="{{ static_url('tabler-icons.min.css') }}" />
+    <link rel="icon" type="image/svg+xml" href="{{ static_url('favicon.svg') }}" />
+    <style>
+      /* Ops-deck skin: matches the SOC console (aurora glow, tech grid, HUD
+         corners) while keeping the same class names, tokens and layout. The
+         platform-theme.css layer still has final say over the fixed header. */
+      :root {
+        --bg-main: #f3f4f8; --bg-card: #ffffff; --surface-2: #f8f9fc;
+        --border-color: #e3e5ec;
+        --primary: #3538cd; --primary-dark: #23268f;
+        --text-bright: #0b1220; --text-muted: #4b5568; --text-dim: #8991a6;
+        --shadow-sm: 0 1px 2px rgba(15, 23, 42, .05), 0 1px 1px rgba(15, 23, 42, .03);
+        --radius-lg: 14px;
+        --soc-accent: #3538cd;
+      }
+      * { margin: 0; padding: 0; box-sizing: border-box; font-family: "Segoe UI", system-ui, -apple-system, sans-serif; }
+      html, body { height: 100%; }
+      body {
+        background-color: var(--bg-main);
+        background-image: radial-gradient(1100px 640px at 15% -10%, rgba(53, 56, 205, .09), transparent 70%),
+                          radial-gradient(900px 520px at 100% 0%, rgba(130, 90, 230, .07), transparent 70%);
+        background-attachment: fixed; background-repeat: no-repeat;
+        color: var(--text-bright); min-height: 100vh; padding: 24px;
+        display: flex; flex-direction: column;
+      }
+      body::before {
+        content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+        background-image: linear-gradient(rgba(53, 56, 205, .10) 1px, transparent 1px),
+                          linear-gradient(90deg, rgba(53, 56, 205, .10) 1px, transparent 1px);
+        background-size: 56px 56px;
+        -webkit-mask-image: radial-gradient(ellipse 90% 70% at 50% 0%, #000 30%, transparent 100%);
+        mask-image: radial-gradient(ellipse 90% 70% at 50% 0%, #000 30%, transparent 100%);
+        opacity: .4;
+      }
+      .container { max-width: 1400px; margin: 0 auto; width: 100%; flex: 1; display: flex; flex-direction: column; }
+      .header {
+        display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px;
+        padding: 18px 24px; background: var(--bg-card); border: 1px solid var(--border-color);
+        border-radius: var(--radius-lg); margin-bottom: 18px; box-shadow: var(--shadow-sm);
+        border-top: 3px solid #b91c1c;
+        position: relative;
+      }
+      .header h1 { font-size: 21px; font-weight: 800; letter-spacing: -.2px; display: flex; align-items: center; gap: 10px; }
+      .header h1 i { color: #b91c1c; }
+      .back-link { color: var(--text-muted); text-decoration: none; font-size: 15px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; transition: color .15s; }
+      .back-link:hover { color: var(--primary); }
+      .intro-note { font-size: 14.5px; color: var(--text-dim); margin-bottom: 16px; line-height: 1.6; }
+      .frame-card {
+        position: relative;
+        background: var(--bg-card); border: 1px solid var(--border-color); border-radius: var(--radius-lg);
+        box-shadow: var(--shadow-sm), 0 24px 60px -32px rgba(53, 56, 205, .25); overflow: hidden; flex: 1; min-height: 720px; display: flex;
+        transition: box-shadow .2s, border-color .2s;
+      }
+      .frame-card:hover { border-color: color-mix(in srgb, var(--soc-accent) 30%, var(--border-color));
+                          box-shadow: var(--shadow-sm), 0 28px 64px -30px rgba(53, 56, 205, .35); }
+      /* HUD corner brackets on the live-feed frame, matching the SOC console cards */
+      .frame-card::after {
+        content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 1;
+        background:
+          linear-gradient(rgba(53, 56, 205, .5), rgba(53, 56, 205, .5)) top left / 14px 1px,
+          linear-gradient(rgba(53, 56, 205, .5), rgba(53, 56, 205, .5)) top left / 1px 14px,
+          linear-gradient(rgba(53, 56, 205, .5), rgba(53, 56, 205, .5)) top right / 14px 1px,
+          linear-gradient(rgba(53, 56, 205, .5), rgba(53, 56, 205, .5)) top right / 1px 14px,
+          linear-gradient(rgba(53, 56, 205, .5), rgba(53, 56, 205, .5)) bottom left / 14px 1px,
+          linear-gradient(rgba(53, 56, 205, .5), rgba(53, 56, 205, .5)) bottom left / 1px 14px,
+          linear-gradient(rgba(53, 56, 205, .5), rgba(53, 56, 205, .5)) bottom right / 14px 1px,
+          linear-gradient(rgba(53, 56, 205, .5), rgba(53, 56, 205, .5)) bottom right / 1px 14px;
+        background-repeat: no-repeat; opacity: .45; transition: opacity .25s;
+      }
+      .frame-card:hover::after { opacity: 1; }
+      .frame-card iframe { border: 0; width: 100%; height: 100%; min-height: 720px; flex: 1; }
+      @media (prefers-reduced-motion: reduce) {
+        .frame-card, .frame-card::after { transition: none !important; }
+      }
+    </style>
+    {# Shared Zoho-style console theme (blue, clean light canvas), loaded last #}
+  <link rel="stylesheet" href="{{ static_url('platform-theme.css') }}" />
+  <script src="{{ static_url('platform-topbar.js') }}" defer></script>
+  {# 3D motion & depth layer (static/ui-motion.*): loaded in <head>, no defer #}
+  <link rel="stylesheet" href="{{ static_url('ui-motion.css') }}" />
+  <script src="{{ static_url('ui-motion.js') }}"></script>
+</head>
+  <body>
+    {% include "_platform_sidebar.html" %}
+    <div class="container">
+      <div class="header">
+        <h1><i class="ti ti-shield-lock"></i> Security Operations Center</h1>
+        <a href="/super_admin" class="back-link"><i class="ti ti-arrow-left"></i> Back to Console</a>
+      </div>
+
+      <p class="intro-note">
+        Live security events aggregated from all 4 apps — HRMS Portal, Job Portal, Gradzest Portal, and Food Delivery
+        App — via the shared SOC backend. This view polls independently of the console above and refreshes every 30s.
+      </p>
+
+      <div class="frame-card">
+        <iframe src="{{ iframe_src }}" title="SOC Dashboard" loading="lazy" referrerpolicy="no-referrer"></iframe>
+      </div>
+    </div>
+  </body>
+</html>
