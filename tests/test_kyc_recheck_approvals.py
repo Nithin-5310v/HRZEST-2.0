@@ -93,16 +93,27 @@ class TestWhatIsListed:
         assert _reasons(recheck, app_id) == ["the PAN on its documents also belongs to another company"]
 
     def test_a_gstin_changed_after_approval(self, recheck, db_engine, made):
-        """Before the GSTIN was locked at approval, a company could change it afterwards."""
+        """Before the GSTIN was locked at approval, a company could change it afterwards. Company
+        details saves it on both the company and its application, so it's listed once, not twice."""
         changed = "29AAAAA0000A1Z3"
-        app_id = _approved(db_engine, made, "Recheck Co", "recheck-changed", _extraction(), tenant_gst=changed)
+        app_id = _approved(db_engine, made, "Recheck Co", "recheck-changed", _extraction(),
+                           typed_gst=changed, tenant_gst=changed)
         assert _reasons(recheck, app_id) == [
             f"GSTIN on record ({changed}) isn't the one on the documents ({GST})"]
+
+    def test_a_gstin_given_at_sign_up_that_was_never_on_the_documents(self, recheck, db_engine, made):
+        """Both differences are listed when the GSTIN on record isn't the one given at sign-up either."""
+        given, changed = "29AAAAA0000A1Z3", "07AAAAA0000A1Z9"
+        app_id = _approved(db_engine, made, "Recheck Co", "recheck-given", _extraction(),
+                           typed_gst=given, tenant_gst=changed)
+        assert _reasons(recheck, app_id) == [
+            f"GSTIN on record ({changed}) isn't the one on the documents ({GST})",
+            "typed vs. extracted GST mismatch"]
 
     def test_a_gstin_changed_after_a_person_approved(self, recheck, db_engine, made):
         changed = "29AAAAA0000A1Z3"
         app_id = _approved(db_engine, made, "Recheck Co", "recheck-manual", _extraction(),
-                           reviewed_by="platform_admin:1", tenant_gst=changed)
+                           reviewed_by="platform_admin:1", typed_gst=changed, tenant_gst=changed)
         assert _reasons(recheck, app_id) == [
             f"GSTIN on record ({changed}) isn't the one on the documents ({GST})"]
 

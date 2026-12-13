@@ -64,10 +64,10 @@ def findings(rows):
                 application = {"company_name": row["company_name"], "gst_number": row["typed_gst"],
                                "tenant_status": None}
                 contradiction = _contradiction(application, ocr, gst, pan)
-                same_gstin = (row["typed_gst"] or "").strip().upper() == (row["tenant_gst"] or "").strip().upper()
-                if contradiction and not (contradiction[0] == "typed vs. extracted GST mismatch"
-                                          and recorded_differs and same_gstin):
-                    # (the line above already says so when the GSTIN given at sign-up is the one on record)
+                # Company details saves a new GSTIN on the application too, so after a change
+                # both differ from the documents: that's already listed above, once.
+                said = recorded_differs and (row["typed_gst"] or "").strip().upper() == row["tenant_gst"].strip().upper()
+                if contradiction and not (contradiction[0] == "typed vs. extracted GST mismatch" and said):
                     why.append(contradiction[0])
                 not_confirmed = _not_confirmed(application, ocr, gst, pan, cin)
                 if not_confirmed:
