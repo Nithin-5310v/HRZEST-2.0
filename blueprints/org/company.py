@@ -148,22 +148,46 @@ def _own_tenant():
     return row
 
 
+GSTIN_LOCKED_MSG = ("Your GSTIN was verified with your registration documents, so it can't be changed here. "
+                    "Contact HRZEST support to change it.")
+
+
+def gstin_locked():
+    """True once the logged-in company's documents are approved. The GSTIN
+    is then the one they were checked against: it is printed on the
+    company's tax invoices (utils/tax_invoice.py) and is what duplicate
+    registrations are found by, so it can't be swapped afterwards for one
+    nobody checked. Before approval, while under review and after a
+    rejection it can still be corrected; a company with no application
+    (created by a platform admin, or before verification existed) never
+    had one verified, so nothing is locked."""
+    application = _load_own_tenant_application()
+    return bool(application) and application.get("doc_review_status") == "approved"
+
+
 def save_company_details(tenant, fields, logo_file):
     """The registration checklist's "Company details" step (web
     /settings/company_details, the app's /api/admin/registration/company):
     the GSTIN -- required, and must not already belong to another company
     (check_duplicate_gst) -- and an optional logo. The GSTIN goes on the
     tenants row, where duplicate checks read it, and on the company's
-    application; the logo becomes company_settings.logo_url. `tenant` is
-    _own_tenant()'s row. Returns an error message, or None."""
+    application; the logo becomes company_settings.logo_url. Once the
+    documents are approved the GSTIN can't change (gstin_locked()); the
+    logo still can. `tenant` is _own_tenant()'s row. Returns an error
+    message, or None."""
     from database import get_master_db, get_db_connection
     from utils.helpers import save_uploaded_logo, invalidate_settings_cache
 
-    tenant_id, company_name, slug, _current_gst = tenant
+    tenant_id, company_name, slug, current_gst = tenant
     gst_number = _clean_gst(fields.get("gst_number") or "")
     error = _validate_gst_number(gst_number)
     if error:
         return error
+    if gst_number != _clean_gst(current_gst or "") and gstin_locked():
+        log_security_event("org.gstin_change_refused", f"GSTIN change refused for '{company_name}': "
+                           "the documents were approved with the current one",
+                           level="WARNING", subdomain=slug, tenant_id=tenant_id)
+        return GSTIN_LOCKED_MSG
     conflicting = check_duplicate_gst(gst_number)
     if conflicting and conflicting[0] != tenant_id:
         application = _load_own_tenant_application()
@@ -213,6 +237,7 @@ def api_admin_registration():
     steps = registration_checklist(g.tenant_db) or []
     return jsonify({
         "ok": True, "company_name": tenant[1], "company_slug": tenant[2], "gst_number": tenant[3] or "",
+        "gstin_locked": bool(tenant[3]) and gstin_locked(),
         "portal_url": f"{_safe_app_url()}/{tenant[2]}/login",
         "steps": [] if all(step["status"] == "done" for step in steps) else steps,
     })
@@ -257,6 +282,7 @@ def company_details_page():
         flash("No company record found.", "error")
         return redirect(tpath("/admin"))
     return render_template("company_details.html", active_nav="settings", gst_number=tenant[3] or "",
+                           gstin_locked=bool(tenant[3]) and gstin_locked(),
                            portal_url=f"{_safe_app_url()}/{tenant[2]}/login")
 
 
