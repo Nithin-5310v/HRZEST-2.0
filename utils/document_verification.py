@@ -186,6 +186,32 @@ def _identifier(value, pattern):
     return value if pattern.fullmatch(value) else None
 
 
+def extracted_identifiers(result):
+    """(GSTIN, PAN, CIN) read off the documents, each None unless well formed."""
+    return (_identifier(result.get("gst_number"), _GSTIN_RE), _identifier(result.get("pan"), _PAN_RE),
+            _identifier(result.get("cin"), _CIN_RE))
+
+
+def _contradiction(application, result, gst, pan):
+    """(why, log level) when the read isn't confident or contradicts the
+    application, else None. A contradiction is a signal for a person, not
+    a rejection: a real applicant's own typo, or a slightly different
+    rendering of their own company's name, isn't a duplicate."""
+    # Exactly true / a known level: a model answering "false" as a string,
+    # or leaving confidence out, is not a confident read.
+    if result.get("legible") is not True or result.get("confidence") not in ("high", "medium"):
+        return "low confidence / illegible", "INFO"
+    if application["gst_number"] and gst and application["gst_number"] != gst:
+        return "typed vs. extracted GST mismatch", "WARNING"
+    # A GSTIN carries its holder's PAN (characters 3-12), so a GSTIN and a
+    # different PAN didn't come from one business's documents.
+    if gst and pan and gst[2:12] != pan:
+        return "extracted PAN is not the one in the extracted GSTIN", "WARNING"
+    if not _names_roughly_match(application["company_name"], result.get("company_name")):
+        return "typed vs. extracted company name mismatch", "WARNING"
+    return None
+
+
 def _not_confirmed(application, result, gst, pan, cin):
     """Why the documents don't confirm this application well enough to
     approve it without a person, or None when they do.
@@ -256,28 +282,10 @@ def run_automated_verification(application_id):
     if error or not result:
         return _left_for_review(application_id, f"extraction failed: {error}")
 
-    # Exactly true / a known level: a model answering "false" as a string,
-    # or leaving confidence out, is not a confident read.
-    if result.get("legible") is not True or result.get("confidence") not in ("high", "medium"):
-        return _left_for_review(application_id, "low confidence / illegible")
-
-    extracted_gst = _identifier(result.get("gst_number"), _GSTIN_RE)
-    extracted_pan = _identifier(result.get("pan"), _PAN_RE)
-    extracted_cin = _identifier(result.get("cin"), _CIN_RE)
-
-    # Typed-vs-extracted cross-check: a mismatch is a signal for a human,
-    # not an auto-reject -- a real applicant's own typo, or a legibly
-    # slightly-different rendering (e.g. abbreviation) of their own real
-    # company, shouldn't be treated the same as a confirmed duplicate.
-    if application["gst_number"] and extracted_gst and application["gst_number"] != extracted_gst:
-        return _left_for_review(application_id, "typed vs. extracted GST mismatch", level="WARNING")
-    # A GSTIN carries its holder's PAN (characters 3-12), so a GSTIN and a
-    # different PAN didn't come from one business's documents.
-    if extracted_gst and extracted_pan and extracted_gst[2:12] != extracted_pan:
-        return _left_for_review(application_id, "extracted PAN is not the one in the extracted GSTIN",
-                                level="WARNING")
-    if not _names_roughly_match(application["company_name"], result.get("company_name")):
-        return _left_for_review(application_id, "typed vs. extracted company name mismatch", level="WARNING")
+    extracted_gst, extracted_pan, extracted_cin = extracted_identifiers(result)
+    contradiction = _contradiction(application, result, extracted_gst, extracted_pan)
+    if contradiction:
+        return _left_for_review(application_id, contradiction[0], level=contradiction[1])
 
     # Hard duplicate detection -- exact match only, against a DIFFERENT
     # tenant than the one this application already provisioned (comparing
