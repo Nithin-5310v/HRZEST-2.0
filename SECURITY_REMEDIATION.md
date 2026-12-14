@@ -13,7 +13,7 @@ Branch: `fix/security-review-2026-11`, one commit per finding. To check the live
 | OBS-03 No DNSSEC | Low | **Needs manual step**: Hostinger | [Runbook](#obs-03-dnssec) |
 | OBS-04 No CAA record | Low | **Needs manual step**: DNS | [Runbook](#obs-04-caa) |
 | OBS-05 Public SSH, SHA-1 MACs | Medium | **Needs manual step**: files are ready in `scripts/host-hardening/` | [Runbook](#obs-05-ssh-security-group-fail2ban-updates) |
-| OBS-06 No security.txt | Low | **Fixed in code**. Create the `security@hrzest.com` mailbox before deploying | `blueprints/security_txt.py` |
+| OBS-06 No security.txt | Low | **Fixed in code**. Reports go to `noreply@hrzest.com` (since 14 Dec 2026) | `blueprints/security_txt.py` |
 | OBS-07 robots.txt reveals /super_admin | Info | **Fixed in code**, and the route audit's gaps are closed | `blueprints/seo.py`, `blueprints/platform_admin/__init__.py` |
 | OBS-08 Legacy X-XSS-Protection | Info | **Fixed in code** | `app_setup/csrf_csp.py` |
 | OBS-09 www and apex both serve 200 | Info | **Fixed in code** (app redirect). **Manual step** for the nginx redirect | `utils/canonical_host.py`, [Runbook](#obs-09-nginx-www-redirect) |
@@ -54,13 +54,13 @@ There's no CDN, and nginx caches only `/static/`, so no bypass rule is needed. I
 
 ### OBS-06: security.txt
 
-- **`/.well-known/security.txt`:** served as `text/plain; charset=utf-8`, with `Contact: mailto:security@hrzest.com`, `Expires: 2027-11-01T00:00:00.000Z`, `Preferred-Languages: en`, `Canonical` and `Policy`.
+- **`/.well-known/security.txt`:** served as `text/plain; charset=utf-8`, with `Contact: mailto:noreply@hrzest.com` (`CONTACT_MAILTO`; was security@ until 14 Dec 2026), `Expires: 2027-11-01T00:00:00.000Z`, `Preferred-Languages: en`, `Canonical` and `Policy`.
 - **`/security.txt`:** redirects there with a 301.
 - **`/security-policy`:** a new vulnerability-disclosure page. It's indexable and in the sitemap.
 
 **Renewal:** `tests/test_security_txt.py` starts failing 60 days before `Expires`. To renew, move `EXPIRES` in `blueprints/security_txt.py` about 11 months ahead and check that the mailbox still works.
 
-> **Before deploying:** create `security@hrzest.com` in Microsoft 365 (a shared mailbox, or an alias on an existing one). The file advertises it.
+> **Mailbox:** since 14 Dec 2026 security.txt advertises `noreply@hrzest.com`, the team's Microsoft 365 mailbox that every email link on the website writes to (`CONTACT_MAILTO`). The policy page still shows `security@hrzest.com`, but its link writes to noreply@ too.
 
 ### OBS-07: robots.txt, the operator console and the route audit
 
@@ -196,7 +196,7 @@ In hPanel → DNS records, add three CAA records on the root (`@`):
 |---|---|---|
 | 0 | issue | `letsencrypt.org` |
 | 0 | issuewild | `;` |
-| 0 | iodef | `mailto:security@hrzest.com` |
+| 0 | iodef | `mailto:noreply@hrzest.com` |
 
 Check with `dig hrzest.com CAA +short`.
 
@@ -282,7 +282,7 @@ Don't add security headers to the www block. They're set once, by the app, and H
 
 ## Deploy steps
 
-1. **Before merging:** create the `security@hrzest.com` and `dmarc-reports@hrzest.com` mailboxes in Microsoft 365.
+1. **Before merging:** create the `dmarc-reports@hrzest.com` mailbox in Microsoft 365. (security@ is no longer needed: reports go to `noreply@hrzest.com` since 14 Dec 2026.)
 2. **Into `develop`:** open a PR from `fix/security-review-2026-11` into `develop` and merge it. Jenkins tests it and deploys to the dev copy (`http://localhost:5050`). Spot-check `/.well-known/security.txt`, `/security-policy`, a login page's headers, and that `/super_admin` gives 404 but `/super_admin/login` works.
 3. **Into `main`:** open a PR from `develop` into `main` and merge it with **"Create a merge commit"**. Approve the build in Jenkins. The server deploys within about 2 minutes.
 4. **Check:** run `bash scripts/verify_security_fixes.sh`. Everything in OBS-01, 06, 07, 08, the HTTPS-www check and the ground rules should PASS. DNS, SSH and `http://www` stay FAIL until the next step.
