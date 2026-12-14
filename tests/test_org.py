@@ -547,6 +547,56 @@ class TestSignupFlow:
         finally:
             _drop_schema(db_engine, schema_name)
 
+    def test_the_gstin_is_locked_once_the_documents_are_approved(self, client, db_engine, monkeypatch):
+        """Under review the GSTIN can still be corrected. Once approved it is the
+        one the documents were checked against (and goes on tax invoices): a new
+        one is refused and logged, while the same one with a new logo saves."""
+        from app import init_master_db
+        from blueprints.org.applications import _approve_application_reviewed, _fetch_application_row
+        import blueprints.org.company as company_module
+        from extensions import app as flask_app
+        init_master_db()
+
+        company_name = "E2E Gstin Lock"
+        slug = company_slug(company_name)
+        schema_name = "att_" + slug.replace("-", "_")
+        _drop_schema(db_engine, schema_name)
+
+        def gst_on_record():
+            cur = db_engine.cursor()
+            cur.execute("SELECT t.gst_number, ta.gst_number FROM att_master.tenants t "
+                        "JOIN att_master.tenant_applications ta ON ta.tenant_id = t.id WHERE t.subdomain=%s", (slug,))
+            row = cur.fetchone()
+            cur.close()
+            return row
+
+        try:
+            application_id = signup_company(client, monkeypatch, "gstinlock@test.local", company_name)
+            corrected = random_gst()
+            assert save_company_details(client, slug, corrected).headers["Location"] == f"/{slug}/profile"
+            assert gst_on_record() == (corrected, corrected)          # under review: still correctable
+
+            with flask_app.test_request_context():
+                assert _approve_application_reviewed(_fetch_application_row(application_id), "test-reviewer")[0]
+            page = client.get(f"/{slug}/settings/company_details").get_data(as_text=True)
+            assert "Verified with your registration documents" in page and "readonly" in page
+
+            events = []
+            monkeypatch.setattr(company_module, "log_security_event",
+                                lambda event_type, message, **f: events.append(event_type))
+            resp = save_company_details(client, slug, random_gst())
+            assert resp.headers["Location"] == f"/{slug}/settings/company_details"
+            assert gst_on_record() == (corrected, corrected)
+            assert events == ["org.gstin_change_refused"]
+            with client.session_transaction() as sess:
+                flashes = [msg for _, msg in sess.get("_flashes", [])]
+            assert company_module.GSTIN_LOCKED_MSG in flashes
+
+            # The same GSTIN (as the read-only field sends it) still saves, e.g. with a new logo.
+            assert save_company_details(client, slug, corrected).headers["Location"] == f"/{slug}/profile"
+        finally:
+            _drop_schema(db_engine, schema_name)
+
     def test_admin_signs_in_with_their_email(self, client, db_engine, monkeypatch):
         """The sign-up email is the admin's username -- also when a phone
         keyboard capitalises it."""

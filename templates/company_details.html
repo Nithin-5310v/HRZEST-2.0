@@ -43,9 +43,15 @@
 
       <div class="cd-field">
         <label class="cd-label" for="cdGstNumber"><i class="ti ti-file-invoice"></i> GST / Business Registration Number</label>
+        {% if gstin_locked %}
+        <div class="cd-hint">Verified with your registration documents. Contact HRZEST support to change it.</div>
+        <input class="cd-input" type="text" name="gst_number" id="cdGstNumber" value="{{ gst_number }}" readonly
+               aria-readonly="true" />
+        {% else %}
         <div class="cd-hint">The 15-character GSTIN, e.g. 27AAAAA0000A1Z5.</div>
         <input class="cd-input" type="text" name="gst_number" id="cdGstNumber" value="{{ gst_number }}" required maxlength="15"
                pattern="[0-9]{2}[A-Za-z]{5}[0-9]{4}[A-Za-z][1-9A-Za-z]Z[0-9A-Za-z]" title="15-character GSTIN, e.g. 27AAAAA0000A1Z5" />
+        {% endif %}
       </div>
 
       <div class="cd-field">
