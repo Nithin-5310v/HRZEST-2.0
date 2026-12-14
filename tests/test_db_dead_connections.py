@@ -62,15 +62,31 @@ def _backend_pid(db):
     return pid
 
 
+def _checked_out(pool):
+    """The connections out of the pool now (kept, so none is mistaken for another)."""
+    return list(pool._used.values())
+
+
+def _assert_none_left_out(pool, before):
+    """Nothing this test borrowed is still out of the pool: every connection
+    out now was already out when it started. A count would also drop when
+    some other borrower gives one back mid-test -- a background thread, or a
+    connection an earlier test dropped that the garbage collector returns
+    (_PooledConnection.__del__) -- and fail with "assert 0 == 1" (Jenkins
+    main #206)."""
+    left = [c for c in _checked_out(pool) if not any(c is b for b in before)]
+    assert left == [], f"{len(left)} connection(s) left out of the pool"
+
+
 def test_borrow_after_a_restart_gets_a_live_connection(pg_pool):
-    used_before = len(pg_pool._used)
+    out_before = _checked_out(pg_pool)
     killed = _kill_idle_connections(pg_pool)
     db = database.get_db_connection()
     try:
         assert _backend_pid(db) not in killed
     finally:
         db.close()
-    assert len(pg_pool._used) == used_before
+    _assert_none_left_out(pg_pool, out_before)
 
 
 def test_every_dead_idle_connection_is_replaced(pg_pool):
@@ -88,22 +104,22 @@ def test_a_death_only_the_first_statement_sees_is_retried(pg_pool, monkeypatch):
     # The no-round-trip check can miss a death the server hasn't reported
     # yet; the search_path SET then fails, and the borrow must still work.
     monkeypatch.setattr(database, "_alive", lambda conn: True)
-    used_before = len(pg_pool._used)
+    out_before = _checked_out(pg_pool)
     killed = _kill_idle_connections(pg_pool)
     db = database.get_master_db()
     try:
         assert _backend_pid(db) not in killed
     finally:
         db.close()
-    assert len(pg_pool._used) == used_before
+    _assert_none_left_out(pg_pool, out_before)
 
 
 def test_a_failed_borrow_gives_the_connection_back(pg_pool):
-    used_before = len(pg_pool._used)
+    out_before = _checked_out(pg_pool)
     for _ in range(3):
         with pytest.raises(ValueError):
             database.get_tenant_db("no such; schema")
-    assert len(pg_pool._used) == used_before
+    _assert_none_left_out(pg_pool, out_before)
 
 
 def test_the_owner_pool_skips_dead_connections_too(monkeypatch):
