@@ -24,10 +24,14 @@ for the security policy see [SECURITY.md](../../SECURITY.md).
    `_bare_login_company()` searches every active company for these credentials
    and switches the request to the one that matches. If the password matches in
    more than one, the page asks for the company. `/<company>/login` skips this.
-2. **Which account.** People sign in with their **email**. `_sign_in_name()`
-   maps it to an account: `admin_users` by email or email-username, then
-   employees by encrypted-email blind index. An employee ID or username still
-   works as typed, as a quiet fallback.
+2. **Which account.** People sign in with their **email or employee ID**
+   (the form says "Email or Employee ID"). `_sign_in_name()` maps it to an
+   account: `admin_users` by email or email-username, then employees by
+   encrypted-email blind index. A username works as typed. An employee ID is
+   matched ignoring case (`_stored_employee_id()`): IDs keep the case the
+   admin typed (the website's Add Employee doesn't uppercase them), the exact
+   ID wins, and two IDs that differ only in case need the exact spelling. The
+   app's `/api/signin` (`blueprints/core.py`) uses the same lookup.
 3. **Lockout.** 4 failures lock the identifier for 15 minutes
    (`_LOGIN_MAX_ATTEMPTS`, `utils/auth.py`).
 4. **CAPTCHA.** After 2 failures, Cloudflare Turnstile is required, but only

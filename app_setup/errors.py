@@ -8,6 +8,7 @@ before_request hooks in registration order (after_request in reverse).
 import datetime
 import hashlib
 import html as _html
+import os
 import threading
 import time
 import traceback as _traceback
@@ -15,19 +16,31 @@ import utils.waf as waf
 from database import DatabaseUnavailable
 from extensions import app, app_log, log_security_event
 from flask import flash, jsonify, make_response, redirect, request, session
-from utils.email_utils import get_admin_emails, get_email_config, send_email_async
+from utils.email_utils import env_email_config, get_email_config, send_email_async
 from utils.helpers import _error_page, _safe_referrer_redirect, wants_json_response
 from werkzeug.exceptions import HTTPException
 
 
 # ---------------- ERROR ALERTING (malfunction detection) ----------------
 # The catch-all exception handler below tells users "the team has been
-# notified" -- this is what actually makes that true. Emails admins on
-# unhandled errors, deduped by error signature so one hot failing endpoint
-# can't flood inboxes or the email_queue table.
+# notified" -- this is what actually makes that true. Emails the platform's
+# operators on unhandled errors, deduped by error signature so one hot failing
+# endpoint can't flood inboxes or the email_queue table.
 _error_alert_cache = {}
 _error_alert_lock = threading.Lock()
 _ERROR_ALERT_COOLDOWN = 900  # 15 min -- same error signature won't re-alert sooner
+
+
+def _error_alert_recipients():
+    """Who is emailed a traceback: ERROR_ALERT_EMAIL, else
+    SECURITY_ALERT_EMAIL (comma-separated); with neither set, nobody (the
+    error is still logged and counted in the SOC). Never a company's own
+    accounts: a traceback shows the platform's code, paths and queries, and
+    an error in one company's request used to go to every admin-panel login
+    of that company -- HR and managers included -- through that company's
+    own mail settings (security review 2026-12-15)."""
+    raw = os.environ.get("ERROR_ALERT_EMAIL", "").strip() or os.environ.get("SECURITY_ALERT_EMAIL", "")
+    return [a.strip() for a in raw.split(",") if "@" in a]
 
 
 def _alert_on_error(tb_text, context=""):
@@ -48,11 +61,12 @@ def _alert_on_error(tb_text, context=""):
             if len(_error_alert_cache) > 500:  # cap unbounded growth
                 _error_alert_cache.clear()
 
-        cfg = get_email_config()
-        if not cfg:
-            return
-        admins = get_admin_emails()
+        admins = _error_alert_recipients()
         if not admins:
+            return
+        # The server's own mail settings; a company's only when the server has none.
+        cfg = env_email_config() or get_email_config()
+        if not cfg:
             return
 
         body = (

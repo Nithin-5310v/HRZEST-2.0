@@ -80,12 +80,17 @@ def _signs_in_with_google(username):
 
 def after_change(username, old, new):
     """Audit row, SOC event (sensitive_admin_change, account_takeover_pattern) and
-    a notice to the address that was replaced. Neither address is logged."""
+    a notice to the address that was replaced. Neither address is logged. A
+    reset link already sent to the old address stops working: it was the
+    address the owner just moved away from."""
     from flask import request
     from extensions import log_security_event
     from utils.auth import _account_key
     from utils.email_utils import notify_email_changed
-    from utils.helpers import _audit
+    from utils.helpers import _audit, _db
+    with _db() as (cur, conn):
+        cur.execute("UPDATE admin_users SET reset_token=NULL, reset_token_expiry=NULL WHERE username=%s", (username,))
+        conn.commit()
     _audit("update_recovery_email", "admin_users", username, "recovery email changed")
     log_security_event("auth.recovery_email_changed", "Admin recovery email changed",
                        level="WARNING", identifier=username, account_key=_account_key(username))

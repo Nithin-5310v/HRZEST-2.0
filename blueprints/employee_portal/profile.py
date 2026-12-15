@@ -1,12 +1,13 @@
 # -*- coding: utf-8 -*-
 """employee_portal: self-service profile, bank details, experience, education, photo (web)"""
 from database import get_db_connection
+from extensions import log_security_event
 from flask import redirect, request
 from utils.auth import any_user_required
 from utils.face_utils import _face_recognition_available, detection_array, face_recognition
 from utils.helpers import (
     _audit, _validate_image_file, encrypt_contact, encrypt_pii, tpath,
-    self_service_emp_id, self_service_return_path,
+    own_record_denied, self_service_emp_id, self_service_return_path,
 )
 from utils.storage import save_image
 from utils.tenant_files import face_photo_path
@@ -191,6 +192,13 @@ def update_my_photo():
     emp_id = self_service_emp_id()
     if not emp_id:
         return redirect(tpath("/login"))
+    # An HR or manager login changes its own check-in reference photo through
+    # the Administrator, as on the admin-side photo routes: a role-holder
+    # swapping it could let someone else check in as them.
+    if own_record_denied(emp_id):
+        log_security_event("access.denied", "Role-holder tried to replace their own check-in photo",
+                           level="WARNING", identifier=emp_id)
+        return redirect(self_service_return_path("?photo_error=own_record#my-profile"))
     file = request.files.get("photo")
     ok, err = _validate_image_file(file, person_photo=True)
     if not ok:

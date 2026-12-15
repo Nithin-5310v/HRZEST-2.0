@@ -4,6 +4,7 @@ import calendar
 import datetime
 import os
 from database import get_db_connection
+from extensions import limiter
 from flask import jsonify, redirect, render_template, request, session
 from utils.attendance_utils import fetch_holidays_set, get_billable_past_days, infer_type_legacy, is_company_working_day
 from utils.auth import (
@@ -545,6 +546,8 @@ def employee_portal():
 
 @employee_portal_bp.route("/api/employee/change-password", methods=["POST"])
 @employee_api_required
+@limiter.limit("5 per minute")   # each try checks the current password: not a free
+@limiter.limit("20 per hour")    # guessing oracle for a stolen token (review 2026-12-15)
 def api_employee_change_password():
     from flask import g as _g
     from utils.auth import verify_and_update_password

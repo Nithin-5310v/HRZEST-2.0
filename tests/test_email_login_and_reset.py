@@ -61,7 +61,7 @@ class TestWebLoginByEmail:
 
     def test_wrong_password_for_an_email_is_refused(self, client, seed_employee, employee_email):
         resp = client.post("/login", data={"identifier": employee_email, "password": "Wrong-Pass-1"})
-        assert b"Check your email and password." in resp.data
+        assert b"Check your email or employee ID and password." in resp.data
 
     def test_landing_page_login_finds_the_company_from_the_email(
             self, client, seed_employee, employee_email, monkeypatch):
@@ -72,9 +72,9 @@ class TestWebLoginByEmail:
             assert sess.get("tenant_slug") == "att-test-suite"
             assert sess.get("employee_id") == seed_employee["employee_id"]
 
-    def test_the_form_asks_for_email(self, client):
+    def test_the_form_asks_for_email_or_employee_id(self, client):
         page = client.get("/login").data
-        assert b">Email</label>" in page and b"you@company.com" in page
+        assert b">Email or Employee ID</label>" in page and b"you@company.com" in page
         assert b"/forgot_password" in page
 
 

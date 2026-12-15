@@ -300,6 +300,9 @@ app.config["MANDATORY_PLATFORM_ADMIN_MFA"] = os.environ.get("MANDATORY_PLATFORM_
 # Email Settings step-up gate (utils/auth.py's require_email_2fa) -- same
 # secure-by-default posture as the three flags above.
 app.config["REQUIRE_EMAIL_2FA"] = os.environ.get("REQUIRE_EMAIL_2FA", "True").lower() in ("true", "1", "yes")
+# Payout Settings and approving a disbursement run (utils/auth.py's
+# require_payout_2fa): the same step-up, for the screens that move money.
+app.config["REQUIRE_PAYOUT_2FA"] = os.environ.get("REQUIRE_PAYOUT_2FA", "True").lower() in ("true", "1", "yes")
 
 
 @app.before_request

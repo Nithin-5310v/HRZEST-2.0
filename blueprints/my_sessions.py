@@ -41,8 +41,11 @@ def end_my_sessions():
         return jsonify({"ok": False, "msg": "That is this session: use Sign out to end it."}), 400
     if ref and not ended:
         return jsonify({"ok": False, "msg": "That session has already ended."}), 404
-    if ended:
+    # "Every one but this" includes the mobile app: its sign-ins aren't web
+    # sessions, so end_for() never sees them.
+    app_ended = session_registry.end_app_tokens(identifier) if all_others else 0
+    if ended or app_ended:
         log_security_event("session.ended_by_user", "The account holder ended their own session(s) from another one",
                            level="INFO", identifier=identifier, attempt_type=kind, count=ended,
-                           scope="all others" if all_others else "one")
-    return jsonify({"ok": True, "ended": ended})
+                           app_signins=app_ended, scope="all others" if all_others else "one")
+    return jsonify({"ok": True, "ended": ended + app_ended})

@@ -266,9 +266,13 @@
 
       <form action="{{ tpath('/login') }}" method="POST" autocomplete="on">
         <div class="field-group">
-          <label class="field-label" for="login_identifier">Email</label>
-          <input class="field-input" type="text" inputmode="email" id="login_identifier" name="identifier"
-                 placeholder="you@company.com"
+          {# Email or employee ID: a bare /login (the landing page's Log In)
+             finds the company from these details (auth.py's
+             _bare_login_company) and lands admins, HR, managers and
+             employees on their own dashboard. #}
+          <label class="field-label" for="login_identifier">Email or Employee ID</label>
+          <input class="field-input" type="text" id="login_identifier" name="identifier"
+                 placeholder="you@company.com or EMP001"
                  required autofocus autocomplete="username" autocapitalize="none" spellcheck="false" />
         </div>
 
@@ -276,10 +280,7 @@
           <label class="field-label" for="login_password">Password</label>
           <input class="field-input" type="password" id="login_password" name="password"
                  placeholder="Enter your password"
-                 autocomplete="current-password" />
-          <div class="field-hint" style="font-size:14px;color:#94a3b8;margin-top:4px;">
-            Admin accounts sign in with a one-time code emailed to them instead — leave this blank.
-          </div>
+                 required autocomplete="current-password" />
         </div>
 
         {% if show_captcha %}
@@ -298,7 +299,9 @@
       </div>
 
       <div class="hint">
-        <strong>Sign In Help</strong> — Sign in with your <strong>email address</strong> and password.
+        <strong>Sign In Help</strong> — Sign in with your <strong>email address</strong> or
+        <strong>employee ID</strong> and your password. You don't need your company's address:
+        you'll go straight to your own dashboard.
       </div>
       {% endif %}
     </div>
