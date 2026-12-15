@@ -133,10 +133,20 @@ def platform_admin_session_active():
     """Whether this browser holds a live platform-admin session (logged in
     and not idle past _IDLE_TIMEOUT_SEC) -- for pages outside /super_admin
     that offer a platform-admin-only option, like org.py's free company
-    registration. No side effects, unlike _platform_admin_required."""
+    registration. No side effects, unlike _platform_admin_required, but the
+    same checks: a session ended at logout or flagged by the SOC, or one
+    from before the operator's password reset or deletion, isn't live
+    (security review 2026-12-15 -- a copied cookie could still register
+    companies without paying after the operator signed out)."""
     if not session.get("platform_admin_logged_in"):
         return False
-    return (time.time() - session.get("platform_admin_last_activity", 0)) <= _IDLE_TIMEOUT_SEC
+    if (time.time() - session.get("platform_admin_last_activity", 0)) > _IDLE_TIMEOUT_SEC:
+        return False
+    from utils.session_risk import is_session_compromised
+    if is_session_compromised(session.get("_sid")):
+        return False
+    return _platform_admin_session_current(session.get("platform_admin_username"),
+                                           session.get("platform_admin_pwv"))
 
 
 def _tenant_schema_for_id(tenant_id):
