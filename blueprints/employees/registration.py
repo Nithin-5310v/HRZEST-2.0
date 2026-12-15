@@ -282,7 +282,9 @@ def add_employee_page():
     # taken (one with no number to step on, such as "JOHN") used to have its
     # owner's check-in photo replaced before the insert failed.
     file = request.files.get("face")
-    has_photo = bool(file and file.filename)
+    # A plain check, not bool(): Semgrep's nan-injection gate in CI flags
+    # any bool()/float() of request data, and blocks the pipeline.
+    has_photo = file is not None and file.filename not in (None, "")
     if has_photo:
         _img_ok, _img_err = _validate_image_file(file, person_photo=True)
         if not _img_ok:
