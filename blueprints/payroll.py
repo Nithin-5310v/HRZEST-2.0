@@ -398,10 +398,15 @@ def salary_report_export():
 
 @payroll_bp.route("/api/payroll/salary_report_export", methods=["GET"])
 @api_required
-@api_role_required("admin")
+@api_require_access("payroll", "view")   # as the website's salary_report_export
 @limiter.limit("10 per minute")
 def api_salary_report_export():
     import base64 as _base64
+    if _team_ids_for_token() is not None:
+        # The workbook covers the whole company; a team-scoped role sees
+        # only its own people in the app's report instead.
+        return jsonify({"ok": False, "msg": "Access denied: the salary export covers the whole company. "
+                        "Ask the company owner for it."}), 403
     year = int_param(request.args.get("year", company_today().year))
     month = int_param(request.args.get("month", company_today().month))
     buf, filename = _build_salary_report_workbook(year, month)
@@ -841,6 +846,42 @@ def api_payroll_status():
 
 # ---------------- TEST EMAIL ----------------
 
+def payslip_extras(emp_id, year, month):
+    """Incentive lines and approved overtime pay for one employee's month:
+    the parts of the payslip breakdown compute_salary_data_for_month()
+    doesn't itemise. Shared by the website (/my_payslip_summary) and the
+    app (/api/employee/salary), so both show the same figures."""
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    try:
+        try:
+            cursor.execute("""
+                SELECT ig.title, ei.amount, ei.notes
+                FROM employee_incentives ei
+                JOIN incentive_goals ig ON ei.goal_id = ig.id
+                WHERE ei.employee_id=%s AND ei.year=%s AND ei.month=%s
+            """, (emp_id, year, month))
+            incentive_details = [{"title": r[0], "amount": float(amount(r[1])), "notes": r[2] or ""}
+                                 for r in cursor.fetchall()]
+        except Exception:
+            db.rollback()
+            incentive_details = []
+        try:
+            cursor.execute(   # ot_pay is encrypted: summed here, not in SQL
+                "SELECT ot_pay FROM overtime_records WHERE employee_id=%s "
+                "AND EXTRACT(MONTH FROM date)=%s AND EXTRACT(YEAR FROM date)=%s AND status='Approved'",
+                (emp_id, month, year)
+            )
+            ot_pay = round(sum(float(amount(r[0])) for r in cursor.fetchall()), 2)
+        except Exception:
+            db.rollback()
+            ot_pay = 0.0
+    finally:
+        cursor.close()
+        db.close()
+    return incentive_details, ot_pay
+
+
 @payroll_bp.route("/my_payslip_summary/<int:year>/<int:month>")
 @any_user_required
 def my_payslip_summary(year, month):
@@ -848,32 +889,7 @@ def my_payslip_summary(year, month):
     emp_id = self_service_emp_id()
     if not emp_id:
         return jsonify({"ok": False, "msg": "Not logged in"}), 401
-    db = get_db_connection()
-    cursor = db.cursor(buffered=True)
-    try:
-        cursor.execute("""
-            SELECT ig.title, ei.amount, ei.notes
-            FROM employee_incentives ei
-            JOIN incentive_goals ig ON ei.goal_id = ig.id
-            WHERE ei.employee_id=%s AND ei.year=%s AND ei.month=%s
-        """, (emp_id, year, month))
-        incentive_details = [{"title": r[0], "amount": float(amount(r[1])), "notes": r[2] or ""}
-                             for r in cursor.fetchall()]
-    except Exception:
-        incentive_details = []
-
-    try:
-        cursor.execute(   # ot_pay is encrypted: summed here, not in SQL
-            "SELECT ot_pay FROM overtime_records WHERE employee_id=%s "
-            "AND EXTRACT(MONTH FROM date)=%s AND EXTRACT(YEAR FROM date)=%s AND status='Approved'",
-            (emp_id, month, year)
-        )
-        ot_pay = round(sum(float(amount(r[0])) for r in cursor.fetchall()), 2)
-    except Exception:
-        ot_pay = 0.0
-
-    cursor.close()
-    db.close()
+    incentive_details, ot_pay = payslip_extras(emp_id, year, month)
 
     # The one net-pay calculation, as paid (QA BUG-05). This used to pay
     # late days in full, fix half days at 50%, ignore holidays and leave,
@@ -1392,15 +1408,35 @@ def api_monthly_report():
                     "total_working": len([d for d in working_days if d <= today and d not in holidays])})
 
 
+def _team_ids_for_token():
+    """The employee_ids a team-scoped admin caller may see, or None for a
+    whole-company role (owner, or a role whose data scope is 'company')."""
+    from utils.helpers.scoping import team_scope_active
+    if not team_scope_active():
+        return None
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    try:
+        _hr, _hr_args = hr_scope_column()
+        cursor.execute(f"SELECT employee_id FROM employees WHERE 1=1 {_hr}", _hr_args)  # nosec B608
+        return [r[0] for r in cursor.fetchall()]
+    finally:
+        cursor.close()
+        db.close()
+
+
 @payroll_bp.route("/api/salary_report", methods=["GET"])
 @api_required
-@api_role_required("admin")
+# Roles & Access, as the website's Salary Report (require_access "payroll"):
+# HR and custom roles with Payroll access can open it in the app, a
+# team-scoped role for its own people only (like the HR dashboard's report).
+@api_require_access("payroll")
 @limiter.limit("10 per minute")
 def api_salary_report():
     year = int_param(request.args.get("year", company_today().year))
     month = int_param(request.args.get("month", company_today().month))
     # Same computation as the web salary report and disbursement (QA BUG-34).
-    salary_data = compute_salary_data_for_month(year, month)
+    salary_data = compute_salary_data_for_month(year, month, employee_ids=_team_ids_for_token())
     audit_read("view_salary_report", "payroll", f"{year}-{month:02d}", employees=len(salary_data), via="api")
     return jsonify({"ok": True, "salary_data": salary_data,
                     "month_name": datetime.date(year, month, 1).strftime("%B %Y"),
@@ -1409,10 +1445,12 @@ def api_salary_report():
 
 @payroll_bp.route("/api/send_salary_email", methods=["POST"])
 @api_required
-@api_role_required("admin")   # QA SEC-10
+@api_require_access("payroll", "edit")   # as the website's send_salary_email (QA SEC-10)
 def api_send_salary_email():
     data = request.get_json() or {}
     emp_id = data.get("emp_id")
+    if hr_scope_denied(emp_id):
+        return jsonify({"ok": False, "msg": "Access denied: that employee isn't in your team."}), 403
     year = int_param(data.get("year", company_today().year))
     month = int_param(data.get("month", company_today().month))
     config = get_email_config()

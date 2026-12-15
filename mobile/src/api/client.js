@@ -357,6 +357,12 @@ export const employeeLogout = (expoPushToken) => (expoPushToken
 
 export const fetchEmployeePortal = () => client.get('/api/employee/portal');
 
+// The website portal's own figures (blueprints/employee_portal/portal.py
+// api_employee_portal_summary): month stats + calendar, leave balances by
+// type, comp-off, overtime, incentives, documents, upcoming holidays.
+export const fetchEmployeePortalSummary = (year, month) =>
+  client.get('/api/employee/portal_summary', { params: year && month ? { year, month } : {} });
+
 // Single-use liveness challenge for a face check-in (server picks the action).
 export const getAttendanceChallenge = (employeeId) =>
   client.post('/api/attendance/challenge', { employee_id: employeeId });

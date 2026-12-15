@@ -172,23 +172,57 @@ class TestPayrollBulkRoutesAdminOnly:
 class TestApiRoleGapFix:
     """/api/employees, /api/employees/<id>, /api/salary_config,
     /api/salary_report previously accepted any valid admin Bearer token
-    regardless of role — api_role_required("admin") closes that gap."""
+    regardless of role. /api/employees now follows Roles & Access like the
+    website's Employees page: a role without Employees access gets 403, and a
+    team-scoped role (manager, HR) sees only its own team, never the whole
+    company's contact details."""
 
-    def test_manager_token_denied_bulk_employees_api(self, client, seed_admin, db_engine):
+    def test_manager_token_sees_only_its_team(self, client, seed_admin, seed_employee, db_engine):
         cur = db_engine.cursor()
         cur.execute("UPDATE admin_users SET role='manager' WHERE username=%s", (seed_admin["username"],))
         db_engine.commit()
-        cur.close()
-        resp = client.post("/api/login", json={
-            "username": seed_admin["username"], "password": seed_admin["password"],
-        })
-        token = resp.get_json()["token"]
-        resp = client.get("/api/employees", headers={"Authorization": f"Bearer {token}"})
-        assert resp.status_code == 403
+        try:
+            resp = client.post("/api/login", json={
+                "username": seed_admin["username"], "password": seed_admin["password"],
+            })
+            token = resp.get_json()["token"]
+            resp = client.get("/api/employees", headers={"Authorization": f"Bearer {token}"})
+            if resp.status_code == 200:
+                # Nobody reports to this account, so its team is empty.
+                ids = [e["employee_id"] for e in resp.get_json()["employees"]]
+                assert seed_employee["employee_id"] not in ids
+                assert resp.get_json()["total"] == len(ids)
+            else:
+                assert resp.status_code == 403   # this database's manager role has no Employees access
+        finally:
+            cur.execute("UPDATE admin_users SET role='admin' WHERE username=%s", (seed_admin["username"],))
+            db_engine.commit()
+            cur.close()
+
+    def test_role_without_employees_access_is_denied(self, client, seed_admin, db_engine):
         cur = db_engine.cursor()
-        cur.execute("UPDATE admin_users SET role='admin' WHERE username=%s", (seed_admin["username"],))
+        cur.execute("UPDATE admin_users SET role='manager' WHERE username=%s", (seed_admin["username"],))
+        cur.execute("SELECT access FROM role_permissions WHERE role_key='manager' AND module='employees'")
+        row = cur.fetchone()
+        cur.execute("INSERT INTO role_permissions (role_key, module, access) VALUES ('manager','employees','none') "
+                    "ON CONFLICT (role_key, module) DO UPDATE SET access='none'")
         db_engine.commit()
-        cur.close()
+        try:
+            resp = client.post("/api/login", json={
+                "username": seed_admin["username"], "password": seed_admin["password"],
+            })
+            token = resp.get_json()["token"]
+            resp = client.get("/api/employees", headers={"Authorization": f"Bearer {token}"})
+            assert resp.status_code == 403
+        finally:
+            if row:
+                cur.execute("UPDATE role_permissions SET access=%s WHERE role_key='manager' AND module='employees'",
+                            (row[0],))
+            else:
+                cur.execute("DELETE FROM role_permissions WHERE role_key='manager' AND module='employees'")
+            cur.execute("UPDATE admin_users SET role='admin' WHERE username=%s", (seed_admin["username"],))
+            db_engine.commit()
+            cur.close()
 
     def test_admin_token_allowed_bulk_employees_api(self, client, seed_admin):
         resp = client.post("/api/login", json={
