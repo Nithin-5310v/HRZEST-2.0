@@ -43,8 +43,11 @@ def api_employee_salary():
     # The one net-pay calculation, as paid (QA BUG-05). This endpoint used
     # to count future days as billable, pay late days in full and ignore
     # incentives and PF/PT/TDS. full_days no longer includes late days.
-    from blueprints.payroll import compute_salary_data_for_month
+    from blueprints.payroll import compute_salary_data_for_month, payslip_extras
     e = compute_salary_data_for_month(year, month, employee_ids=[emp_id])[0]
+    # The website's payslip breakdown (/my_payslip_summary) itemises these
+    # too; the app shows the same lines.
+    incentive_details, ot_pay = payslip_extras(emp_id, year, month)
     return jsonify({
         "ok": True,
         "month_name": datetime.date(year, month, 1).strftime("%B %Y"),
@@ -57,6 +60,13 @@ def api_employee_salary():
             "gross": e["gross"], "deduction": e["deduction"], "net": e["net"],
             "incentive": e["incentive"], "pf": e["pf"], "pt": e["pt"], "tds": e["tds"],
             "statutory": e["statutory"],
+            "full_earn": e.get("full_earn", 0.0), "late_earn": e.get("late_earn", 0.0),
+            "half_earn": e.get("half_earn", 0.0),
+            "late_ded": e.get("late_ded", 0.0), "late_pct": e.get("late_pct", ""),
+            "early_days": e.get("early_days", 0), "early_hours": e.get("early_hours", 0),
+            "early_ded": e.get("early_ded", 0.0), "hourly_rate": e.get("hourly_rate", 0.0),
+            "attendance_earned": e.get("attendance_earned", e["gross"]),
+            "incentive_details": incentive_details, "ot_pay": ot_pay,
         }
     })
 

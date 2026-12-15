@@ -37,7 +37,7 @@ from utils import account_email, employee_ids
 from extensions import app_log
 from utils.storage import save_upload
 from utils.tenant_files import face_photo_path
-from utils.auth import role_required, api_required, api_role_required, admin_required, require_access
+from utils.auth import role_required, api_required, api_require_access, api_role_required, admin_required, require_access
 from utils.helpers import (
     tpath, get_company_settings, company_today,
     TRIAL_EMPLOYEE_CAP, _tenant_is_trialing, invalidate_settings_cache,
@@ -641,7 +641,7 @@ def profile_update_organization():
 
 @company_profile_bp.route("/api/admin/organization", methods=["GET"])
 @api_required
-@api_role_required("admin")
+@api_require_access("organization")   # viewing, as the website's /profile page
 @data_cache("company_profile")
 def api_admin_organization():
     application = _load_own_tenant_application()

@@ -22,6 +22,11 @@ import { StyleSheet } from "react-native";
 import { fetchEmployeeSalary } from "../../api/client";
 import { useTheme } from "../../store/ThemeContext";
 
+// Money as the website shows it: rupees, Indian digit grouping, paise only
+// when there are any.
+export const inr = (v) => `₹${Number(v || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+const days = (n) => `${n ?? "--"} ${Number(n) === 1 ? "Day" : "Days"}`;
+
 export default function EarningsScreen() {
   const navigation = useNavigation();
   const { colors } = useTheme();
@@ -92,8 +97,8 @@ export default function EarningsScreen() {
               year={String(year)}
               total={earnings.net ?? earnings.gross ?? 0}
               grossPay={earnings.gross ?? 0}
-              incentives={earnings.incentives ?? 0}
-              overtime={earnings.overtime ?? 0}
+              incentives={Number(earnings.incentive ?? 0)}
+              overtime={Number(earnings.ot_pay ?? 0)}
             />
 
             <View style={styles.chipContainer}>
@@ -111,13 +116,48 @@ export default function EarningsScreen() {
             <Text style={styles.sectionTitle}>Monthly Breakdown</Text>
 
             <View style={styles.breakdownCard}>
-              <BreakdownRow icon="checkmark-circle-outline" label="Full Days" value={`${earnings.full_days ?? "--"} Days`} color={colors.successText} background={colors.greenBg} valueColor={colors.successText} />
-              <BreakdownRow icon="remove-circle-outline" label="Half Days" value={`${earnings.half_days ?? "--"} Days`} color={colors.warningText} background={colors.yellowBg} valueColor={colors.warningText} />
-              <BreakdownRow icon="alarm-outline" label="Late Days" value={`${earnings.late_days ?? "--"} Days`} color={colors.analytics} background={colors.yellowBg} valueColor={colors.analytics} />
-              <BreakdownRow icon="close-circle-outline" label="Absent" value={`${earnings.absent ?? "--"} Days`} color={colors.dangerText} background={colors.redBg} valueColor={colors.dangerText} />
-              <BreakdownRow icon="calendar-outline" label="Approved Leaves" value={`${earnings.leave_days ?? "--"} Days`} color={colors.purple} background={colors.purpleBg} valueColor={colors.purple} />
-              <BreakdownRow icon="cash-outline" label="Daily Rate" value={earnings.spd ? `₹${Number(earnings.spd).toLocaleString()}` : "--"} color={colors.primaryText} background={colors.primaryLight} valueColor={colors.primaryText} />
+              <BreakdownRow icon="checkmark-circle-outline" label="Full Days" value={earnings.full_earn != null ? `${days(earnings.full_days)} · ${inr(earnings.full_earn)}` : days(earnings.full_days)} color={colors.successText} background={colors.greenBg} valueColor={colors.successText} />
+              <BreakdownRow icon="alarm-outline" label="Late Days" value={earnings.late_earn != null ? `${days(earnings.late_days)} · ${inr(earnings.late_earn)}` : days(earnings.late_days)} color={colors.analytics} background={colors.yellowBg} valueColor={colors.analytics} />
+              <BreakdownRow icon="remove-circle-outline" label="Half Days" value={earnings.half_earn != null ? `${days(earnings.half_days)} · ${inr(earnings.half_earn)}` : days(earnings.half_days)} color={colors.warningText} background={colors.yellowBg} valueColor={colors.warningText} />
+              <BreakdownRow icon="close-circle-outline" label="Absent" value={days(earnings.absent)} color={colors.dangerText} background={colors.redBg} valueColor={colors.dangerText} />
+              <BreakdownRow icon="calendar-outline" label="Approved Leaves" value={days(earnings.leave_days)} color={colors.purple} background={colors.purpleBg} valueColor={colors.purple} />
+              <BreakdownRow icon="cash-outline" label="Daily Rate" value={earnings.spd ? inr(earnings.spd) : "--"} color={colors.primaryText} background={colors.primaryLight} valueColor={colors.primaryText} />
             </View>
+
+            {/* Same deduction lines as the website's payslip breakdown. */}
+            <Text style={styles.sectionTitle}>Deductions</Text>
+            <View style={styles.breakdownCard} testID="earnings-deductions">
+              <BreakdownRow icon="alarm-outline" label={earnings.late_pct ? `Late login (${earnings.late_pct})` : "Late login"} value={inr(earnings.late_ded)} color={colors.dangerText} background={colors.redBg} valueColor={colors.dangerText} />
+              <BreakdownRow icon="exit-outline" label={earnings.early_days ? `Early logout (${earnings.early_days} ${Number(earnings.early_days) === 1 ? "day" : "days"}, ${earnings.early_hours} h)` : "Early logout"} value={inr(earnings.early_ded)} color={colors.dangerText} background={colors.redBg} valueColor={colors.dangerText} />
+              <BreakdownRow icon="shield-checkmark-outline" label="Provident Fund (PF)" value={inr(earnings.pf)} color={colors.dangerText} background={colors.redBg} valueColor={colors.dangerText} />
+              <BreakdownRow icon="business-outline" label="Professional Tax (PT)" value={inr(earnings.pt)} color={colors.dangerText} background={colors.redBg} valueColor={colors.dangerText} />
+              <BreakdownRow icon="receipt-outline" label="Income Tax (TDS)" value={inr(earnings.tds)} color={colors.dangerText} background={colors.redBg} valueColor={colors.dangerText} />
+            </View>
+
+            {Array.isArray(earnings.incentive_details) && earnings.incentive_details.length > 0 ? (
+              <>
+                <Text style={styles.sectionTitle}>Incentives</Text>
+                <View style={styles.breakdownCard} testID="earnings-incentives">
+                  {earnings.incentive_details.map((inc, i) => (
+                    <BreakdownRow
+                      key={`${inc.title}-${i}`}
+                      icon="trophy-outline"
+                      label={inc.notes ? `${inc.title} (${inc.notes})` : inc.title}
+                      value={inr(inc.amount)}
+                      color={colors.successText}
+                      background={colors.greenBg}
+                      valueColor={colors.successText}
+                    />
+                  ))}
+                </View>
+              </>
+            ) : null}
+
+            {Number(earnings.ot_pay) > 0 ? (
+              <Text style={styles.note}>
+                Approved overtime pay ({inr(earnings.ot_pay)}) is listed for your records; it is not included in the net pay above.
+              </Text>
+            ) : null}
 
             <PayslipCard onViewPayslip={() => navigation.navigate("Payslips")} />
           </>
@@ -151,6 +191,14 @@ const makeStyles = (colors) => StyleSheet.create({
     flexDirection: "row",
     flexWrap: "wrap",
     marginBottom: 22,
+  },
+
+  note: {
+    fontSize: 12,
+    lineHeight: 18,
+    color: colors.textSecondary,
+    marginTop: -10,
+    marginBottom: 18,
   },
 
   sectionTitle: {

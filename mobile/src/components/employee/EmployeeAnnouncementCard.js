@@ -34,10 +34,16 @@ export default function EmployeeAnnouncementCard({
           </Text>
         </View>
       ) : (
-        announcements.map((item, index) => (
-
+        announcements.map((item, index) => {
+          // API fields: title, content, priority, created_at (portal.py).
+          const high = /^(high|urgent|critical)$/i.test(item.priority || "");
+          const when = item.created_at ? new Date(String(item.created_at).replace(" ", "T")) : null;
+          const dateText = when && !Number.isNaN(when.getTime())
+            ? when.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
+            : "";
+          return (
           <View
-            key={index}
+            key={item.id ?? index}
             style={styles.card}
           >
 
@@ -45,15 +51,15 @@ export default function EmployeeAnnouncementCard({
               style={[
                 styles.iconBox,
                 {
-                  backgroundColor:item.bg || colors.primaryLight,
+                  backgroundColor: item.bg || (high ? colors.redBg : colors.primaryLight),
                 },
               ]}
             >
 
               <Ionicons
-                name={item.icon}
+                name={item.icon || (high ? "alert-circle-outline" : "megaphone-outline")}
                 size={22}
-                color={item.color || colors.primaryText}
+                color={item.color || (high ? colors.dangerText : colors.primaryText)}
               />
 
             </View>
@@ -64,15 +70,29 @@ export default function EmployeeAnnouncementCard({
                 {item.title}
               </Text>
 
-              <Text style={styles.cardMessage}>
-                {item.message}
-              </Text>
+              {item.content || item.message ? (
+                <Text style={styles.cardMessage}>
+                  {item.content || item.message}
+                </Text>
+              ) : null}
+
+              {(item.priority || dateText) ? (
+                <Text style={[styles.cardMessage, { marginTop: 4, fontSize: 11 }]}>
+                  {[item.priority ? `${item.priority} priority` : "", dateText].filter(Boolean).join(" · ")}
+                </Text>
+              ) : null}
+
+              {item.attachment_name ? (
+                <Text style={[styles.cardMessage, { marginTop: 4, fontSize: 11 }]}>
+                  📎 {item.attachment_name}
+                </Text>
+              ) : null}
 
             </View>
 
           </View>
-
-        ))
+          );
+        })
       )}
 
     </View>

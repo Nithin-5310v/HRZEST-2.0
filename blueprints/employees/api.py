@@ -17,9 +17,13 @@ from utils.helpers import (
     audit_changes,
     add_employee_seat_cap_check,
     amount,
+    can_access,
     decrypt_pii,
     encrypt_contact,
+    hr_scope_column,
+    hr_scope_denied,
     int_param,
+    own_record_denied,
     validate_emp_id,
     validate_employee_email_domain,
 )
@@ -31,9 +35,17 @@ from . import employees_bp
 from .registration import _send_welcome_credentials_email
 
 
+def _token_role():
+    from utils.helpers import admin_actor
+    return admin_actor()[1]
+
+
 @employees_bp.route("/api/employees", methods=["GET"])
 @api_required
-@api_role_required("admin")
+# Roles & Access, as the website's Employees page (require_access
+# "employees"): HR and custom roles with Employees access get their list in
+# the app too, limited to their team like the website (hr_scope_column).
+@api_require_access("employees")
 @limiter.limit("10 per minute")
 @data_cache("employees")
 def api_employees():
@@ -44,8 +56,11 @@ def api_employees():
     offset = (page - 1) * per_page
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
-    cursor.execute("SELECT COUNT(*) FROM employees")
+    _scope, _scope_args = hr_scope_column(alias="e")
+    cursor.execute(f"SELECT COUNT(*) FROM employees e WHERE 1=1 {_scope}", _scope_args)  # nosec B608 -- fixed fragment
     total = cursor.fetchone()[0]
+    # Daily pay only for roles that may see payroll.
+    show_pay = can_access("payroll", "view", role=_token_role())
     # role and date_of_joining too: the app's edit form starts from this
     # list, and api_edit_employee() saves both as sent -- without them here
     # an edit made in the app blanked the employee's role and joining date.
@@ -54,9 +69,10 @@ def api_employees():
                e.role, e.department, e.phone, e.date_of_joining, e.face_image IS NOT NULL
         FROM employees e
         LEFT JOIN salary_config s ON e.employee_id = s.employee_id
+        WHERE 1=1 {_scope}
         ORDER BY e.name
         LIMIT %s OFFSET %s
-    """, (per_page, offset))
+    """.format(_scope=_scope), _scope_args + (per_page, offset))  # nosec B608 -- fixed fragment
     rows = cursor.fetchall()
     cursor.close()
     db.close()
@@ -64,7 +80,7 @@ def api_employees():
                     "employees": [
                         # email and phone are stored encrypted (encrypt_contact).
                         {"employee_id": r[0], "name": r[1], "email": decrypt_pii(r[2]) or "",
-                         "salary_per_day": float(amount(r[3])),
+                         "salary_per_day": float(amount(r[3])) if show_pay else None,
                          "role": r[4] or "", "department": r[5] or "", "phone": decrypt_pii(r[6]) or "",
                          "date_of_joining": r[7].isoformat() if r[7] else "", "has_photo": bool(r[8])}
                         for r in rows
@@ -207,8 +223,10 @@ def api_employee_detail(emp_id):
 
 @employees_bp.route("/api/employees/<emp_id>", methods=["PUT"])
 @api_required
-@api_role_required("admin")
+@api_require_access("employees", "edit")   # as the website's edit_employee
 def api_edit_employee(emp_id):
+    if hr_scope_denied(emp_id):
+        return jsonify({"ok": False, "msg": "Access denied: that employee isn't in your team."}), 403
     data = request.get_json() or {}
     name = data.get("name", "").strip()
     email = data.get("email", "").strip() or None
@@ -239,9 +257,11 @@ def api_edit_employee(emp_id):
 
 @employees_bp.route("/api/employees/<emp_id>/photo", methods=["POST"])
 @api_required
-@api_role_required("admin")
+@api_require_access("employees", "edit")   # as the website's update_employee_photo
 @limiter.limit("20 per minute")
 def api_update_employee_photo(emp_id):
+    if hr_scope_denied(emp_id) or own_record_denied(emp_id):
+        return jsonify({"ok": False, "msg": "Access denied: you can't change this employee's photo."}), 403
     """The app's Staff screen setting an employee's face photo. It used to
     post to /api/employee/photo, which changes the photo of the token's OWN
     employee record and ignores which employee was meant: for an owner admin
@@ -278,8 +298,10 @@ def api_update_employee_photo(emp_id):
 
 @employees_bp.route("/api/employees/<emp_id>", methods=["DELETE"])
 @api_required
-@api_role_required("admin")
+@api_require_access("employees", "edit")   # as the website's delete_employee
 def api_delete_employee(emp_id):
+    if hr_scope_denied(emp_id):
+        return jsonify({"ok": False, "msg": "Access denied: that employee isn't in your team."}), 403
     """Bearer-token twin of delete_employee() above -- same
     transaction-wrapped multi-table delete (all-or-nothing, and files are
     only removed AFTER the DB transaction actually commits, not before)

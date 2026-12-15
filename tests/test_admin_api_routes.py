@@ -184,8 +184,32 @@ class TestBroadcastApi:
         body = {"title": "Route hello", "message": "Hi"}
         assert client.post(self.URL, json=body).status_code == 401
         assert client.post(self.URL, json=body, headers=_bearer(db_engine, "TST001", "employee")).status_code == 401
-        assert client.post(self.URL, json=body, headers=hr_headers).status_code == 403
         assert self._announcement(db_engine, "Route hello") == []
+
+    def test_follows_roles_and_access_like_the_website(self, client, db_engine, seed_employee, hr_headers,
+                                                       team_scoped_hr):
+        # Posting needs Announcements at "edit" in Roles & Access, as on the
+        # website's Announcements page; HR used to get 403 here regardless.
+        cur = db_engine.cursor()
+        cur.execute("SELECT access FROM role_permissions WHERE role_key='hr' AND module='announcements'")
+        row = cur.fetchone()
+        try:
+            cur.execute("INSERT INTO role_permissions (role_key, module, access) VALUES ('hr','announcements','view') "
+                        "ON CONFLICT (role_key, module) DO UPDATE SET access='view'")
+            body = {"title": "Route hello view", "message": "Hi"}
+            assert client.post(self.URL, json=body, headers=hr_headers).status_code == 403
+            # Private to someone outside HR's team: refused even with edit access.
+            cur.execute("UPDATE role_permissions SET access='edit' WHERE role_key='hr' AND module='announcements'")
+            body = {"title": "Route hello private", "message": "Hi", "audience": seed_employee["employee_id"]}
+            assert client.post(self.URL, json=body, headers=hr_headers).status_code == 403
+            assert self._announcement(db_engine, "Route hello private") == []
+        finally:
+            if row:
+                cur.execute("UPDATE role_permissions SET access=%s WHERE role_key='hr' AND module='announcements'",
+                            (row[0],))
+            else:
+                cur.execute("DELETE FROM role_permissions WHERE role_key='hr' AND module='announcements'")
+            cur.close()
 
     def test_everyone_gets_a_public_announcement(self, client, db_engine, admin_headers, seed_employee,
                                                  seed_assigned_employee):

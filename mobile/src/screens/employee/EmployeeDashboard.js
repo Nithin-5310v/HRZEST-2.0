@@ -14,8 +14,7 @@ import { useFocusEffect } from "@react-navigation/native";
 import {
   fetchEmployeePortal,
   getPhotoUrl,
-  fetchEmployeeAttendance,
-  fetchEmployeeLeaves,
+  fetchEmployeePortalSummary,
 } from "../../api/client";
 import { getPendingPunches } from "../../utils/offlineQueue";
 import { sendPendingPunches, describeSync } from "../../utils/useOfflineSync";
@@ -37,6 +36,7 @@ import EmployeeRecentAttendance from "../../components/employee/EmployeeRecentAt
 import EmployeeAnnouncementCard from "../../components/employee/EmployeeAnnouncementCard";
 import EmployeeUpcomingEvents from "../../components/employee/EmployeeUpcomingEvents";
 import AiHelpdeskModal from "../../components/common/AiHelpdeskModal";
+import { holidayEvents } from "../../utils/portalSummary";
 
 export default function EmployeeDashboard({ navigation }) {
 
@@ -47,6 +47,7 @@ export default function EmployeeDashboard({ navigation }) {
   const [loading, setLoading]         = useState(true);
   const [refreshing, setRefreshing]   = useState(false);
   const [data, setData]               = useState(null);
+  const [summary, setSummary]         = useState(null);
   const [metrics, setMetrics]         = useState({ hours: "0h 00m", attendance: "0%", leaveBalance: "0", attendanceGrade: "N/A" });
   const [showScanner, setShowScanner] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
@@ -67,36 +68,30 @@ export default function EmployeeDashboard({ navigation }) {
         }
       }
 
-      const now = new Date();
-      const [attRes, leaveRes] = await Promise.all([
-        fetchEmployeeAttendance(now.getFullYear(), now.getMonth() + 1),
-        fetchEmployeeLeaves()
-      ]);
-
-      let calculatedAttendance = "0%";
-      // This is a grade derived purely from attendance percentage, not a
-      // real performance review score (no employee-facing performance API
-      // exists on the backend -- see PerformanceScreen.js). Labeled
-      // "Attendance Grade" on the dashboard to avoid implying otherwise.
-      let attendanceGrade = "A";
-      if (attRes?.data?.ok) {
-        const summary = attRes.data.summary || {};
-        const records = attRes.data.records || [];
-        const presentCount = summary.present || summary.full_days || records.length;
-        const workingDays = 26;
-        const pct = Math.min(100, Math.round((presentCount / workingDays) * 100));
-        calculatedAttendance = `${pct}%`;
-        if (pct >= 95) attendanceGrade = "A+";
-        else if (pct >= 85) attendanceGrade = "A";
-        else if (pct >= 75) attendanceGrade = "B";
-        else attendanceGrade = "C";
-      }
-
-      let calculatedLeave = "0";
-      if (leaveRes?.data?.ok && leaveRes?.data?.summary) {
-        const approved = leaveRes.data.summary.approved || 0;
-        const standardQuota = 20;
-        calculatedLeave = Math.max(0, standardQuota - approved).toString().padStart(2, '0');
+      // The website's own month figures and leave balance (same function
+      // the web portal renders from), instead of guessing a 26-day month
+      // and a 20-day leave quota here.
+      let calculatedAttendance = "--";
+      let attendanceGrade = "N/A";
+      let calculatedLeave = "--";
+      try {
+        const sumRes = await fetchEmployeePortalSummary();
+        if (sumRes?.data?.ok) {
+          setSummary(sumRes.data);
+          const pct = Number(sumRes.data.month?.attendance_pct);
+          if (Number.isFinite(pct)) {
+            calculatedAttendance = `${pct}%`;
+            // A label for the attendance percentage, not a review score.
+            if (pct >= 95) attendanceGrade = "A+";
+            else if (pct >= 85) attendanceGrade = "A";
+            else if (pct >= 75) attendanceGrade = "B";
+            else attendanceGrade = "C";
+          }
+          const bal = Number(sumRes.data.leave?.balance);
+          if (Number.isFinite(bal)) calculatedLeave = String(bal % 1 ? bal.toFixed(1) : bal).padStart(2, "0");
+        }
+      } catch (_) {
+        // Older server without /api/employee/portal_summary: show "--".
       }
 
       let calculatedHours = "0h 00m";
@@ -287,9 +282,9 @@ export default function EmployeeDashboard({ navigation }) {
           />
         )}
 
-        <EmployeeAnnouncementCard announcements={data?.announcements || []} />
+        <EmployeeAnnouncementCard announcements={summary?.announcements || data?.announcements || []} />
 
-        <EmployeeUpcomingEvents events={data?.upcoming_events || []} navigation={navigation} />
+        <EmployeeUpcomingEvents events={holidayEvents(summary?.upcoming_holidays)} navigation={navigation} />
 
         <View style={styles.bottomSpacing} />
 

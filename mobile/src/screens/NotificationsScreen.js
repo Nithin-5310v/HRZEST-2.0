@@ -26,8 +26,12 @@ import {
   fetchEmployeeNotifications,
   markNotificationsRead,
   markEmployeeNotificationsRead,
+  clearNotifications,
+  clearEmployeeNotifications,
   broadcastNotification,
 } from "../api/client";
+import { canAccess } from "../utils/access";
+import { errorMessage } from "../api/errors";
 import { notificationFilters } from "../data/notificationsData";
 import { reportError } from "../utils/crashReporting";
 
@@ -36,11 +40,9 @@ export default function NotificationsScreen() {
   const styles = React.useMemo(() => makeStyles(colors), [colors]);
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
-  // Broadcast is admin-only on web too (role_required("admin") on
-  // /announcements) -- isAdmin above is really "admin-panel session"
-  // (true for HR accounts too, since both share role:'admin' for
-  // top-level app routing), so this needs the separate adminRole field.
-  const canBroadcast = user?.adminRole === "admin";
+  // Broadcast follows Roles & Access (announcements, edit) like the website;
+  // until the levels arrive from /api/admin/me only the owner admin sees it.
+  const canBroadcast = canAccess(user, "announcements", "edit", user?.adminRole === "admin");
 
   const [notificationsList, setNotificationsList] = useState([]);
   const [selectedFilter, setSelectedFilter] = useState("All");
@@ -93,6 +95,30 @@ export default function NotificationsScreen() {
       prev.map((item) => ({ ...item, unread: false }))
     );
     Alert.alert("Success", "All notifications marked as read.");
+  };
+
+  // "Clear all", as on the website's bell: removes every notification in
+  // this feed (the shared admin/HR feed, or this employee's own).
+  const doClearAll = async () => {
+    try {
+      await (isAdmin ? clearNotifications() : clearEmployeeNotifications());
+      setNotificationsList([]);
+    } catch (e) {
+      Alert.alert("Clear failed", errorMessage(e, "Server error: couldn't clear notifications. Try again."));
+    }
+  };
+
+  const handleClearAll = () => {
+    Alert.alert(
+      "Clear all notifications?",
+      isAdmin
+        ? "This removes every notification on the admin bell, for all admin and HR sign-ins."
+        : "This removes all your notifications.",
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Clear all", style: "destructive", onPress: doClearAll },
+      ],
+    );
   };
 
   const handleSendBroadcast = async () => {
@@ -170,6 +196,14 @@ export default function NotificationsScreen() {
             <TouchableOpacity accessibilityRole="button" style={styles.markReadBtn} onPress={handleMarkAllRead}>
               <Ionicons name="checkmark-done" size={16} color={colors.infoText} style={{ marginRight: 4 }} />
               <Text style={styles.markReadText}>Mark all as read</Text>
+            </TouchableOpacity>
+          )}
+
+          {notificationsList.length > 0 && (
+            <TouchableOpacity accessibilityRole="button" testID="notifications-clear-all"
+              style={styles.markReadBtn} onPress={handleClearAll}>
+              <Ionicons name="trash-outline" size={16} color={colors.dangerText} style={{ marginRight: 4 }} />
+              <Text style={[styles.markReadText, { color: colors.dangerText }]}>Clear all</Text>
             </TouchableOpacity>
           )}
 

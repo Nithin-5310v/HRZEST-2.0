@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   View,
   Text,
@@ -26,11 +26,15 @@ import RecentActivityList from "../../components/admin/RecentActivityList";
 import RegistrationChecklistCard from "../../components/admin/RegistrationChecklistCard";
 import AiChatModal from "../../components/AiChatModal";
 
-import { fetchDashboard } from "../../api/client";
+import { fetchDashboard, searchAdmin } from "../../api/client";
+import { matchPages, searchTarget } from "../../navigation/adminMenu";
 import { useAuth } from "../../store/AuthContext";
 import { useTheme } from "../../store/ThemeContext";
 import useLiveRefresh, { formatUpdated } from "../../utils/useLiveRefresh";
 import { reportError } from "../../utils/crashReporting";
+
+const SEARCH_ICONS = { page: "open-outline", employee: "person-outline", ticket: "help-buoy-outline",
+  leave: "calendar-outline" };
 
 export default function AdminDashboard({ navigation }) {
   const { user, updateUser } = useAuth();
@@ -45,6 +49,39 @@ export default function AdminDashboard({ navigation }) {
   const [verification, setVerification] = useState(null);
 
   const [refreshing, setRefreshing] = useState(false);
+  const [searchResults, setSearchResults] = useState([]);
+
+  // The search box, as on the website: matching pages straight away, then
+  // employees, tickets and leave requests from the server (what this role
+  // may see), a moment after typing stops.
+  useEffect(() => {
+    const q = search.trim();
+    if (q.length < 2) {
+      setSearchResults([]);
+      return undefined;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await searchAdmin(q);
+        if (!cancelled) setSearchResults(Array.isArray(res?.data?.results) ? res.data.results : []);
+      } catch (_) {
+        if (!cancelled) setSearchResults([]);
+      }
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [search]);
+  const pageMatches = matchPages(search, user);
+  const shownResults = [...pageMatches, ...searchResults];
+  const openResult = (result) => {
+    const target = searchTarget(result);
+    if (!target) return;
+    setSearch("");
+    navigation.navigate(target.route, target.params);
+  };
 
   const loadDashboard = async () => {
     let ok = false;
@@ -77,12 +114,17 @@ export default function AdminDashboard({ navigation }) {
   const presentEmps = dashboardData?.present ?? dashboardData?.present_count ?? 0;
   const absentEmps = dashboardData?.absent ?? dashboardData?.absent_count ?? 0;
   const lateEmps = dashboardData?.late ?? dashboardData?.late_count ?? 0;
-  const leaveEmps = dashboardData?.onLeave ?? dashboardData?.leave_count ?? 0;
+  const leaveEmps = dashboardData?.on_leave ?? 0;
   const pendingLeaves = dashboardData?.pending_leaves ?? 0;
-  const pendingPayroll = dashboardData?.pending_payroll ?? 0;
+  // null = this role has no Overtime access (the card stays hidden).
+  const pendingOt = dashboardData?.pending_ot;
+  const pendingResignations = dashboardData?.pending_resignations ?? 0;
+  const pendingTickets = dashboardData?.pending_tickets ?? 0;
+  const activities = (dashboardData?.recent_activities || []).map((a) => ({
+    ...a, icon: "time-outline", color: colors.primaryText, bg: colors.blueBg,
+  }));
 
   const attendancePct = totalEmps > 0 ? Math.round((presentEmps / totalEmps) * 100) + "%" : "0%";
-  const payrollFormatted = dashboardData?.total_payroll ? "₹" + (dashboardData.total_payroll / 100000).toFixed(1) + "L" : "₹0";
 
   return (
     <LinearGradient colors={[colors.screenGradient[0], colors.screenGradient[1]]} style={styles.container}>
@@ -106,7 +148,8 @@ export default function AdminDashboard({ navigation }) {
             present={presentEmps}
             totalEmployees={totalEmps}
             attendance={attendancePct}
-            payroll={payrollFormatted}
+            extraValue={String(lateEmps)}
+            extraLabel="Late"
             profileImage={user?.logo || dashboardData?.company_logo}
             verification={verification}
           />
@@ -120,6 +163,23 @@ export default function AdminDashboard({ navigation }) {
             onFilterPress={() => navigation.navigate("Employees")}
             onClear={() => setSearch("")}
           />
+          {search.trim().length >= 2 ? (
+            <View style={styles.searchResults} testID="dashboard-search-results">
+              {shownResults.length === 0 ? (
+                <Text style={styles.searchEmpty}>No matches for "{search.trim()}"</Text>
+              ) : shownResults.map((r) => (
+                <TouchableOpacity key={`${r.type}-${r.id}`} accessibilityRole="button" style={styles.searchRow}
+                  onPress={() => openResult(r)}>
+                  <Ionicons name={SEARCH_ICONS[r.type] || "search"} size={18} color={colors.primaryText} />
+                  <View style={{ flex: 1, marginLeft: 10 }}>
+                    <Text style={styles.searchLabel} numberOfLines={1}>{r.label}</Text>
+                    {r.sub ? <Text style={styles.searchSub} numberOfLines={1}>{r.sub}</Text> : null}
+                  </View>
+                  <Ionicons name="chevron-forward" size={16} color={colors.textLight} />
+                </TouchableOpacity>
+              ))}
+            </View>
+          ) : null}
 
           <View style={styles.sectionSpacing} />
 
@@ -144,16 +204,40 @@ export default function AdminDashboard({ navigation }) {
             onPress={() => navigation.navigate("LeaveRequests")}
           />
 
-          {/* Pending Payroll Approval Card */}
-          <PendingApprovalCard
-            title="Payroll Approval"
-            pending={pendingPayroll}
-            subtitle={pendingPayroll > 0 ? "Waiting for verification" : "All payroll clear"}
-            icon="wallet-outline"
-            color={colors.purple}
-            background={colors.purpleBg}
-            onPress={() => navigation.navigate("Payroll")}
-          />
+          {/* The website dashboard's other pending figures */}
+          {pendingOt != null ? (
+            <PendingApprovalCard
+              title="Overtime Requests"
+              pending={pendingOt}
+              subtitle={pendingOt > 0 ? "Waiting for a decision" : "No pending overtime"}
+              icon="timer-outline"
+              color={colors.purple}
+              background={colors.purpleBg}
+              onPress={() => navigation.navigate("CompOff")}
+            />
+          ) : null}
+          {pendingResignations > 0 ? (
+            <PendingApprovalCard
+              title="Resignations"
+              pending={pendingResignations}
+              subtitle="Waiting for a decision"
+              icon="exit-outline"
+              color={colors.dangerText}
+              background={colors.redBg}
+              onPress={() => navigation.navigate("Resignations")}
+            />
+          ) : null}
+          {pendingTickets > 0 ? (
+            <PendingApprovalCard
+              title="Open Tickets"
+              pending={pendingTickets}
+              subtitle="Open or in progress"
+              icon="help-buoy-outline"
+              color={colors.infoText}
+              background={colors.blueBg}
+              onPress={() => navigation.navigate("Tickets")}
+            />
+          ) : null}
 
           <AnalyticsOverviewCard navigation={navigation} />
 
@@ -164,6 +248,7 @@ export default function AdminDashboard({ navigation }) {
           />
 
           <RecentActivityList
+            activities={activities.slice(0, 3)}
             onViewAll={() => setActivityModalVisible(true)}
           />
 
@@ -313,6 +398,14 @@ export default function AdminDashboard({ navigation }) {
 
 
 const makeStyles = (colors) => StyleSheet.create({
+  searchResults: {
+    backgroundColor: colors.card, borderRadius: 14, borderWidth: 1, borderColor: colors.border,
+    marginTop: 8, paddingVertical: 4,
+  },
+  searchRow: { flexDirection: "row", alignItems: "center", paddingHorizontal: 14, paddingVertical: 10 },
+  searchLabel: { fontSize: 14, fontWeight: "700", color: colors.text },
+  searchSub: { fontSize: 12, color: colors.textSecondary, marginTop: 1 },
+  searchEmpty: { fontSize: 13, color: colors.textSecondary, padding: 14 },
   updatedText: { fontSize: 11, color: colors.textLight, textAlign: "right", marginTop: 4, marginBottom: 2 },
   container: {
     flex: 1,

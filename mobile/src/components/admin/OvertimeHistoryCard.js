@@ -94,6 +94,23 @@ export default function OvertimeHistoryCard({
 
       </View>
 
+      {/* The employee's own request: window and reason, as on the website. */}
+      {item.self_requested || item.reason ? (
+        <View style={styles.reasonCard}>
+
+          <Text style={styles.reasonTitle}>
+            {item.start && item.end ? `Requested ${item.start} - ${item.end}` : "Employee's request"}
+          </Text>
+
+          {!!item.reason && (
+            <Text style={styles.reason} numberOfLines={2}>
+              {item.reason}
+            </Text>
+          )}
+
+        </View>
+      ) : null}
+
       {/* Notes -- only present once approved/rejected with a note attached */}
 
       {!!item.notes && (

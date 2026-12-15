@@ -6,7 +6,7 @@ import re
 import utils.config as cfg
 from database import get_db_connection
 from flask import g, jsonify, render_template, request, session
-from utils.auth import admin_required, require_access, role_required
+from utils.auth import admin_required, api_required, require_access, role_required
 from utils.helpers import (
     co_scope_column,
     describe_audit_detail,
@@ -18,6 +18,7 @@ from utils.helpers import (
     hr_scope_column,
     hr_scope_subquery,
 )
+from utils.helpers.scoping import admin_actor
 from utils.payment_history import get_payment_history, get_plan_details
 from utils.data_cache import data_cache
 from . import admin_views_bp
@@ -208,11 +209,30 @@ def api_admin_search():
     Analytics, ...) are matched client-side -- no DB query needed for those.
     Each kind is searched only for a role with that module (Settings ->
     Roles & Access), and a team-scoped role only finds its own team."""
-    q = (request.args.get("q") or "").strip()
+    return jsonify({"ok": True, "results": omnisearch(request.args.get("q"), session.get("admin_role") or "admin",
+                                                      session.get("active_company_id"))})
+
+
+@admin_views_bp.route("/api/app/search")
+@api_required
+@data_cache("admin_views")
+def api_app_search():
+    """The app dashboard's search box: the website's omnisearch for an app
+    (Bearer) sign-in, with that sign-in's own role and team scope."""
+    _me, role = admin_actor()
+    if not role:
+        return jsonify({"ok": False, "msg": "Access denied: sign in as an admin."}), 403
+    return jsonify({"ok": True, "results": omnisearch(request.args.get("q"), role, None)})
+
+
+def omnisearch(q, role, active_cid):
+    """Employees, tickets and leave requests matching q (2+ characters), each
+    kind only for a role with that module, a team-scoped role only finding
+    its own team. Shared by the website's search bar and the app's."""
+    q = (q or "").strip()
     if len(q) < 2:
-        return jsonify({"ok": True, "results": []})
+        return []
     like = f"%{q}%"
-    active_cid = session.get("active_company_id")
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
     results = []
@@ -229,10 +249,10 @@ def api_admin_search():
         (like, like, like, like, contact_lookup_keys("email", q), contact_lookup_keys("phone", q))
         + _co_args + _team_args
     )
-    for eid, name, _email, role in (cursor.fetchall() if can_access("employees") else []):
+    for eid, name, _email, emp_role in (cursor.fetchall() if can_access("employees", role=role) else []):
         results.append({
-            "type": "employee", "icon": "user",
-            "label": name, "sub": eid + (f" · {role}" if role else ""),
+            "type": "employee", "icon": "user", "id": eid,
+            "label": name, "sub": eid + (f" · {emp_role}" if emp_role else ""),
             "url": f"/employees?hl={eid}",
         })
 
@@ -245,9 +265,9 @@ def api_admin_search():
         f"ORDER BY t.created_at DESC LIMIT 6",
         (like, like, like) + _tk_args + _tk_team_args
     )
-    for _tid, subject, status, emp_name in (cursor.fetchall() if can_access("tickets") else []):
+    for tid, subject, status, emp_name in (cursor.fetchall() if can_access("tickets", role=role) else []):
         results.append({
-            "type": "ticket", "icon": "ticket",
+            "type": "ticket", "icon": "ticket", "id": tid,
             "label": subject, "sub": f"{emp_name} · {status}",
             "url": "/tickets",
         })
@@ -261,16 +281,16 @@ def api_admin_search():
         f"ORDER BY lr.created_at DESC LIMIT 6",
         (like, like) + _lv_args + _lv_team_args
     )
-    for _lid, leave_date, status, emp_name in (cursor.fetchall() if can_access("leaves") else []):
+    for lid, leave_date, status, emp_name in (cursor.fetchall() if can_access("leaves", role=role) else []):
         results.append({
-            "type": "leave", "icon": "calendar-event",
+            "type": "leave", "icon": "calendar-event", "id": lid,
             "label": f"{emp_name} -- {leave_date}", "sub": status,
             "url": "/leave_holidays",
         })
 
     cursor.close()
     db.close()
-    return jsonify({"ok": True, "results": results})
+    return results
 
 
 _PIN_PATH_RE = re.compile(r"/[A-Za-z0-9_/-]{0,80}")
