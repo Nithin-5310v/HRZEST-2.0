@@ -8,6 +8,7 @@ its visible address (CONTACT_EMAIL, else contact@hrzest.com; security@ on
 the security policy page) and sends to CONTACT_MAILTO, else
 noreply@hrzest.com (utils/email_utils.public_contact_mailto). SUPPORT_EMAIL,
 which may be a team member's own mailbox, is never a link target.
+security.txt's Contact is that same address (owner's choice, 14 Dec 2026).
 """
 import re
 
@@ -67,6 +68,10 @@ def test_thank_you_email_link():
     assert 'href="mailto:noreply@hrzest.com"' in body and ">contact@hrzest.com</a>" in body
 
 
-def test_security_txt_keeps_its_own_contact(client):
-    # RFC 9116 file: one machine-read address, no shown/target split.
-    assert "Contact: mailto:security@hrzest.com" in client.get("/.well-known/security.txt").get_data(as_text=True)
+def test_security_txt_contact_is_the_link_target(client, monkeypatch):
+    # RFC 9116 file: one machine-read address, no shown/target split, so it
+    # is the address mail goes to -- never security@hrzest.com.
+    body = client.get("/.well-known/security.txt").get_data(as_text=True)
+    assert "Contact: mailto:noreply@hrzest.com\n" in body and "security@" not in body
+    monkeypatch.setenv("CONTACT_MAILTO", "inbox@example.test")
+    assert "Contact: mailto:inbox@example.test\n" in client.get("/.well-known/security.txt").get_data(as_text=True)

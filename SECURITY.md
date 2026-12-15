@@ -2,8 +2,8 @@
 
 ## Reporting a vulnerability
 
-Please email **security@hrzest.com**. Don't open a public GitHub issue for a
-security problem.
+Please email **[security@hrzest.com](mailto:noreply@hrzest.com)**. Don't open
+a public GitHub issue for a security problem.
 
 Include:
 
@@ -41,4 +41,6 @@ in production plus the current mobile app release.
 The same policy is published at <https://hrzest.com/security-policy>, with
 machine-readable contact details at
 <https://hrzest.com/.well-known/security.txt>. Keep the three in step: the
-contact address lives in `blueprints/security_txt.py`.
+address shown lives in `blueprints/security_txt.py`, and reports are delivered
+to `CONTACT_MAILTO` (default noreply@hrzest.com), the address every email link
+on the website writes to.

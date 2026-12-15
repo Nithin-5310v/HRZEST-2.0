@@ -62,7 +62,7 @@ Either SMTP or Microsoft Graph. **Production uses Microsoft Graph.**
 | `EMAIL_CONSOLE` | Print emails to the console instead of sending (development) |
 | `SUPPORT_EMAIL` | Inbox the website's forms send enquiries to (default `noreply@hrzest.com`); never shown on a page |
 | `CONTACT_EMAIL` | Address the public pages show (default `contact@hrzest.com`) |
-| `CONTACT_MAILTO` | Where those pages' "email us" links actually send mail (default `noreply@hrzest.com`); the shown address stays `CONTACT_EMAIL` |
+| `CONTACT_MAILTO` | Where those pages' "email us" links actually send mail (default `noreply@hrzest.com`); the shown address stays `CONTACT_EMAIL`. Also the `Contact:` of `/.well-known/security.txt` |
 
 A company can also save its own SMTP settings in the app (Settings → Email),
 which override `.env` for that company.

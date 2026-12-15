@@ -72,7 +72,7 @@ code="$(curl -sS -m 20 -o /dev/null -w '%{http_code}' "$BASE/.well-known/securit
 ct="$(headers "$BASE/.well-known/security.txt" | hval content-type)"
 case "$ct" in "text/plain; charset=utf-8") pass "security.txt Content-Type: $ct" ;; *) fail "security.txt Content-Type '$ct'" ;; esac
 body="$(curl -sS -m 20 "$BASE/.well-known/security.txt")"
-for field in "Contact: mailto:security@hrzest.com" "Expires: " "Canonical: https://hrzest.com/.well-known/security.txt" "Policy: https://hrzest.com/security-policy"; do
+for field in "Contact: mailto:noreply@hrzest.com" "Expires: " "Canonical: https://hrzest.com/.well-known/security.txt" "Policy: https://hrzest.com/security-policy"; do
   printf '%s' "$body" | grep -qF "$field" && pass "security.txt has '$field'" || fail "security.txt lacks '$field'"
 done
 r="$(curl -sS -m 20 -o /dev/null -w '%{http_code} %{redirect_url}' "$BASE/security.txt")"
