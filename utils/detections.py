@@ -669,6 +669,23 @@ def run_detections(emit=None):
     report.scopes += 1
     findings.extend(_guard("public", _public))
 
+    def _siem():
+        """The SIEM collectors' events (att_master.siem_events) get the same
+        engine: correlation over the rest of the estate (utils/
+        siem_correlations.py). Its findings emit and open cases exactly like
+        the platform's own."""
+        from utils.siem_correlations import run_siem_rules
+        db = get_db_connection()
+        cur = db.cursor()
+        try:
+            with _time_limited(cur):
+                return run_siem_rules(cur, emit, report)
+        finally:
+            cur.close()
+            db.close()
+
+    findings.extend(_guard("siem", _siem))
+
     def _schemas():
         mdb = get_master_db()
         mcur = mdb.cursor()

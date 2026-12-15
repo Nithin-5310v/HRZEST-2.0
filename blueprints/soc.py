@@ -289,7 +289,7 @@ _ASSET_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file
 _PUBLIC_ASSETS = frozenset({"login.css", "soc-login.js"})
 _PRIVATE_ASSETS = frozenset({"soc.css", "soc-core.js", "soc-views.js", "soc-analysis.js", "soc-banreview.js",
                              "soc-traffic.js", "soc-health.js",
-                             "soc-firewall.js", "soc-watchlist.js", "soc-suppressions.js", "soc-response.js",
+                             "soc-firewall.js", "soc-siem.js", "soc-watchlist.js", "soc-suppressions.js", "soc-response.js",
                              "soc-certin.js", "soc-passkeys.js"})
 
 
@@ -411,6 +411,51 @@ def api_events_csv():
 @soc_required("viewer")
 def api_detections():
     return _ok(**soc_queries.detections(request.args.get("hours")))
+
+
+# ── SIEM collector events (utils/siem_ingest.py) ────────────────────────
+@soc_bp.route("/socperson/api/siem")
+@soc_required("viewer")
+def api_siem_counts():
+    """Per-kind/severity totals, top rules and collector heartbeats."""
+    from utils import siem_ingest
+    return _ok(**siem_ingest.counts(request.args.get("hours")))
+
+
+@soc_bp.route("/socperson/api/siem/events")
+@soc_required("viewer")
+def api_siem_events():
+    """Normalized collector events, filtered. `q` is a free-text hunt over
+    the message text."""
+    from utils import siem_ingest
+    return _ok(events=siem_ingest.events(
+        hours=request.args.get("hours"), kind=request.args.get("kind"),
+        category=request.args.get("category"), severity=request.args.get("severity"),
+        ip=request.args.get("ip"), account=request.args.get("account"),
+        collector=request.args.get("collector"), query=request.args.get("q"),
+        before_id=request.args.get("cursor"), limit=request.args.get("limit", 200)))
+
+
+@soc_bp.route("/socperson/api/siem/events.csv")
+@soc_required("analyst")
+@limiter.limit("10 per hour")
+def api_siem_events_csv():
+    """CSV export of the current SIEM event filter (up to 5000 rows)."""
+    from utils import siem_ingest
+    rows = siem_ingest.events(
+        hours=request.args.get("hours"), kind=request.args.get("kind"),
+        category=request.args.get("category"), severity=request.args.get("severity"),
+        ip=request.args.get("ip"), account=request.args.get("account"),
+        collector=request.args.get("collector"), query=request.args.get("q"), limit=5000)
+    cols = ["id", "occurred_at", "kind", "category", "severity", "src_ip", "account", "hostname",
+            "process", "message", "rule", "collector"]
+    csv_text = to_csv(cols, [[r.get(c) for c in cols] for r in rows])
+    soc_auth.audit(_actor(), "export_siem_events", detail=f"{len(rows)} rows", ip=_ip())
+    resp = make_response(csv_text)
+    resp.headers["Content-Type"] = "text/csv; charset=utf-8"
+    resp.headers["Content-Disposition"] = "attachment; filename=siem-events-%s.csv" % \
+        datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M")
+    return resp
 
 
 @soc_bp.route("/socperson/api/response-times")

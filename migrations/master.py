@@ -824,6 +824,24 @@ def _init_master_soc_tables():
         app_log.warning("init_master_db SOC tables failed: %s", _e, exc_info=True)
     _init_master_rls()
     _init_master_telemetry_tables()
+    _init_master_siem_tables()
+
+
+def _init_master_siem_tables():
+    """SIEM ingest tables (migrations/siem_tables.py), in their own try block
+    like the SOC tables above: a failure here must not roll back registry
+    setup, and the app must still boot without the SIEM collector channel."""
+    from migrations.siem_tables import STATEMENTS as SIEM_STATEMENTS
+    try:
+        db = get_master_db()
+        cur = db.cursor()
+        for stmt in SIEM_STATEMENTS:
+            cur.execute(stmt)
+        db.commit()
+        cur.close()
+        db.close()
+    except Exception as _e:
+        app_log.warning("init_master_db SIEM tables failed: %s", _e, exc_info=True)
 
 
 def _init_master_rls():
