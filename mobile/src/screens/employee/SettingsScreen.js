@@ -120,7 +120,7 @@ export default function SettingsScreen({ navigation }) {
           <Ionicons
             name={icon}
             size={22}
-            color={danger ? colors.danger : colors.primary}
+            color={danger ? colors.dangerText : colors.primaryText}
           />
         </View>
 
@@ -128,7 +128,7 @@ export default function SettingsScreen({ navigation }) {
           <Text
             style={[
               styles.title,
-              danger && { color: colors.danger },
+              danger && { color: colors.dangerText },
             ]}
           >
             {title}
@@ -303,7 +303,7 @@ export default function SettingsScreen({ navigation }) {
             <Ionicons
               name="chevron-forward"
               size={20}
-              color={colors.danger}
+              color={colors.dangerText}
             />
           }
         />
@@ -344,7 +344,7 @@ const makeStyles = (colors) => StyleSheet.create({
     justifyContent: "space-between",
     alignItems: "center",
 
-    shadowColor: "#101828",
+    shadowColor: colors.shadow,
     shadowOpacity: 0.04,
     shadowRadius: 8,
     shadowOffset: {

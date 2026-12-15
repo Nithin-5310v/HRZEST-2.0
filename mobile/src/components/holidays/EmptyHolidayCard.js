@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -6,17 +6,21 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
+import { useTheme } from "../../store/ThemeContext";
+
 export default function EmptyHolidayCard({
   title = "No Holidays Found",
   subtitle = "There are no holidays available for the selected month.",
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.container}>
       <View style={styles.iconContainer}>
         <Ionicons
           name="calendar-clear-outline"
           size={58}
-          color="#2563EB"
+          color={colors.primaryText}
         />
       </View>
 
@@ -32,7 +36,7 @@ export default function EmptyHolidayCard({
         <Ionicons
           name="information-circle-outline"
           size={18}
-          color="#2563EB"
+          color={colors.primaryText}
         />
 
         <Text style={styles.tipText}>
@@ -44,11 +48,11 @@ export default function EmptyHolidayCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     marginTop: 28,
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 22,
 
@@ -58,7 +62,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
 
     borderWidth: 1,
-    borderColor: "#E6E9EF",
+    borderColor: colors.border,
 
     shadowColor: "#101828",
     shadowOpacity: 0.05,
@@ -77,7 +81,7 @@ const styles = StyleSheet.create({
 
     borderRadius: 46,
 
-    backgroundColor: "#EEF4FF",
+    backgroundColor: colors.primaryLight,
 
     justifyContent: "center",
     alignItems: "center",
@@ -90,7 +94,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#101828",
+    color: colors.text,
   },
 
   subtitle: {
@@ -98,7 +102,7 @@ const styles = StyleSheet.create({
 
     textAlign: "center",
 
-    color: "#475467",
+    color: colors.textSecondary,
 
     fontSize: 15,
 
@@ -112,7 +116,7 @@ const styles = StyleSheet.create({
 
     width: "100%",
 
-    backgroundColor: "#EEF4FF",
+    backgroundColor: colors.primaryLight,
 
     borderRadius: 16,
 
@@ -128,7 +132,7 @@ const styles = StyleSheet.create({
 
     marginLeft: 10,
 
-    color: "#475467",
+    color: colors.textSecondary,
 
     fontSize: 14,
 

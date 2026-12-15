@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -7,11 +7,15 @@ import {
 
 import { Ionicons } from "@expo/vector-icons";
 
+import { useTheme } from "../../store/ThemeContext";
+
 export default function TicketHeaderCard({
   totalTickets = 12,
   openTickets = 3,
   resolvedTickets = 9,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.container}>
       {/* Left */}
@@ -21,7 +25,7 @@ export default function TicketHeaderCard({
           <Ionicons
             name="ticket"
             size={34}
-            color="#2563EB"
+            color={colors.primaryText}
           />
         </View>
 
@@ -64,7 +68,7 @@ export default function TicketHeaderCard({
             style={[
               styles.statNumber,
               {
-                color: "#EA580C",
+                color: colors.warningText,
               },
             ]}
           >
@@ -81,7 +85,7 @@ export default function TicketHeaderCard({
             style={[
               styles.statNumber,
               {
-                color: "#16A34A",
+                color: colors.successText,
               },
             ]}
           >
@@ -97,9 +101,9 @@ export default function TicketHeaderCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 24,
 
@@ -108,7 +112,7 @@ const styles = StyleSheet.create({
     marginBottom: 22,
 
     borderWidth: 1,
-    borderColor: "#E6E9EF",
+    borderColor: colors.border,
 
     shadowColor: "#101828",
     shadowOpacity: 0.05,
@@ -132,7 +136,7 @@ const styles = StyleSheet.create({
 
     borderRadius: 35,
 
-    backgroundColor: "#EEF4FF",
+    backgroundColor: colors.primaryLight,
 
     justifyContent: "center",
     alignItems: "center",
@@ -146,7 +150,7 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 22,
     fontWeight: "800",
-    color: "#101828",
+    color: colors.text,
   },
 
   subtitle: {
@@ -154,7 +158,7 @@ const styles = StyleSheet.create({
 
     fontSize: 14,
 
-    color: "#475467",
+    color: colors.textSecondary,
 
     lineHeight: 21,
   },
@@ -162,7 +166,7 @@ const styles = StyleSheet.create({
   divider: {
     height: 1,
 
-    backgroundColor: "#EEF1F5",
+    backgroundColor: colors.divider,
 
     marginVertical: 22,
   },
@@ -175,7 +179,7 @@ const styles = StyleSheet.create({
   statCard: {
     flex: 1,
 
-    backgroundColor: "#F4F6F9",
+    backgroundColor: colors.surfaceAlt,
 
     borderRadius: 18,
 
@@ -193,7 +197,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#2563EB",
+    color: colors.primaryText,
   },
 
   statLabel: {
@@ -203,6 +207,6 @@ const styles = StyleSheet.create({
 
     fontWeight: "700",
 
-    color: "#475467",
+    color: colors.textSecondary,
   },
 });

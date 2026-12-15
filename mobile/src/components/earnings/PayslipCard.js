@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useMemo } from "react";
 import {
   View,
  Text,
@@ -8,9 +8,13 @@ import {
 import { Picker } from "@react-native-picker/picker";
 import { Ionicons } from "@expo/vector-icons";
 
+import { useTheme } from "../../store/ThemeContext";
+
 export default function PayslipCard({
   onViewPayslip = () => {},
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const [month, setMonth] = useState("June");
   const [year, setYear] = useState("2026");
 
@@ -42,7 +46,7 @@ export default function PayslipCard({
         <Ionicons
           name="document-text-outline"
           size={22}
-          color="#2563EB"
+          color={colors.primaryText}
         />
 
         <Text style={styles.headerTitle}>
@@ -65,6 +69,8 @@ export default function PayslipCard({
           onValueChange={(value) =>
             setMonth(value)
           }
+          style={styles.picker}
+          dropdownIconColor={colors.textLight}
         >
           {months.map((item) => (
             <Picker.Item
@@ -86,6 +92,8 @@ export default function PayslipCard({
           onValueChange={(value) =>
             setYear(value)
           }
+          style={styles.picker}
+          dropdownIconColor={colors.textLight}
         >
           {years.map((item) => (
             <Picker.Item
@@ -107,7 +115,7 @@ export default function PayslipCard({
         <Ionicons
           name="eye-outline"
           size={20}
-          color="#FFFFFF"
+          color={colors.onPrimary}
         />
 
         <Text style={styles.buttonText}>
@@ -118,11 +126,11 @@ export default function PayslipCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     marginTop: 22,
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 22,
 
@@ -130,9 +138,9 @@ const styles = StyleSheet.create({
 
     borderWidth: 1,
 
-    borderColor: "#E6E9EF",
+    borderColor: colors.border,
 
-    shadowColor: "#101828",
+    shadowColor: colors.shadow,
     shadowOpacity: 0.04,
     shadowRadius: 10,
     shadowOffset: {
@@ -156,14 +164,14 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#101828",
+    color: colors.text,
   },
 
   subtitle: {
     marginTop: 6,
     marginBottom: 20,
 
-    color: "#475467",
+    color: colors.textSecondary,
 
     fontSize: 14,
 
@@ -177,13 +185,13 @@ const styles = StyleSheet.create({
 
     fontWeight: "700",
 
-    color: "#344054",
+    color: colors.textSecondary,
   },
 
   pickerContainer: {
     borderWidth: 1,
 
-    borderColor: "#E4E7EC",
+    borderColor: colors.borderStrong,
 
     borderRadius: 14,
 
@@ -191,7 +199,11 @@ const styles = StyleSheet.create({
 
     overflow: "hidden",
 
-    backgroundColor: "#F4F6F9",
+    backgroundColor: colors.inputBg,
+  },
+
+  picker: {
+    color: colors.text,
   },
 
   button: {
@@ -199,7 +211,7 @@ const styles = StyleSheet.create({
 
     borderRadius: 16,
 
-    backgroundColor: "#2563EB",
+    backgroundColor: colors.primary,
 
     flexDirection: "row",
 
@@ -209,7 +221,7 @@ const styles = StyleSheet.create({
 
     marginTop: 8,
 
-    shadowColor: "#2563EB",
+    shadowColor: colors.primary,
     shadowOpacity: 0.25,
     shadowRadius: 10,
     shadowOffset: {
@@ -223,7 +235,7 @@ const styles = StyleSheet.create({
   buttonText: {
     marginLeft: 10,
 
-    color: "#FFFFFF",
+    color: colors.onPrimary,
 
     fontWeight: "700",
 

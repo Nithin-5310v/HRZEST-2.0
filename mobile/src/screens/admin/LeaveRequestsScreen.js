@@ -141,6 +141,7 @@ export default function LeaveRequestsScreen({ navigation }) {
               refreshing={refreshing}
               onRefresh={onRefresh}
               colors={[colors.primary]}
+              tintColor={colors.primaryText}
             />
           }
         >
@@ -150,7 +151,7 @@ export default function LeaveRequestsScreen({ navigation }) {
               <Text style={styles.statNumber}>{pendingCount}</Text>
               <Text style={styles.statLabel}>Pending</Text>
             </View>
-            <View style={[styles.statCard, { borderLeftColor: "#10B981" }]}>
+            <View style={[styles.statCard, { borderLeftColor: colors.success }]}>
               <Text style={styles.statNumber}>{approvedCount}</Text>
               <Text style={styles.statLabel}>Approved</Text>
             </View>
@@ -186,7 +187,7 @@ export default function LeaveRequestsScreen({ navigation }) {
           </View>
 
           {loading ? (
-            <ActivityIndicator size="large" color="#2563EB" style={{ marginTop: 30 }} />
+            <ActivityIndicator size="large" color={colors.primaryText} style={{ marginTop: 30 }} />
           ) : (
             filteredRequests.map((item) => (
               <View key={item.id} style={styles.requestCard}>
@@ -227,7 +228,7 @@ export default function LeaveRequestsScreen({ navigation }) {
 
                 <View style={styles.detailsBox}>
                   <View style={styles.detailRow}>
-                    <Ionicons name="calendar-outline" size={16} color="#475467" />
+                    <Ionicons name="calendar-outline" size={16} color={colors.textSecondary} />
                     <Text style={styles.detailText}>
                       {item.start_date === item.end_date || !item.end_date || item.end_date === "N/A"
                         ? `Leave Date: ${item.leave_date}`
@@ -236,7 +237,7 @@ export default function LeaveRequestsScreen({ navigation }) {
                   </View>
                   {item.reason && (
                     <View style={[styles.detailRow, { marginTop: 6 }]}>
-                      <Ionicons name="chatbox-ellipses-outline" size={16} color="#475467" />
+                      <Ionicons name="chatbox-ellipses-outline" size={16} color={colors.textSecondary} />
                       <Text style={styles.detailText}>"{item.reason}"</Text>
                     </View>
                   )}
@@ -248,7 +249,7 @@ export default function LeaveRequestsScreen({ navigation }) {
                       style={styles.rejectBtn}
                       onPress={() => handleAction(item.id, "Rejected")}
                     >
-                      <Ionicons name="close-circle-outline" size={18} color={colors.danger} />
+                      <Ionicons name="close-circle-outline" size={18} color={colors.dangerText} />
                       <Text style={styles.rejectBtnText}>Reject</Text>
                     </TouchableOpacity>
 
@@ -256,7 +257,7 @@ export default function LeaveRequestsScreen({ navigation }) {
                       style={styles.approveBtn}
                       onPress={() => handleAction(item.id, "Approved")}
                     >
-                      <Ionicons name="checkmark-circle-outline" size={18} color="#FFFFFF" />
+                      <Ionicons name="checkmark-circle-outline" size={18} color={colors.onPrimary} />
                       <Text style={styles.approveBtnText}>Approve</Text>
                     </TouchableOpacity>
                   </View>
@@ -309,12 +310,12 @@ const makeStyles = (colors) => StyleSheet.create({
     alignItems: "center",
   },
   statNumber: { fontSize: 18, fontWeight: "800", color: colors.text },
-  statLabel: { fontSize: 11, color: "#475467", fontWeight: "600", marginTop: 2 },
+  statLabel: { fontSize: 11, color: colors.textSecondary, fontWeight: "600", marginTop: 2 },
   tabsRow: { flexDirection: "row", backgroundColor: colors.border, borderRadius: 14, padding: 4, marginVertical: 12 },
   tab: { flex: 1, paddingVertical: 8, alignItems: "center", borderRadius: 10 },
   tabActive: { backgroundColor: colors.card, elevation: 2 },
-  tabText: { fontSize: 12, fontWeight: "600", color: "#475467" },
-  tabTextActive: { color: "#2563EB", fontWeight: "800" },
+  tabText: { fontSize: 12, fontWeight: "600", color: colors.textSecondary },
+  tabTextActive: { color: colors.primaryText, fontWeight: "800" },
   requestCard: {
     backgroundColor: colors.card,
     borderRadius: 20,
@@ -326,23 +327,23 @@ const makeStyles = (colors) => StyleSheet.create({
   },
   cardHeader: { flexDirection: "row", alignItems: "center" },
   avatar: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.primaryLight, justifyContent: "center", alignItems: "center" },
-  avatarText: { fontSize: 15, fontWeight: "800", color: "#2563EB" },
+  avatarText: { fontSize: 15, fontWeight: "800", color: colors.primaryText },
   empName: { fontSize: 13, fontWeight: "700", color: colors.text },
-  leaveType: { fontSize: 12, color: "#2563EB", fontWeight: "600", marginTop: 2 },
+  leaveType: { fontSize: 12, color: colors.primaryText, fontWeight: "600", marginTop: 2 },
   statusPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12 },
-  pillApproved: { backgroundColor: "#DCFCE7" },
-  pillRejected: { backgroundColor: "#FEE2E2" },
-  pillPending: { backgroundColor: "#FEF3C7" },
+  pillApproved: { backgroundColor: colors.greenBg },
+  pillRejected: { backgroundColor: colors.redBg },
+  pillPending: { backgroundColor: colors.yellowBg },
   statusText: { fontSize: 11, fontWeight: "700" },
-  textApproved: { color: "#166534" },
-  textRejected: { color: "#991B1B" },
-  textPending: { color: "#B45309" },
+  textApproved: { color: colors.successText },
+  textRejected: { color: colors.dangerText },
+  textPending: { color: colors.warningText },
   detailsBox: { backgroundColor: colors.background, borderRadius: 12, padding: 12, marginTop: 12 },
   detailRow: { flexDirection: "row", alignItems: "center" },
-  detailText: { fontSize: 13, color: "#344054", marginLeft: 8, flex: 1 },
+  detailText: { fontSize: 13, color: colors.textSecondary, marginLeft: 8, flex: 1 },
   actionsRow: { flexDirection: "row", justifyContent: "space-between", marginTop: 14 },
-  rejectBtn: { flex: 1, flexDirection: "row", justifyContent: "center", alignItems: "center", backgroundColor: "#FFF5F5", borderWidth: 1, borderColor: "#FEE2E2", paddingVertical: 10, borderRadius: 14, marginRight: 8 },
-  rejectBtnText: { color: colors.danger, fontWeight: "700", marginLeft: 6 },
-  approveBtn: { flex: 1, flexDirection: "row", justifyContent: "center", alignItems: "center", backgroundColor: "#10B981", paddingVertical: 10, borderRadius: 14 },
-  approveBtnText: { color: "#FFFFFF", fontWeight: "700", marginLeft: 6 },
+  rejectBtn: { flex: 1, flexDirection: "row", justifyContent: "center", alignItems: "center", backgroundColor: colors.redBg, borderWidth: 1, borderColor: colors.redBg, paddingVertical: 10, borderRadius: 14, marginRight: 8 },
+  rejectBtnText: { color: colors.dangerText, fontWeight: "700", marginLeft: 6 },
+  approveBtn: { flex: 1, flexDirection: "row", justifyContent: "center", alignItems: "center", backgroundColor: colors.success, paddingVertical: 10, borderRadius: 14 },
+  approveBtnText: { color: colors.onPrimary, fontWeight: "700", marginLeft: 6 },
 });

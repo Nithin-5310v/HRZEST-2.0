@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -8,40 +8,40 @@ import {
 
 import { Ionicons } from "@expo/vector-icons";
 
-import THEME from "../../constants/theme";
+import { useTheme } from "../../store/ThemeContext";
 
 // The company's latest announcements (blueprints/core.py's /api/dashboard),
 // newest first; the card shows the top three and View All opens the rest.
 const SHOWN = 3;
 
-function getIcon(type) {
+function getIcon(type, colors) {
   switch (type) {
     case "holiday":
       return {
         icon: "airplane",
-        color: "#2563EB",
-        bg: "#DBEAFE",
+        color: colors.primaryText,
+        bg: colors.primaryLight,
       };
 
     case "meeting":
       return {
         icon: "people",
-        color: "#16A34A",
-        bg: "#DCFCE7",
+        color: colors.successText,
+        bg: colors.greenBg,
       };
 
     case "payroll":
       return {
         icon: "wallet",
-        color: "#7C3AED",
-        bg: "#EDE9FE",
+        color: colors.purple,
+        bg: colors.purpleBg,
       };
 
     default:
       return {
         icon: "notifications",
-        color: "#F59E0B",
-        bg: "#FEF3C7",
+        color: colors.warningText,
+        bg: colors.yellowBg,
       };
   }
 }
@@ -53,6 +53,8 @@ export default function AnnouncementCard({
   onViewAll = () => {},
 
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
 
   return (
 
@@ -85,7 +87,7 @@ export default function AnnouncementCard({
 
       {announcements.slice(0, SHOWN).map((item) => {
 
-        const config = getIcon(item.type);
+        const config = getIcon(item.type, colors);
 
         return (
 
@@ -143,7 +145,7 @@ export default function AnnouncementCard({
 
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
 
   container: {
 
@@ -169,13 +171,13 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#101828",
+    color: colors.text,
 
   },
 
   viewAll: {
 
-    color: THEME.colors.primary,
+    color: colors.primaryText,
 
     fontWeight: "700",
 
@@ -189,7 +191,7 @@ const styles = StyleSheet.create({
 
     alignItems: "center",
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 22,
 
@@ -199,7 +201,7 @@ const styles = StyleSheet.create({
 
     borderWidth: 1,
 
-    borderColor: "#E6E9EF",
+    borderColor: colors.border,
 
     shadowColor: "#000",
 
@@ -247,7 +249,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "700",
 
-    color: "#101828",
+    color: colors.text,
 
   },
 
@@ -257,7 +259,7 @@ const styles = StyleSheet.create({
 
     fontSize: 13,
 
-    color: "#475467",
+    color: colors.textSecondary,
 
     lineHeight: 18,
 
@@ -269,7 +271,7 @@ const styles = StyleSheet.create({
 
     fontSize: 12,
 
-    color: "#667085",
+    color: colors.textLight,
 
     fontWeight: "600",
 

@@ -223,13 +223,13 @@ export default function AttendanceScreen({ navigation }) {
             onPress={() => navigation.navigate("AdminTabs", { screen: "MarkAttendance" })}
           >
             <View style={styles.markBannerLeft}>
-              <Ionicons name="create-outline" size={24} color="#FFFFFF" />
+              <Ionicons name="create-outline" size={24} color={colors.onPrimary} />
               <View style={{ marginLeft: 12 }}>
                 <Text style={styles.markBannerTitle}>Mark or Update Attendance</Text>
                 <Text style={styles.markBannerSub}>Add or correct any employee's day</Text>
               </View>
             </View>
-            <Ionicons name="chevron-forward" size={20} color="#FFFFFF" />
+            <Ionicons name="chevron-forward" size={20} color={colors.onPrimary} />
           </TouchableOpacity>
 
           {/* Today's check-ins and check-outs, with times */}
@@ -242,9 +242,9 @@ export default function AttendanceScreen({ navigation }) {
               activeOpacity={0.8}
               onPress={() => setMonthModalVisible(true)}
             >
-              <Ionicons name="calendar-outline" size={16} color={colors.primary} />
+              <Ionicons name="calendar-outline" size={16} color={colors.primaryText} />
               <Text style={styles.selectorPillText}>{selectedMonth}</Text>
-              <Ionicons name="chevron-down" size={14} color="#475467" />
+              <Ionicons name="chevron-down" size={14} color={colors.textSecondary} />
             </TouchableOpacity>
 
             <TouchableOpacity accessibilityRole="button"
@@ -252,9 +252,9 @@ export default function AttendanceScreen({ navigation }) {
               activeOpacity={0.8}
               onPress={() => setYearModalVisible(true)}
             >
-              <Ionicons name="time-outline" size={16} color={colors.primary} />
+              <Ionicons name="time-outline" size={16} color={colors.primaryText} />
               <Text style={styles.selectorPillText}>{selectedYear}</Text>
-              <Ionicons name="chevron-down" size={14} color="#475467" />
+              <Ionicons name="chevron-down" size={14} color={colors.textSecondary} />
             </TouchableOpacity>
           </View>
 
@@ -294,25 +294,25 @@ export default function AttendanceScreen({ navigation }) {
           {/* Summary Grid */}
           <View style={styles.summaryGrid}>
             <View style={styles.summaryCard}>
-              <Ionicons name="people" size={24} color={colors.primary} />
+              <Ionicons name="people" size={24} color={colors.primaryText} />
               <Text style={styles.summaryValue}>{summary.employees}</Text>
               <Text style={styles.summaryLabel}>Total Staff</Text>
             </View>
 
             <View style={styles.summaryCard}>
-              <Ionicons name="calendar" size={24} color="#16A34A" />
+              <Ionicons name="calendar" size={24} color={colors.successText} />
               <Text style={styles.summaryValue}>{summary.workingDays}</Text>
               <Text style={styles.summaryLabel}>Working Days</Text>
             </View>
 
             <View style={styles.summaryCard}>
-              <Ionicons name="checkmark-circle" size={24} color={colors.warning} />
+              <Ionicons name="checkmark-circle" size={24} color={colors.warningText} />
               <Text style={styles.summaryValue}>{summary.attendance}%</Text>
               <Text style={styles.summaryLabel}>Avg Attendance</Text>
             </View>
 
             <View style={styles.summaryCard}>
-              <Ionicons name="gift" size={24} color={colors.danger} />
+              <Ionicons name="gift" size={24} color={colors.dangerText} />
               <Text style={styles.summaryValue}>{summary.holidays}</Text>
               <Text style={styles.summaryLabel}>Holidays</Text>
             </View>
@@ -371,7 +371,7 @@ export default function AttendanceScreen({ navigation }) {
                       {item}
                     </Text>
                     {selectedMonth === item && (
-                      <Ionicons name="checkmark-circle" size={18} color={colors.primary} />
+                      <Ionicons name="checkmark-circle" size={18} color={colors.primaryText} />
                     )}
                   </TouchableOpacity>
                 )}
@@ -418,7 +418,7 @@ export default function AttendanceScreen({ navigation }) {
                       {item}
                     </Text>
                     {selectedYear === item && (
-                      <Ionicons name="checkmark-circle" size={18} color={colors.primary} />
+                      <Ionicons name="checkmark-circle" size={18} color={colors.primaryText} />
                     )}
                   </TouchableOpacity>
                 )}
@@ -450,7 +450,7 @@ export default function AttendanceScreen({ navigation }) {
 }
 
 const makeStyles = (colors) => StyleSheet.create({
-  updatedText: { fontSize: 11, color: colors.textLight || "#667085", textAlign: "right", marginTop: 4, marginBottom: 2 },
+  updatedText: { fontSize: 11, color: colors.textLight, textAlign: "right", marginTop: 4, marginBottom: 2 },
   container: {
     flex: 1,
   },
@@ -479,11 +479,11 @@ const makeStyles = (colors) => StyleSheet.create({
   markBannerTitle: {
     fontSize: 16,
     fontWeight: "800",
-    color: "#FFFFFF",
+    color: colors.onPrimary,
   },
   markBannerSub: {
     fontSize: 12,
-    color: "rgba(255, 255, 255, 0.8)",
+    color: colors.onBrandMuted,
     marginTop: 2,
   },
   selectorRow: {
@@ -528,10 +528,10 @@ const makeStyles = (colors) => StyleSheet.create({
   filterChipText: {
     fontSize: 13,
     fontWeight: "700",
-    color: "#475467",
+    color: colors.textSecondary,
   },
   filterChipTextActive: {
-    color: "#FFFFFF",
+    color: colors.onPrimary,
   },
   summaryGrid: {
     flexDirection: "row",
@@ -557,7 +557,7 @@ const makeStyles = (colors) => StyleSheet.create({
   },
   summaryLabel: {
     fontSize: 11,
-    color: "#475467",
+    color: colors.textSecondary,
     marginTop: 2,
     fontWeight: "600",
   },
@@ -575,7 +575,7 @@ const makeStyles = (colors) => StyleSheet.create({
   sectionBadge: {
     fontSize: 12,
     fontWeight: "700",
-    color: colors.primary,
+    color: colors.primaryText,
     backgroundColor: colors.blueBg,
     paddingHorizontal: 10,
     paddingVertical: 4,
@@ -602,7 +602,7 @@ const makeStyles = (colors) => StyleSheet.create({
   },
   employeeId: {
     fontSize: 12,
-    color: "#475467",
+    color: colors.textSecondary,
     marginTop: 2,
   },
   percentBadge: {
@@ -612,14 +612,14 @@ const makeStyles = (colors) => StyleSheet.create({
     borderRadius: 12,
   },
   percentText: {
-    color: "#16A34A",
+    color: colors.successText,
     fontWeight: "800",
     fontSize: 13,
   },
   progressBackground: {
     height: 6,
     borderRadius: 3,
-    backgroundColor: "#EEF1F5",
+    backgroundColor: colors.divider,
     marginBottom: 14,
     overflow: "hidden",
   },
@@ -670,12 +670,12 @@ const makeStyles = (colors) => StyleSheet.create({
   },
   chipLabel: {
     fontSize: 10,
-    color: "#475467",
+    color: colors.textSecondary,
     fontWeight: "700",
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: "rgba(15, 23, 42, 0.5)",
+    backgroundColor: colors.overlay,
     justifyContent: "center",
     alignItems: "center",
     paddingHorizontal: 24,
@@ -720,10 +720,10 @@ const makeStyles = (colors) => StyleSheet.create({
   pickerOptionText: {
     fontSize: 15,
     fontWeight: "600",
-    color: "#344054",
+    color: colors.textSecondary,
   },
   pickerOptionTextActive: {
     fontWeight: "800",
-    color: colors.primary,
+    color: colors.primaryText,
   },
 });

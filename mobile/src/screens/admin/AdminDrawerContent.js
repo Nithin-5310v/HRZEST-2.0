@@ -38,8 +38,8 @@ export default function AdminDrawerContent(props) {
       route: "Analytics",
       section: "ANALYTICS & REPORTS",
       badge: "STATS",
-      badgeBg: "#E0F2FE",
-      badgeColor: "#0369A1",
+      badgeBg: colors.blueBg,
+      badgeColor: colors.infoText,
     },
     {
       title: "Notifications & Broadcast",
@@ -160,7 +160,7 @@ export default function AdminDrawerContent(props) {
           <Ionicons
             name={active ? item.iconFocused : item.icon}
             size={18}
-            color={active ? "#FFFFFF" : colors.primary}
+            color={active ? colors.onPrimary : colors.textLight}
           />
         </View>
 
@@ -180,7 +180,7 @@ export default function AdminDrawerContent(props) {
           <Ionicons
             name={active ? "checkmark-circle" : "chevron-forward"}
             size={16}
-            color={active ? colors.success : colors.textLight}
+            color={active ? colors.onPrimary : colors.textLight}
           />
         </View>
       </TouchableOpacity>
@@ -203,7 +203,7 @@ export default function AdminDrawerContent(props) {
     <View style={[styles.container, { paddingTop: insets.top }]}>
       {/* Admin Executive Hero Header */}
       <LinearGradient
-        colors={["#1D4ED8", "#2563EB"]}
+        colors={colors.brandGradient}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={styles.header}
@@ -217,8 +217,8 @@ export default function AdminDrawerContent(props) {
                 resizeMode="cover"
               />
             ) : (
-              <View style={[styles.avatar, { backgroundColor: "#FFFFFF" }]}>
-                <Text style={{ fontSize: 22, fontWeight: "900", color: colors.primary }}>
+              <View style={[styles.avatar, { backgroundColor: colors.surface }]}>
+                <Text style={{ fontSize: 22, fontWeight: "900", color: colors.primaryText }}>
                   {(user?.company || user?.name || "A").charAt(0).toUpperCase()}
                 </Text>
               </View>
@@ -235,7 +235,7 @@ export default function AdminDrawerContent(props) {
             </Text>
             <View style={styles.roleBadgeRow}>
               <View style={styles.roleBadge}>
-                <Ionicons name="shield-checkmark" size={12} color={colors.warning} style={{ marginRight: 4 }} />
+                <Ionicons name="shield-checkmark" size={12} color={colors.onBrand} style={{ marginRight: 4 }} />
                 <Text style={styles.roleText}>Verified Organisation</Text>
               </View>
             </View>
@@ -262,7 +262,7 @@ export default function AdminDrawerContent(props) {
           style={styles.logoutButton}
           onPress={handleLogout}
         >
-          <Ionicons name="log-out-outline" size={20} color={colors.danger} />
+          <Ionicons name="log-out-outline" size={20} color={colors.dangerText} />
           <Text style={styles.logoutText}>Sign Out Account</Text>
         </TouchableOpacity>
 
@@ -275,7 +275,7 @@ export default function AdminDrawerContent(props) {
 const makeStyles = (colors) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: colors.background,
+    backgroundColor: colors.surface,
   },
   header: {
     paddingHorizontal: 20,
@@ -303,7 +303,7 @@ const makeStyles = (colors) => StyleSheet.create({
     width: 60,
     height: 60,
     borderRadius: 30,
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.surface,
     justifyContent: "center",
     alignItems: "center",
     elevation: 4,
@@ -320,7 +320,7 @@ const makeStyles = (colors) => StyleSheet.create({
     borderRadius: 7.5,
     backgroundColor: colors.success,
     borderWidth: 2.5,
-    borderColor: "#FFFFFF",
+    borderColor: colors.onBrand,
   },
   userInfo: {
     marginLeft: 14,
@@ -329,11 +329,11 @@ const makeStyles = (colors) => StyleSheet.create({
   name: {
     fontSize: 15,
     fontWeight: "800",
-    color: "#FFFFFF",
+    color: colors.onBrand,
     letterSpacing: 0.2,
   },
   empId: {
-    color: "rgba(255, 255, 255, 0.8)",
+    color: colors.onBrandMuted,
     fontSize: 12,
     fontWeight: "600",
     marginTop: 2,
@@ -354,7 +354,7 @@ const makeStyles = (colors) => StyleSheet.create({
     borderColor: "rgba(255, 255, 255, 0.25)",
   },
   roleText: {
-    color: "#FFFFFF",
+    color: colors.onBrand,
     fontWeight: "700",
     fontSize: 11,
   },
@@ -371,7 +371,7 @@ const makeStyles = (colors) => StyleSheet.create({
     marginLeft: 4,
     fontSize: 10,
     fontWeight: "800",
-    color: "#475467",
+    color: colors.textLight,
     letterSpacing: 1.2,
   },
   menuItem: {
@@ -379,31 +379,20 @@ const makeStyles = (colors) => StyleSheet.create({
     borderRadius: 14,
     paddingHorizontal: 14,
     marginBottom: 6,
-    backgroundColor: colors.card,
+    backgroundColor: colors.surface,
     flexDirection: "row",
     alignItems: "center",
     borderWidth: 1,
-    borderColor: colors.border,
-    elevation: 2,
-    shadowColor: "#000",
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
-    shadowOffset: { width: 0, height: 2 },
+    borderColor: colors.surface,
   },
   activeMenuItem: {
     backgroundColor: colors.primary,
     borderColor: colors.primary,
-    elevation: 6,
-    shadowColor: "#1D4ED8",
-    shadowOpacity: 0.35,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
   },
   iconBg: {
     width: 34,
     height: 34,
     borderRadius: 10,
-    backgroundColor: colors.blueBg,
     justifyContent: "center",
     alignItems: "center",
   },
@@ -413,12 +402,12 @@ const makeStyles = (colors) => StyleSheet.create({
   menuText: {
     flex: 1,
     marginLeft: 12,
-    color: colors.text,
+    color: colors.textSecondary,
     fontWeight: "700",
     fontSize: 13,
   },
   activeMenuText: {
-    color: "#FFFFFF",
+    color: colors.onPrimary,
   },
   pillBadge: {
     paddingHorizontal: 8,
@@ -443,9 +432,9 @@ const makeStyles = (colors) => StyleSheet.create({
   bottomContainer: {
     paddingHorizontal: 16,
     paddingTop: 12,
-    backgroundColor: colors.card,
+    backgroundColor: colors.surface,
     borderTopWidth: 1,
-    borderTopColor: colors.border,
+    borderTopColor: colors.divider,
   },
   logoutButton: {
     height: 48,
@@ -455,11 +444,11 @@ const makeStyles = (colors) => StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
     borderWidth: 1,
-    borderColor: "#FEE2E2",
+    borderColor: colors.redBg,
   },
   logoutText: {
     marginLeft: 8,
-    color: colors.danger,
+    color: colors.dangerText,
     fontWeight: "700",
     fontSize: 13,
   },

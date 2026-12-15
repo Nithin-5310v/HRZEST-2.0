@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -7,6 +7,8 @@ import {
 
 import { Ionicons } from "@expo/vector-icons";
 
+import { useTheme } from "../../store/ThemeContext";
+
 function StatCard({
   icon,
   title,
@@ -14,6 +16,8 @@ function StatCard({
   color,
   background,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.statCard}>
       <View
@@ -48,13 +52,15 @@ export default function TicketStatsCard({
   resolved = 8,
   closed = 12,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.container}>
       <View style={styles.header}>
         <Ionicons
           name="stats-chart-outline"
           size={22}
-          color="#2563EB"
+          color={colors.primaryText}
         />
 
         <Text style={styles.title}>
@@ -67,41 +73,41 @@ export default function TicketStatsCard({
           icon="alert-circle"
           title="Open"
           value={open}
-          color="#EA580C"
-          background="#FFF7ED"
+          color={colors.warningText}
+          background={colors.yellowBg}
         />
 
         <StatCard
           icon="sync"
           title="In Progress"
           value={inProgress}
-          color="#2563EB"
-          background="#EEF4FF"
+          color={colors.primaryText}
+          background={colors.primaryLight}
         />
 
         <StatCard
           icon="checkmark-circle"
           title="Resolved"
           value={resolved}
-          color="#22C55E"
-          background="#ECFDF5"
+          color={colors.successText}
+          background={colors.greenBg}
         />
 
         <StatCard
           icon="archive"
           title="Closed"
           value={closed}
-          color="#475467"
-          background="#EEF1F5"
+          color={colors.textSecondary}
+          background={colors.border}
         />
       </View>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 24,
 
@@ -110,7 +116,7 @@ const styles = StyleSheet.create({
     marginBottom: 24,
 
     borderWidth: 1,
-    borderColor: "#E6E9EF",
+    borderColor: colors.border,
 
     shadowColor: "#101828",
     shadowOpacity: 0.05,
@@ -138,7 +144,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#101828",
+    color: colors.text,
   },
 
   grid: {
@@ -152,7 +158,7 @@ const styles = StyleSheet.create({
   statCard: {
     width: "48%",
 
-    backgroundColor: "#F4F6F9",
+    backgroundColor: colors.surfaceAlt,
 
     borderRadius: 18,
 
@@ -163,7 +169,7 @@ const styles = StyleSheet.create({
     marginBottom: 14,
 
     borderWidth: 1,
-    borderColor: "#EEF1F5",
+    borderColor: colors.border,
   },
 
   iconContainer: {
@@ -184,7 +190,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#101828",
+    color: colors.text,
   },
 
   label: {
@@ -194,7 +200,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "700",
 
-    color: "#475467",
+    color: colors.textSecondary,
 
     textAlign: "center",
   },

@@ -102,7 +102,7 @@ export default function SecurityScreen() {
           placeholder={label}
           secureTextEntry={!secure}
           style={styles.input}
-          placeholderTextColor={colors.textLight}
+          placeholderTextColor={colors.placeholder}
         />
 
         <TouchableOpacity accessibilityRole="button" onPress={onToggle}>
@@ -129,7 +129,7 @@ export default function SecurityScreen() {
           <Ionicons
             name={icon}
             size={22}
-            color={colors.primary}
+            color={colors.primaryText}
           />
         </View>
 
@@ -248,10 +248,10 @@ const makeStyles = (colors) => StyleSheet.create({
   inputWrapper: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: colors.card,
+    backgroundColor: colors.inputBg,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.borderStrong,
     paddingHorizontal: 16,
     height: 56,
   },
@@ -273,7 +273,7 @@ const makeStyles = (colors) => StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
 
-    shadowColor: "#101828",
+    shadowColor: colors.shadow,
     shadowOpacity: 0.04,
     shadowRadius: 8,
     shadowOffset: {
@@ -321,7 +321,7 @@ const makeStyles = (colors) => StyleSheet.create({
     alignItems: "center",
     marginBottom: 28,
 
-    shadowColor: "#101828",
+    shadowColor: colors.shadow,
     shadowOpacity: 0.04,
     shadowRadius: 8,
     shadowOffset: {
@@ -356,7 +356,7 @@ const makeStyles = (colors) => StyleSheet.create({
   activityTime: {
     marginTop: 6,
     fontSize: 12,
-    color: "#16A34A",
+    color: colors.successText,
     fontWeight: "600",
   },
 });

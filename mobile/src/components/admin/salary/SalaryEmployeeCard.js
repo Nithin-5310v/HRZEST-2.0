@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 
 import {
   View,
@@ -10,6 +10,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 
 import SALARY_THEME from "../../../constants/salaryTheme";
+import { useTheme } from "../../../store/ThemeContext";
 
 export default function SalaryEmployeeCard({
   employee = {},
@@ -17,6 +18,8 @@ export default function SalaryEmployeeCard({
   onDownload,
   onEmail,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const name = employee?.name || "Employee";
   const employeeId = employee?.employeeId || employee?.id || "EMP-001";
   const department = employee?.department || employee?.role || "General";
@@ -43,20 +46,20 @@ export default function SalaryEmployeeCard({
       case "Completed":
       case "Paid":
         return {
-          background: SALARY_THEME.colors.successLight,
-          text: SALARY_THEME.colors.success,
+          background: colors.greenBg,
+          text: colors.successText,
         };
 
       case "Pending":
         return {
-          background: SALARY_THEME.colors.warningLight,
-          text: SALARY_THEME.colors.warning,
+          background: colors.yellowBg,
+          text: colors.warningText,
         };
 
       default:
         return {
-          background: SALARY_THEME.colors.primaryLight,
-          text: SALARY_THEME.colors.primary,
+          background: colors.primaryLight,
+          text: colors.primaryText,
         };
     }
   };
@@ -128,7 +131,7 @@ export default function SalaryEmployeeCard({
 
         <View style={styles.salaryRow}>
           <Text style={styles.salaryLabel}>Deductions</Text>
-          <Text style={[styles.salaryValue, { color: SALARY_THEME.colors.danger }]}>
+          <Text style={[styles.salaryValue, { color: colors.dangerText }]}>
             ₹ {absentDeduction.toLocaleString()}
           </Text>
         </View>
@@ -150,7 +153,7 @@ export default function SalaryEmployeeCard({
           <Ionicons
             name="eye-outline"
             size={18}
-            color={SALARY_THEME.colors.primary}
+            color={colors.primaryText}
           />
           <Text style={styles.actionText}>View</Text>
         </TouchableOpacity>
@@ -162,7 +165,7 @@ export default function SalaryEmployeeCard({
           <Ionicons
             name="download-outline"
             size={18}
-            color={SALARY_THEME.colors.success}
+            color={colors.successText}
           />
           <Text style={styles.actionText}>Download</Text>
         </TouchableOpacity>
@@ -174,7 +177,7 @@ export default function SalaryEmployeeCard({
           <Ionicons
             name="mail-outline"
             size={18}
-            color={SALARY_THEME.colors.purple}
+            color={colors.purple}
           />
           <Text style={styles.actionText}>Email</Text>
         </TouchableOpacity>
@@ -183,10 +186,10 @@ export default function SalaryEmployeeCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   card: {
     backgroundColor:
-      SALARY_THEME.colors.surface,
+      colors.card,
 
     borderRadius:
       SALARY_THEME.radius.lg,
@@ -198,7 +201,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
 
     borderColor:
-      SALARY_THEME.colors.border,
+      colors.border,
 
     ...SALARY_THEME.shadow,
   },
@@ -219,7 +222,7 @@ const styles = StyleSheet.create({
     height: 54,
     borderRadius: 27,
     backgroundColor:
-      SALARY_THEME.colors.primaryLight,
+      colors.primaryLight,
     justifyContent: "center",
     alignItems: "center",
   },
@@ -227,7 +230,7 @@ const styles = StyleSheet.create({
   avatarText: {
     fontSize: 22,
     fontWeight: "800",
-    color: SALARY_THEME.colors.primary,
+    color: colors.primaryText,
   },
 
   profileInfo: {
@@ -239,21 +242,21 @@ const styles = StyleSheet.create({
     fontSize: 17,
     fontWeight: "700",
     color:
-      SALARY_THEME.colors.textPrimary,
+      colors.text,
   },
 
   employeeId: {
     marginTop: 3,
     fontSize: 13,
     color:
-      SALARY_THEME.colors.textLight,
+      colors.textLight,
   },
 
   department: {
     marginTop: 4,
     fontSize: 14,
     color:
-      SALARY_THEME.colors.textMuted,
+      colors.textSecondary,
   },
 
   statusChip: {
@@ -275,7 +278,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: "700",
     color:
-      SALARY_THEME.colors.textPrimary,
+      colors.text,
     marginBottom: 12,
   },
 
@@ -293,20 +296,20 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: "800",
     color:
-      SALARY_THEME.colors.primary,
+      colors.primaryText,
   },
 
   attendanceLabel: {
     marginTop: 4,
     fontSize: 12,
     color:
-      SALARY_THEME.colors.textMuted,
+      colors.textSecondary,
   },
 
   salaryCard: {
     marginTop: 22,
     backgroundColor:
-      SALARY_THEME.colors.background,
+      colors.background,
     borderRadius: 14,
     padding: 16,
   },
@@ -320,20 +323,20 @@ const styles = StyleSheet.create({
   salaryLabel: {
     fontSize: 14,
     color:
-      SALARY_THEME.colors.textMuted,
+      colors.textSecondary,
   },
 
   salaryValue: {
     fontSize: 15,
     fontWeight: "700",
     color:
-      SALARY_THEME.colors.textPrimary,
+      colors.text,
   },
 
   divider: {
     height: 1,
     backgroundColor:
-      SALARY_THEME.colors.divider,
+      colors.divider,
     marginVertical: 12,
   },
 
@@ -341,14 +344,14 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: "700",
     color:
-      SALARY_THEME.colors.textPrimary,
+      colors.text,
   },
 
   netValue: {
     fontSize: 22,
     fontWeight: "800",
     color:
-      SALARY_THEME.colors.success,
+      colors.successText,
   },
 
   actionRow: {
@@ -364,9 +367,9 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: 1,
     borderColor:
-      SALARY_THEME.colors.border,
+      colors.border,
     backgroundColor:
-      SALARY_THEME.colors.surface,
+      colors.card,
     justifyContent: "center",
     alignItems: "center",
     flexDirection: "row",
@@ -377,6 +380,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "700",
     color:
-      SALARY_THEME.colors.textPrimary,
+      colors.text,
   },
 });

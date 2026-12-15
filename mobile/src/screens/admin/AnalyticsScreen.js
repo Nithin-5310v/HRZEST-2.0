@@ -84,20 +84,20 @@ export default function AnalyticsScreen({ navigation }) {
       const unexcusedAbsences = dash.absent || 0;
       const dynamicAlerts = [];
       if (pendingLeaves > 0) {
-        dynamicAlerts.push({ title: `${pendingLeaves} Leave Requests Pending`, subtitle: "Requires manager sign-off", icon: "document-text-outline", color: "#2563EB" });
+        dynamicAlerts.push({ title: `${pendingLeaves} Leave Requests Pending`, subtitle: "Requires manager sign-off", icon: "document-text-outline", colorKey: "primaryText", bgKey: "blueBg" });
       }
       if (unexcusedAbsences > 0) {
-        dynamicAlerts.push({ title: `${unexcusedAbsences} Absences Recorded`, subtitle: "Review attendance logs", icon: "warning-outline", color: "#EF4444" });
+        dynamicAlerts.push({ title: `${unexcusedAbsences} Absences Recorded`, subtitle: "Review attendance logs", icon: "warning-outline", colorKey: "dangerText", bgKey: "redBg" });
       }
       if (dynamicAlerts.length === 0) {
-        dynamicAlerts.push({ title: "All Systems Operational", subtitle: "No pending issues or urgent alerts", icon: "shield-checkmark-outline", color: "#10B981" });
+        dynamicAlerts.push({ title: "All Systems Operational", subtitle: "No pending issues or urgent alerts", icon: "shield-checkmark-outline", colorKey: "successText", bgKey: "greenBg" });
       }
       setAlerts(dynamicAlerts);
     } catch (_) {
       setOverview({ attendance: 0, present: 0, absent: 0, employees: 0, late: 0, leave: 0 });
       setDepartments([]);
       setPerformers([]);
-      setAlerts([{ title: "All Systems Operational", subtitle: "Operational status normal", icon: "shield-checkmark-outline", color: "#10B981" }]);
+      setAlerts([{ title: "All Systems Operational", subtitle: "Operational status normal", icon: "shield-checkmark-outline", colorKey: "successText", bgKey: "greenBg" }]);
     }
   };
 
@@ -176,10 +176,10 @@ export default function AnalyticsScreen({ navigation }) {
               disabled={exporting}
             >
               {exporting ? (
-                <ActivityIndicator size="small" color="#2563EB" />
+                <ActivityIndicator size="small" color={colors.primaryText} />
               ) : (
                 <>
-                  <Ionicons name="download-outline" size={16} color="#2563EB" />
+                  <Ionicons name="download-outline" size={16} color={colors.primaryText} />
                   <Text style={styles.exportBtnText}>Export</Text>
                 </>
               )}
@@ -227,7 +227,7 @@ export default function AnalyticsScreen({ navigation }) {
             <View style={styles.kpiCard}>
               <View style={styles.kpiTopRow}>
                 <View style={[styles.kpiIconBox, { backgroundColor: colors.primaryLight }]}>
-                  <Ionicons name="people" size={20} color="#2563EB" />
+                  <Ionicons name="people" size={20} color={colors.primaryText} />
                 </View>
                 <View style={styles.kpiTag}>
                   <Text style={styles.kpiTagText}>Total</Text>
@@ -241,10 +241,10 @@ export default function AnalyticsScreen({ navigation }) {
             <View style={styles.kpiCard}>
               <View style={styles.kpiTopRow}>
                 <View style={[styles.kpiIconBox, { backgroundColor: colors.greenBg }]}>
-                  <Ionicons name="checkmark-circle" size={20} color="#10B981" />
+                  <Ionicons name="checkmark-circle" size={20} color={colors.successText} />
                 </View>
                 <View style={[styles.kpiTag, { backgroundColor: colors.greenBg }]}>
-                  <Text style={[styles.kpiTagText, { color: "#065F46" }]}>
+                  <Text style={[styles.kpiTagText, { color: colors.successText }]}>
                     {overview.employees > 0 ? `${Math.round((overview.present / overview.employees) * 100)}%` : "--"}
                   </Text>
                 </View>
@@ -257,10 +257,10 @@ export default function AnalyticsScreen({ navigation }) {
             <View style={styles.kpiCard}>
               <View style={styles.kpiTopRow}>
                 <View style={[styles.kpiIconBox, { backgroundColor: colors.redBg }]}>
-                  <Ionicons name="close-circle" size={20} color={colors.danger} />
+                  <Ionicons name="close-circle" size={20} color={colors.dangerText} />
                 </View>
                 <View style={[styles.kpiTag, { backgroundColor: colors.redBg }]}>
-                  <Text style={[styles.kpiTagText, { color: "#991B1B" }]}>
+                  <Text style={[styles.kpiTagText, { color: colors.dangerText }]}>
                     {overview.employees > 0 ? `${Math.round((overview.absent / overview.employees) * 100)}%` : "--"}
                   </Text>
                 </View>
@@ -273,10 +273,10 @@ export default function AnalyticsScreen({ navigation }) {
             <View style={styles.kpiCard}>
               <View style={styles.kpiTopRow}>
                 <View style={[styles.kpiIconBox, { backgroundColor: colors.yellowBg }]}>
-                  <Ionicons name="time" size={20} color={colors.warning} />
+                  <Ionicons name="time" size={20} color={colors.warningText} />
                 </View>
                 <View style={[styles.kpiTag, { backgroundColor: colors.yellowBg }]}>
-                  <Text style={[styles.kpiTagText, { color: "#92400E" }]}>Grace</Text>
+                  <Text style={[styles.kpiTagText, { color: colors.warningText }]}>Grace</Text>
                 </View>
               </View>
               <Text style={styles.kpiNumber}>{overview.late}</Text>
@@ -294,7 +294,7 @@ export default function AnalyticsScreen({ navigation }) {
 
             {departments.length === 0 ? (
               <View style={{ padding: 20, alignItems: "center" }}>
-                <Text style={{ fontSize: 13, color: "#475467", fontWeight: "600" }}>
+                <Text style={{ fontSize: 13, color: colors.textSecondary, fontWeight: "600" }}>
                   No Department Data Available
                 </Text>
               </View>
@@ -327,12 +327,12 @@ export default function AnalyticsScreen({ navigation }) {
           <View style={styles.sectionCard}>
             <View style={styles.sectionHeaderRow}>
               <Text style={styles.sectionTitle}>Active Staff</Text>
-              <Ionicons name="people-outline" size={20} color="#2563EB" />
+              <Ionicons name="people-outline" size={20} color={colors.primaryText} />
             </View>
 
             {performers.length === 0 ? (
               <View style={{ padding: 20, alignItems: "center" }}>
-                <Text style={{ fontSize: 13, color: "#475467", fontWeight: "600" }}>
+                <Text style={{ fontSize: 13, color: colors.textSecondary, fontWeight: "600" }}>
                   No Active Staff Yet
                 </Text>
                 <Text style={{ fontSize: 12, color: colors.textLight, marginTop: 4 }}>
@@ -362,8 +362,8 @@ export default function AnalyticsScreen({ navigation }) {
             <Text style={[styles.sectionTitle, { marginBottom: 14 }]}>System Insights & Alerts</Text>
             {alerts.map((alt, idx) => (
               <View key={idx} style={styles.alertRow}>
-                <View style={[styles.alertIconBox, { backgroundColor: alt.color + "15" }]}>
-                  <Ionicons name={alt.icon} size={20} color={alt.color} />
+                <View style={[styles.alertIconBox, { backgroundColor: colors[alt.bgKey] }]}>
+                  <Ionicons name={alt.icon} size={20} color={colors[alt.colorKey]} />
                 </View>
                 <View style={{ flex: 1, marginLeft: 12 }}>
                   <Text style={styles.alertTitle}>{alt.title}</Text>
@@ -406,15 +406,15 @@ const makeStyles = (colors) => StyleSheet.create({
     borderRadius: 12,
   },
   periodPillActive: {
-    backgroundColor: "#2563EB",
+    backgroundColor: colors.primary,
   },
   periodText: {
     fontSize: 12,
     fontWeight: "700",
-    color: "#475467",
+    color: colors.textSecondary,
   },
   periodTextActive: {
-    color: "#FFFFFF",
+    color: colors.onPrimary,
   },
   exportBtn: {
     flexDirection: "row",
@@ -430,7 +430,7 @@ const makeStyles = (colors) => StyleSheet.create({
   exportBtnText: {
     fontSize: 12,
     fontWeight: "800",
-    color: "#2563EB",
+    color: colors.primaryText,
     marginLeft: 6,
   },
 
@@ -443,7 +443,7 @@ const makeStyles = (colors) => StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     elevation: 3,
-    shadowColor: "#101828",
+    shadowColor: colors.shadow,
     shadowOpacity: 0.05,
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 4 },
@@ -456,7 +456,7 @@ const makeStyles = (colors) => StyleSheet.create({
   heroLabel: {
     fontSize: 11,
     fontWeight: "800",
-    color: "#475467",
+    color: colors.textSecondary,
     letterSpacing: 0.8,
   },
   heroValue: {
@@ -475,14 +475,14 @@ const makeStyles = (colors) => StyleSheet.create({
     borderRadius: 14,
   },
   trendBadgeText: {
-    color: "#065F46",
+    color: colors.successText,
     fontSize: 12,
     fontWeight: "800",
     marginLeft: 4,
   },
   heroSubText: {
     fontSize: 12,
-    color: "#475467",
+    color: colors.textSecondary,
     marginTop: 6,
     lineHeight: 17,
   },
@@ -555,7 +555,7 @@ const makeStyles = (colors) => StyleSheet.create({
   kpiTagText: {
     fontSize: 10,
     fontWeight: "800",
-    color: "#2563EB",
+    color: colors.primaryText,
   },
   kpiNumber: {
     fontSize: 20,
@@ -572,7 +572,7 @@ const makeStyles = (colors) => StyleSheet.create({
   },
   kpiSub: {
     fontSize: 11,
-    color: "#475467",
+    color: colors.textSecondary,
     marginTop: 2,
   },
 
@@ -599,11 +599,11 @@ const makeStyles = (colors) => StyleSheet.create({
   },
   sectionSubtitle: {
     fontSize: 12,
-    color: "#475467",
+    color: colors.textSecondary,
     marginTop: 2,
   },
   badgePill: {
-    backgroundColor: "#EEF1F5",
+    backgroundColor: colors.surfaceAlt,
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 12,
@@ -630,14 +630,14 @@ const makeStyles = (colors) => StyleSheet.create({
   barValText: {
     fontSize: 10,
     fontWeight: "800",
-    color: "#2563EB",
+    color: colors.primaryText,
     marginBottom: 6,
   },
   barTrack: {
     height: 125,
     justifyContent: "flex-end",
     width: 18,
-    backgroundColor: "#EEF1F5",
+    backgroundColor: colors.divider,
     borderRadius: 9,
     overflow: "hidden",
   },
@@ -648,7 +648,7 @@ const makeStyles = (colors) => StyleSheet.create({
   barLabel: {
     fontSize: 11,
     fontWeight: "700",
-    color: "#475467",
+    color: colors.textSecondary,
     marginTop: 8,
   },
 
@@ -680,7 +680,7 @@ const makeStyles = (colors) => StyleSheet.create({
   },
   deptProgressTrack: {
     height: 7,
-    backgroundColor: "#EEF1F5",
+    backgroundColor: colors.divider,
     borderRadius: 4,
     overflow: "hidden",
     marginBottom: 4,
@@ -700,20 +700,20 @@ const makeStyles = (colors) => StyleSheet.create({
     alignItems: "center",
     paddingVertical: 10,
     borderBottomWidth: 1,
-    borderBottomColor: "#EEF1F5",
+    borderBottomColor: colors.divider,
   },
   performerRankBox: {
     width: 32,
     height: 32,
     borderRadius: 10,
-    backgroundColor: "#FEF3C7",
+    backgroundColor: colors.yellowBg,
     justifyContent: "center",
     alignItems: "center",
   },
   performerRankText: {
     fontSize: 12,
     fontWeight: "800",
-    color: "#92400E",
+    color: colors.warningText,
   },
   performerName: {
     fontSize: 14,
@@ -722,7 +722,7 @@ const makeStyles = (colors) => StyleSheet.create({
   },
   performerSub: {
     fontSize: 12,
-    color: "#475467",
+    color: colors.textSecondary,
     marginTop: 2,
   },
   scoreBadge: {
@@ -734,7 +734,7 @@ const makeStyles = (colors) => StyleSheet.create({
   scoreText: {
     fontSize: 12,
     fontWeight: "800",
-    color: "#065F46",
+    color: colors.successText,
   },
 
   // Alert Items
@@ -743,7 +743,7 @@ const makeStyles = (colors) => StyleSheet.create({
     alignItems: "center",
     paddingVertical: 10,
     borderBottomWidth: 1,
-    borderBottomColor: "#EEF1F5",
+    borderBottomColor: colors.divider,
   },
   alertIconBox: {
     width: 38,
@@ -759,7 +759,7 @@ const makeStyles = (colors) => StyleSheet.create({
   },
   alertSub: {
     fontSize: 11,
-    color: "#475467",
+    color: colors.textSecondary,
     marginTop: 2,
   },
 });

@@ -1,10 +1,12 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
  StyleSheet,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+
+import { useTheme } from "../../store/ThemeContext";
 
 export default function HolidayCard({
   title = "Republic Day",
@@ -13,34 +15,37 @@ export default function HolidayCard({
   type = "Public",
   description = "National Holiday",
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+
   const getTypeStyles = () => {
     switch (type) {
       case "Public":
         return {
           icon: "flag-outline",
-          color: "#DC2626",
-          background: "#FEF2F2",
+          color: colors.dangerText,
+          background: colors.redBg,
         };
 
       case "Company":
         return {
           icon: "business-outline",
-          color: "#2563EB",
-          background: "#EEF4FF",
+          color: colors.primaryText,
+          background: colors.primaryLight,
         };
 
       case "Optional":
         return {
           icon: "star-outline",
-          color: "#7C3AED",
-          background: "#F5F3FF",
+          color: colors.purple,
+          background: colors.purpleBg,
         };
 
       default:
         return {
           icon: "calendar-outline",
-          color: "#475467",
-          background: "#F4F6F9",
+          color: colors.textSecondary,
+          background: colors.surfaceAlt,
         };
     }
   };
@@ -102,7 +107,7 @@ export default function HolidayCard({
         <Ionicons
           name="calendar-outline"
           size={18}
-          color="#475467"
+          color={colors.textSecondary}
         />
 
         <Text style={styles.infoText}>
@@ -114,7 +119,7 @@ export default function HolidayCard({
         <Ionicons
           name="information-circle-outline"
           size={18}
-          color="#475467"
+          color={colors.textSecondary}
         />
 
         <Text style={styles.infoText}>
@@ -125,11 +130,11 @@ export default function HolidayCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     marginBottom: 16,
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 20,
 
@@ -137,7 +142,7 @@ const styles = StyleSheet.create({
 
     borderWidth: 1,
 
-    borderColor: "#E6E9EF",
+    borderColor: colors.border,
 
     shadowColor: "#000",
     shadowOpacity: 0.04,
@@ -173,13 +178,13 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 16,
     fontWeight: "800",
-    color: "#101828",
+    color: colors.text,
   },
 
   day: {
     marginTop: 2,
     fontSize: 13,
-    color: "#475467",
+    color: colors.textSecondary,
     fontWeight: "600",
   },
 
@@ -200,7 +205,7 @@ const styles = StyleSheet.create({
   divider: {
     height: 1,
 
-    backgroundColor: "#EEF1F5",
+    backgroundColor: colors.divider,
 
     marginVertical: 16,
   },
@@ -220,7 +225,7 @@ const styles = StyleSheet.create({
 
     fontSize: 14,
 
-    color: "#475467",
+    color: colors.textSecondary,
 
     fontWeight: "500",
   },

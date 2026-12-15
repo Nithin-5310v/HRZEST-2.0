@@ -120,7 +120,7 @@ export default function HolidaysScreen() {
             }}
             style={styles.monthNavBtn}
           >
-            <Ionicons name="chevron-back" size={18} color={colors.primary} />
+            <Ionicons name="chevron-back" size={18} color={colors.primaryText} />
           </TouchableOpacity>
           <Text style={styles.monthNavLabel}>
             {new Date(year, month - 1).toLocaleString("en-IN", { month: "long", year: "numeric" })}
@@ -131,7 +131,7 @@ export default function HolidaysScreen() {
             }}
             style={styles.monthNavBtn}
           >
-            <Ionicons name="chevron-forward" size={18} color={colors.primary} />
+            <Ionicons name="chevron-forward" size={18} color={colors.primaryText} />
           </TouchableOpacity>
         </View>
 
@@ -225,7 +225,7 @@ const makeStyles = (colors) => StyleSheet.create({
 
     borderColor: colors.border,
 
-    shadowColor: "#101828",
+    shadowColor: colors.shadow,
     shadowOpacity: 0.05,
     shadowRadius: 10,
     shadowOffset: {
@@ -317,7 +317,7 @@ const makeStyles = (colors) => StyleSheet.create({
 
     fontWeight: "800",
 
-    color: colors.primary,
+    color: colors.primaryText,
   },
 
   badge: {
@@ -333,7 +333,7 @@ const makeStyles = (colors) => StyleSheet.create({
   },
 
   badgeText: {
-    color: colors.primary,
+    color: colors.primaryText,
 
     fontWeight: "700",
 
@@ -359,7 +359,7 @@ const makeStyles = (colors) => StyleSheet.create({
 
     fontWeight: "800",
 
-    color: colors.primary,
+    color: colors.primaryText,
 
     marginBottom: 8,
   },
@@ -395,7 +395,7 @@ const makeStyles = (colors) => StyleSheet.create({
 
     borderColor: colors.border,
 
-    shadowColor: "#101828",
+    shadowColor: colors.shadow,
     shadowOpacity: 0.05,
     shadowRadius: 10,
     shadowOffset: {
@@ -449,7 +449,7 @@ const makeStyles = (colors) => StyleSheet.create({
 
     borderColor: colors.border,
 
-    shadowColor: "#101828",
+    shadowColor: colors.shadow,
     shadowOpacity: 0.03,
     shadowRadius: 8,
     shadowOffset: {
@@ -467,7 +467,7 @@ const makeStyles = (colors) => StyleSheet.create({
 
     fontWeight: "800",
 
-    color: colors.primary,
+    color: colors.primaryText,
   },
 
   statLabel: {

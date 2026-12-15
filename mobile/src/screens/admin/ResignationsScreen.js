@@ -114,19 +114,19 @@ export default function ResignationsScreen() {
     const isAccepted = status === "Accepted" || status === "Approved";
     const isDeclined = status === "Declined" || status === "Rejected";
 
-    let bg = "#FEF3C7";
-    let color = "#D97706";
+    let bg = colors.yellowBg;
+    let color = colors.warningText;
     let icon = "time-outline";
     let label = "Pending";
 
     if (isAccepted) {
-      bg = "#D1FAE5";
-      color = "#059669";
+      bg = colors.greenBg;
+      color = colors.successText;
       icon = "checkmark-circle-outline";
       label = "Accepted";
     } else if (isDeclined) {
-      bg = "#FEE2E2";
-      color = "#DC2626";
+      bg = colors.redBg;
+      color = colors.dangerText;
       icon = "close-circle-outline";
       label = "Declined";
     }
@@ -154,7 +154,8 @@ export default function ResignationsScreen() {
                 setRefreshing(true);
                 loadData();
               }}
-              tintColor="#2563EB"
+              colors={[colors.primary]}
+              tintColor={colors.primaryText}
             />
           }
         >
@@ -165,7 +166,7 @@ export default function ResignationsScreen() {
               <Text style={styles.statLabel}>Pending</Text>
             </View>
 
-            <View style={[styles.statCard, { borderLeftColor: "#10B981" }]}>
+            <View style={[styles.statCard, { borderLeftColor: colors.success }]}>
               <Text style={styles.statNumber}>{acceptedCount}</Text>
               <Text style={styles.statLabel}>Accepted</Text>
             </View>
@@ -208,7 +209,7 @@ export default function ResignationsScreen() {
           {/* Loading Indicator */}
           {loading ? (
             <View style={styles.loadingBox}>
-              <ActivityIndicator size="large" color="#2563EB" />
+              <ActivityIndicator size="large" color={colors.primaryText} />
               <Text style={styles.loadingText}>Loading requests...</Text>
             </View>
           ) : filtered.length === 0 ? (
@@ -231,7 +232,7 @@ export default function ResignationsScreen() {
                   <View style={styles.cardHeader}>
                     <View style={styles.userGroup}>
                       <View style={styles.avatarCircle}>
-                        <Ionicons name="person" size={18} color="#2563EB" />
+                        <Ionicons name="person" size={18} color={colors.primaryText} />
                       </View>
                       <View style={{ flex: 1 }}>
                         <Text style={styles.empName}>{empName}</Text>
@@ -246,7 +247,7 @@ export default function ResignationsScreen() {
                   {/* Card Details */}
                   <View style={styles.detailRow}>
                     <View style={styles.detailIcon}>
-                      <Ionicons name="calendar-outline" size={16} color="#DC2626" />
+                      <Ionicons name="calendar-outline" size={16} color={colors.dangerText} />
                     </View>
                     <View style={{ flex: 1 }}>
                       <Text style={styles.detailLabel}>Last Working Day</Text>
@@ -265,7 +266,7 @@ export default function ResignationsScreen() {
 
                   {!!item.requested_at && (
                     <View style={styles.submittedRow}>
-                      <Ionicons name="time-outline" size={14} color="#475467" />
+                      <Ionicons name="time-outline" size={14} color={colors.textSecondary} />
                       <Text style={styles.submittedText}>
                         Submitted on {item.requested_at?.slice(0, 10)}
                       </Text>
@@ -282,10 +283,10 @@ export default function ResignationsScreen() {
                         onPress={() => handleAction(item.id, "Accepted")}
                       >
                         {actingId === item.id ? (
-                          <ActivityIndicator size="small" color="#FFFFFF" />
+                          <ActivityIndicator size="small" color={colors.onPrimary} />
                         ) : (
                           <>
-                            <Ionicons name="checkmark-circle" size={18} color="#FFFFFF" style={{ marginRight: 6 }} />
+                            <Ionicons name="checkmark-circle" size={18} color={colors.onPrimary} style={{ marginRight: 6 }} />
                             <Text style={styles.btnText}>Accept</Text>
                           </>
                         )}
@@ -297,7 +298,7 @@ export default function ResignationsScreen() {
                         disabled={actingId === item.id}
                         onPress={() => handleAction(item.id, "Declined")}
                       >
-                        <Ionicons name="close-circle" size={18} color="#FFFFFF" style={{ marginRight: 6 }} />
+                        <Ionicons name="close-circle" size={18} color={colors.onPrimary} style={{ marginRight: 6 }} />
                         <Text style={styles.btnText}>Decline</Text>
                       </TouchableOpacity>
                     </View>
@@ -363,7 +364,7 @@ const makeStyles = (colors) => StyleSheet.create({
   statLabel: {
     fontSize: 11,
     fontWeight: "600",
-    color: "#475467",
+    color: colors.textSecondary,
     marginTop: 2,
   },
   tabContainer: {
@@ -389,7 +390,7 @@ const makeStyles = (colors) => StyleSheet.create({
   tabText: {
     fontSize: 12,
     fontWeight: "600",
-    color: "#475467",
+    color: colors.textSecondary,
   },
   tabTextActive: {
     color: colors.text,
@@ -402,7 +403,7 @@ const makeStyles = (colors) => StyleSheet.create({
   loadingText: {
     marginTop: 10,
     fontSize: 12,
-    color: "#475467",
+    color: colors.textSecondary,
   },
   emptyCard: {
     backgroundColor: colors.card,
@@ -421,7 +422,7 @@ const makeStyles = (colors) => StyleSheet.create({
   },
   emptySubtitle: {
     fontSize: 12,
-    color: "#475467",
+    color: colors.textSecondary,
     textAlign: "center",
     marginTop: 4,
   },
@@ -466,7 +467,7 @@ const makeStyles = (colors) => StyleSheet.create({
   empIdBadge: {
     fontSize: 11,
     fontWeight: "600",
-    color: "#475467",
+    color: colors.textSecondary,
     marginTop: 1,
   },
   statusChip: {
@@ -482,7 +483,7 @@ const makeStyles = (colors) => StyleSheet.create({
   },
   divider: {
     height: 1,
-    backgroundColor: "#EEF1F5",
+    backgroundColor: colors.divider,
     marginVertical: 12,
   },
   detailRow: {
@@ -494,20 +495,20 @@ const makeStyles = (colors) => StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 8,
-    backgroundColor: "#FEE2E2",
+    backgroundColor: colors.redBg,
     justifyContent: "center",
     alignItems: "center",
     marginRight: 10,
   },
   detailLabel: {
     fontSize: 11,
-    color: "#475467",
+    color: colors.textSecondary,
     fontWeight: "500",
   },
   detailValueDate: {
     fontSize: 14,
     fontWeight: "700",
-    color: "#DC2626",
+    color: colors.dangerText,
     marginTop: 1,
   },
   reasonBox: {
@@ -516,7 +517,7 @@ const makeStyles = (colors) => StyleSheet.create({
     padding: 10,
     marginBottom: 10,
     borderWidth: 1,
-    borderColor: "#EEF1F5",
+    borderColor: colors.divider,
   },
   reasonLabel: {
     fontSize: 9,
@@ -527,7 +528,7 @@ const makeStyles = (colors) => StyleSheet.create({
   },
   reasonText: {
     fontSize: 13,
-    color: "#344054",
+    color: colors.textSecondary,
     lineHeight: 18,
   },
   submittedRow: {
@@ -538,7 +539,7 @@ const makeStyles = (colors) => StyleSheet.create({
   },
   submittedText: {
     fontSize: 11,
-    color: "#475467",
+    color: colors.textSecondary,
   },
   actionRow: {
     flexDirection: "row",
@@ -554,13 +555,13 @@ const makeStyles = (colors) => StyleSheet.create({
     alignItems: "center",
   },
   btnAccept: {
-    backgroundColor: "#16A34A",
+    backgroundColor: colors.success,
   },
   btnDecline: {
-    backgroundColor: "#DC2626",
+    backgroundColor: colors.danger,
   },
   btnText: {
-    color: "#FFFFFF",
+    color: colors.onPrimary,
     fontSize: 13,
     fontWeight: "700",
   },

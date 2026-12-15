@@ -188,7 +188,7 @@ export default function EmployeeDashboard({ navigation }) {
 
   return (
     <LinearGradient
-      colors={["#F4F6F9", "#F3F7FD", "#EDF4FF"]}
+      colors={colors.screenGradient}
       start={{ x: 0, y: 0 }}
       end={{ x: 1, y: 1 }}
       style={styles.container}
@@ -248,8 +248,8 @@ export default function EmployeeDashboard({ navigation }) {
               setRefreshing(true);
               loadDashboard();
             }}
-            colors={["#2563EB"]}
-            tintColor="#2563EB"
+            colors={[colors.primary]}
+            tintColor={colors.primaryText}
           />
         }
       >
@@ -302,21 +302,21 @@ export default function EmployeeDashboard({ navigation }) {
           position: "absolute",
           right: 20,
           bottom: 75,
-          backgroundColor: "#2563EB",
+          backgroundColor: colors.primary,
           width: 56,
           height: 56,
           borderRadius: 28,
           justifyContent: "center",
           alignItems: "center",
           elevation: 8,
-          shadowColor: "#2563EB",
+          shadowColor: colors.primary,
           shadowOpacity: 0.4,
           shadowRadius: 10,
           shadowOffset: { width: 0, height: 4 },
         }}
         onPress={() => setShowAiModal(true)}
       >
-        <Ionicons name="sparkles" size={24} color="#FFFFFF" />
+        <Ionicons name="sparkles" size={24} color={colors.onPrimary} />
       </TouchableOpacity>
 
       <AiHelpdeskModal visible={showAiModal} onClose={() => setShowAiModal(false)} />
@@ -346,21 +346,21 @@ const makeStyles = (colors) => StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: "#FEF3C7",
+    backgroundColor: colors.yellowBg,
     borderBottomWidth: 1,
-    borderBottomColor: "#FDE68A",
+    borderBottomColor: colors.border,
     paddingHorizontal: 16,
     paddingVertical: 8,
   },
   syncBannerText: {
     fontSize: 13,
-    color: "#92400E",
+    color: colors.warningText,
     fontWeight: "500",
     flex: 1,
   },
   syncBannerLink: {
     fontSize: 13,
-    color: "#1E40AF",
+    color: colors.primaryText,
     fontWeight: "700",
     marginLeft: 12,
   },

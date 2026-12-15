@@ -6,6 +6,8 @@ import {
   StyleSheet,
 } from "react-native";
 
+import { useTheme } from "../../store/ThemeContext";
+
 const WEEK_DAYS = [
   "Sun",
   "Mon",
@@ -23,6 +25,9 @@ export default function HolidayCalendar({
   selectedDate = null,
   onDatePress = () => {},
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+
   const calendar = useMemo(() => {
     const firstDay = new Date(year, month, 1).getDay();
 
@@ -91,36 +96,40 @@ export default function HolidayCalendar({
           const isSelected =
             selectedDate === day;
 
-          let background = "#FFFFFF";
-          let textColor = "#101828";
+          let background = colors.card;
+          let textColor = colors.text;
 
           if (holiday) {
             background =
               holiday.type === "Public"
-                ? "#FEE2E2"
+                ? colors.redBg
                 : holiday.type ===
                   "Company"
-                ? "#DBEAFE"
-                : "#F3E8FF";
+                ? colors.blueBg
+                : colors.purpleBg;
 
             textColor =
               holiday.type === "Public"
-                ? "#DC2626"
+                ? colors.dangerText
                 : holiday.type ===
                   "Company"
-                ? "#2563EB"
-                : "#7C3AED";
+                ? colors.primaryText
+                : colors.purple;
           }
 
           if (isToday) {
-            background = "#22C55E";
-            textColor = "#FFFFFF";
+            background = colors.success;
+            textColor = colors.onPrimary;
           }
 
           if (isSelected) {
-            background = "#2563EB";
-            textColor = "#FFFFFF";
+            background = colors.primary;
+            textColor = colors.onPrimary;
           }
+
+          // On a filled (today / selected) cell the marker takes the
+          // label colour, so it shows on the fill in both modes.
+          const filled = isToday || isSelected;
 
           return (
             <TouchableOpacity accessibilityRole="button"
@@ -154,13 +163,15 @@ export default function HolidayCalendar({
                     styles.dot,
                     {
                       backgroundColor:
-                        holiday.type ===
-                        "Public"
-                          ? "#EF4444"
+                        filled
+                          ? colors.onPrimary
+                          : holiday.type ===
+                            "Public"
+                          ? colors.dangerText
                           : holiday.type ===
                             "Company"
-                          ? "#2563EB"
-                          : "#7C3AED",
+                          ? colors.primaryText
+                          : colors.purple,
                     },
                   ]}
                 />
@@ -173,11 +184,11 @@ export default function HolidayCalendar({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     marginTop: 24,
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 22,
 
@@ -185,7 +196,7 @@ const styles = StyleSheet.create({
 
     borderWidth: 1,
 
-    borderColor: "#E6E9EF",
+    borderColor: colors.border,
 
     shadowColor: "#000",
 
@@ -206,7 +217,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#101828",
+    color: colors.text,
 
     marginBottom: 18,
   },
@@ -228,11 +239,11 @@ const styles = StyleSheet.create({
 
     fontWeight: "700",
 
-    color: "#475467",
+    color: colors.textSecondary,
   },
 
   sundayText: {
-    color: "#EF4444",
+    color: colors.dangerText,
   },
 
   grid: {

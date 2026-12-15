@@ -8,52 +8,53 @@ import {
 
 import { Ionicons } from "@expo/vector-icons";
 
-import COMPOFF_THEME from "../../constants/compOffTheme";
+import { useTheme } from "../../store/ThemeContext";
 
 export default function CompOffStatusChip({
   status = "Pending",
 }) {
+  const { colors } = useTheme();
 
   const getStatus = () => {
     switch (status) {
 
       case "Approved":
         return {
-          color: COMPOFF_THEME.colors.success,
+          color: colors.successText,
           background:
-            COMPOFF_THEME.colors.successLight,
+            colors.greenBg,
           icon: "checkmark-circle",
         };
 
       case "Rejected":
         return {
-          color: COMPOFF_THEME.colors.danger,
+          color: colors.dangerText,
           background:
-            COMPOFF_THEME.colors.dangerLight,
+            colors.redBg,
           icon: "close-circle",
         };
 
       case "Paid":
         return {
-          color: COMPOFF_THEME.colors.primary,
+          color: colors.primaryText,
           background:
-            COMPOFF_THEME.colors.primaryLight,
+            colors.primaryLight,
           icon: "wallet",
         };
 
       case "Processing":
         return {
-          color: COMPOFF_THEME.colors.secondary,
-          background: "#EEF2FF",
+          color: colors.primaryText,
+          background: colors.blueBg,
           icon: "sync",
         };
 
       case "Pending":
       default:
         return {
-          color: COMPOFF_THEME.colors.warning,
+          color: colors.warningText,
           background:
-            COMPOFF_THEME.colors.warningLight,
+            colors.yellowBg,
           icon: "time",
         };
     }

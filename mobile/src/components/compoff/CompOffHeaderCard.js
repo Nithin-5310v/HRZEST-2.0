@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -7,15 +7,19 @@ import {
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 
+import { useTheme } from "../../store/ThemeContext";
+
 export default function CompOffHeaderCard({
   employeeName = "John Doe",
   designation = "Software Engineer",
   department = "Engineering",
   availableDays = "4.5",
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <LinearGradient
-      colors={["#2563EB", "#214AA8"]}
+      colors={colors.brandGradient}
       start={{ x: 0, y: 0 }}
       end={{ x: 1, y: 1 }}
       style={styles.card}
@@ -33,7 +37,7 @@ export default function CompOffHeaderCard({
             <Ionicons
               name="person"
               size={26}
-              color="#2563EB"
+              color={colors.primaryText}
             />
           </View>
 
@@ -50,7 +54,7 @@ export default function CompOffHeaderCard({
               <Ionicons
                 name="business-outline"
                 size={12}
-                color="rgba(255,255,255,.75)"
+                color={colors.onBrandMuted}
               />
 
               <Text style={styles.department}>
@@ -100,7 +104,7 @@ export default function CompOffHeaderCard({
           <Ionicons
             name="calendar-clear"
             size={32}
-            color="#FFFFFF"
+            color={colors.onBrand}
           />
         </View>
       </View>
@@ -108,7 +112,7 @@ export default function CompOffHeaderCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   card: {
     borderRadius: 24,
 
@@ -182,7 +186,7 @@ const styles = StyleSheet.create({
 
     borderRadius: 27,
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.surface,
 
     justifyContent: "center",
 
@@ -200,7 +204,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#FFFFFF",
+    color: colors.onBrand,
   },
 
   designation: {
@@ -208,7 +212,7 @@ const styles = StyleSheet.create({
 
     fontSize: 13,
 
-    color: "rgba(255,255,255,.90)",
+    color: colors.onBrandMuted,
 
     fontWeight: "600",
   },
@@ -224,7 +228,7 @@ const styles = StyleSheet.create({
   department: {
     marginLeft: 5,
 
-    color: "rgba(255,255,255,.72)",
+    color: colors.onBrandMuted,
 
     fontSize: 12,
 
@@ -258,7 +262,7 @@ const styles = StyleSheet.create({
   },
 
   liveText: {
-    color: "#FFFFFF",
+    color: colors.onBrand,
 
     fontSize: 11,
 
@@ -289,7 +293,7 @@ const styles = StyleSheet.create({
   balanceLabel: {
     fontSize: 13,
 
-    color: "rgba(255,255,255,.72)",
+    color: colors.onBrandMuted,
 
     fontWeight: "600",
   },
@@ -307,7 +311,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#FFFFFF",
+    color: colors.onBrand,
 
     letterSpacing: -0.5,
   },
@@ -319,7 +323,7 @@ const styles = StyleSheet.create({
 
     fontSize: 16,
 
-    color: "#FFFFFF",
+    color: colors.onBrand,
 
     fontWeight: "700",
   },
@@ -329,7 +333,7 @@ const styles = StyleSheet.create({
 
     fontSize: 12,
 
-    color: "rgba(255,255,255,.70)",
+    color: colors.onBrandMuted,
 
     fontWeight: "500",
   },

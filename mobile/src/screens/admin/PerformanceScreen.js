@@ -15,7 +15,6 @@ import SafeAreaView from "../../components/SafeAreaView";
 import { DrawerActions } from "@react-navigation/native";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
-import THEME from "../../constants/theme";
 import { useTheme } from "../../store/ThemeContext";
 import AdminHeader from "../../components/admin/AdminHeader";
 import AdminSearchBar from "../../components/admin/AdminSearchBar";
@@ -138,12 +137,18 @@ export default function PerformanceScreen({ navigation }) {
             <RefreshControl
               refreshing={refreshing}
               onRefresh={onRefresh}
-              colors={[THEME.colors.primary]}
+              colors={[colors.primary]}
+              tintColor={colors.primaryText}
             />
           }
         >
           {/* Dynamic Performance Metric Header */}
-          <View style={styles.heroCard}>
+          <LinearGradient
+            colors={colors.brandGradient}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.heroCard}
+          >
             <Text style={styles.heroTitle}>Performance Overview</Text>
             <Text style={styles.heroSub}>Appraisals & Key Performance Indicators</Text>
             <View style={styles.heroStatsRow}>
@@ -166,7 +171,7 @@ export default function PerformanceScreen({ navigation }) {
                 <Text style={styles.heroStatLabel}>Top Performers</Text>
               </View>
             </View>
-          </View>
+          </LinearGradient>
 
           {/* Search */}
           <AdminSearchBar
@@ -186,14 +191,14 @@ export default function PerformanceScreen({ navigation }) {
           </View>
 
           {loading ? (
-            <ActivityIndicator size="large" color="#2563EB" style={{ marginTop: 30 }} />
+            <ActivityIndicator size="large" color={colors.primaryText} style={{ marginTop: 30 }} />
           ) : filteredReviews.length === 0 ? (
             <View style={{ padding: 32, alignItems: "center", justifyContent: "center", backgroundColor: colors.card, borderRadius: 16, marginTop: 12, borderWidth: 1, borderColor: colors.border }}>
               <Ionicons name="ribbon-outline" size={48} color={colors.textLight} />
-              <Text style={{ fontSize: 16, fontWeight: "700", color: "#344054", marginTop: 12 }}>
+              <Text style={{ fontSize: 16, fontWeight: "700", color: colors.textSecondary, marginTop: 12 }}>
                 No Performance Reviews Found
               </Text>
-              <Text style={{ fontSize: 13, color: "#475467", textAlign: "center", marginTop: 4 }}>
+              <Text style={{ fontSize: 13, color: colors.textSecondary, textAlign: "center", marginTop: 4 }}>
                 Performance appraisal cycles and KPI reviews will appear here once initiated.
               </Text>
             </View>
@@ -213,7 +218,7 @@ export default function PerformanceScreen({ navigation }) {
                   <Text style={styles.empRole}>{item.role}</Text>
                 </View>
                 <View style={styles.ratingBadge}>
-                  <Ionicons name="star" size={14} color="#F59E0B" />
+                  <Ionicons name="star" size={14} color={colors.warningText} />
                   <Text style={styles.ratingText}>{item.rating}</Text>
                 </View>
               </View>
@@ -278,22 +283,23 @@ export default function PerformanceScreen({ navigation }) {
 
         {/* Review Submission Modal */}
         <Modal visible={reviewModalVisible} transparent animationType="slide" onRequestClose={() => setReviewModalVisible(false)}>
-          <View style={{ flex: 1, backgroundColor: "rgba(15, 23, 42, 0.8)", justifyContent: "flex-end" }}>
+          <View style={{ flex: 1, backgroundColor: colors.overlay, justifyContent: "flex-end" }}>
             <View style={{ backgroundColor: colors.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 20, maxHeight: "85%" }}>
-              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 14, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: "#EEF1F5" }}>
+              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 14, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: colors.divider }}>
                 <Text style={{ fontSize: 17, fontWeight: "800", color: colors.text }}>
                   Q{CURRENT_QUARTER} {CURRENT_YEAR} Review -- {reviewTarget?.employeeName}
                 </Text>
                 <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close" onPress={() => setReviewModalVisible(false)}>
-                  <Ionicons name="close-circle" size={26} color="#475467" />
+                  <Ionicons name="close-circle" size={26} color={colors.textSecondary} />
                 </TouchableOpacity>
               </View>
 
               <ScrollView showsVerticalScrollIndicator={false}>
-                <Text style={{ fontSize: 11, fontWeight: "700", color: "#475467", marginTop: 4 }}>REVIEWER FEEDBACK</Text>
+                <Text style={{ fontSize: 11, fontWeight: "700", color: colors.textSecondary, marginTop: 4 }}>REVIEWER FEEDBACK</Text>
                 <TextInput
-                  style={{ backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: 10, marginTop: 4, minHeight: 90, textAlignVertical: "top" }}
+                  style={{ backgroundColor: colors.inputBg, borderWidth: 1, borderColor: colors.borderStrong, color: colors.text, borderRadius: 10, padding: 10, marginTop: 4, minHeight: 90, textAlignVertical: "top" }}
                   placeholder="Summarize this quarter's performance..."
+                  placeholderTextColor={colors.placeholder}
                   value={reviewFeedback}
                   onChangeText={setReviewFeedback}
                   multiline
@@ -305,21 +311,21 @@ export default function PerformanceScreen({ navigation }) {
 
                 <View style={{ flexDirection: "row", gap: 10, marginTop: 22, marginBottom: 10 }}>
                   <TouchableOpacity accessibilityRole="button"
-                    style={{ flex: 1, backgroundColor: "#EEF1F5", borderRadius: 14, paddingVertical: 14, alignItems: "center" }}
+                    style={{ flex: 1, backgroundColor: colors.surfaceAlt, borderRadius: 14, paddingVertical: 14, alignItems: "center" }}
                     onPress={() => handleSubmitReview("Draft")}
                     disabled={submittingReview}
                   >
-                    <Text style={{ fontWeight: "800", color: "#344054" }}>Save Draft</Text>
+                    <Text style={{ fontWeight: "800", color: colors.textSecondary }}>Save Draft</Text>
                   </TouchableOpacity>
                   <TouchableOpacity accessibilityRole="button"
-                    style={{ flex: 1, backgroundColor: "#2563EB", borderRadius: 14, paddingVertical: 14, alignItems: "center" }}
+                    style={{ flex: 1, backgroundColor: colors.primary, borderRadius: 14, paddingVertical: 14, alignItems: "center" }}
                     onPress={() => handleSubmitReview("Completed")}
                     disabled={submittingReview}
                   >
                     {submittingReview ? (
-                      <ActivityIndicator color="#FFFFFF" />
+                      <ActivityIndicator color={colors.onPrimary} />
                     ) : (
-                      <Text style={{ fontWeight: "800", color: "#FFFFFF" }}>Finalize Review</Text>
+                      <Text style={{ fontWeight: "800", color: colors.onPrimary }}>Finalize Review</Text>
                     )}
                   </TouchableOpacity>
                 </View>
@@ -336,7 +342,6 @@ const makeStyles = (colors) => StyleSheet.create({
   container: { flex: 1 },
   content: { paddingHorizontal: 20, paddingTop: 10 },
   heroCard: {
-    backgroundColor: "#2563EB",
     borderRadius: 24,
     padding: 20,
     marginBottom: 18,
@@ -351,8 +356,8 @@ const makeStyles = (colors) => StyleSheet.create({
     alignItems: "center",
     marginBottom: 20,
   },
-  heroSub: { color: "rgba(255,255,255,0.7)", fontSize: 12, fontWeight: "600" },
-  heroTitle: { color: "#FFFFFF", fontSize: 18, fontWeight: "800", marginTop: 4 },
+  heroSub: { color: colors.onBrandMuted, fontSize: 12, fontWeight: "600" },
+  heroTitle: { color: colors.onBrand, fontSize: 18, fontWeight: "800", marginTop: 4 },
   heroIconBadge: {
     width: 48,
     height: 48,
@@ -370,8 +375,8 @@ const makeStyles = (colors) => StyleSheet.create({
     borderTopColor: "rgba(255,255,255,0.15)",
   },
   heroStatItem: { alignItems: "center" },
-  heroStatValue: { color: "#FFFFFF", fontSize: 16, fontWeight: "800" },
-  heroStatLabel: { color: "rgba(255,255,255,0.7)", fontSize: 11, marginTop: 2 },
+  heroStatValue: { color: colors.onBrand, fontSize: 16, fontWeight: "800" },
+  heroStatLabel: { color: colors.onBrandMuted, fontSize: 11, marginTop: 2 },
   heroStatDivider: { width: 1, height: 28, backgroundColor: "rgba(255,255,255,0.15)" },
   sectionHeader: {
     flexDirection: "row",
@@ -381,7 +386,7 @@ const makeStyles = (colors) => StyleSheet.create({
     marginBottom: 12,
   },
   sectionTitle: { fontSize: 14, fontWeight: "800", color: colors.text },
-  sectionBadge: { fontSize: 12, fontWeight: "700", color: "#2563EB" },
+  sectionBadge: { fontSize: 12, fontWeight: "700", color: colors.primaryText },
   reviewCard: {
     backgroundColor: colors.card,
     borderRadius: 20,
@@ -403,26 +408,26 @@ const makeStyles = (colors) => StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
   },
-  avatarText: { fontSize: 15, fontWeight: "800", color: "#2563EB" },
+  avatarText: { fontSize: 15, fontWeight: "800", color: colors.primaryText },
   empName: { fontSize: 13, fontWeight: "700", color: colors.text },
-  empRole: { fontSize: 12, color: "#475467", marginTop: 2 },
+  empRole: { fontSize: 12, color: colors.textSecondary, marginTop: 2 },
   ratingBadge: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#FEF3C7",
+    backgroundColor: colors.yellowBg,
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 14,
   },
-  ratingText: { marginLeft: 4, fontSize: 14, fontWeight: "800", color: "#B45309" },
-  cardDivider: { height: 1, backgroundColor: "#EEF1F5", marginVertical: 12 },
+  ratingText: { marginLeft: 4, fontSize: 14, fontWeight: "800", color: colors.warningText },
+  cardDivider: { height: 1, backgroundColor: colors.divider, marginVertical: 12 },
   cardDetailsRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   detailLabel: { fontSize: 11, color: colors.textLight, fontWeight: "600" },
   detailValue: { fontSize: 14, fontWeight: "700", color: colors.text, marginTop: 2 },
   statusTag: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, marginTop: 2 },
-  statusCompleted: { backgroundColor: "#DCFCE7" },
-  statusProgress: { backgroundColor: "#E0F2FE" },
+  statusCompleted: { backgroundColor: colors.greenBg },
+  statusProgress: { backgroundColor: colors.blueBg },
   statusText: { fontSize: 11, fontWeight: "700" },
-  statusTextCompleted: { color: "#166534" },
-  statusTextProgress: { color: "#075985" },
+  statusTextCompleted: { color: colors.successText },
+  statusTextProgress: { color: colors.primaryText },
 });

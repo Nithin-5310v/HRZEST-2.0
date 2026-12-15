@@ -9,7 +9,7 @@ import * as api from '../../../api/client';
 import { shareBase64File } from '../../../utils/fileShare';
 
 jest.mock('../../../store/ThemeContext', () => ({
-  useTheme: () => ({ colors: new Proxy({ screenGradient: ['#fff', '#fff'] }, {
+  useTheme: () => ({ colors: new Proxy({ screenGradient: ['#fff', '#fff'], brandGradient: ['#2563EB', '#2563EB'] }, {
     get: (target, key) => (key in target ? target[key] : '#2563EB'),
   }) }),
 }));

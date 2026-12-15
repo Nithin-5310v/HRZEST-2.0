@@ -188,14 +188,14 @@ export default function OrganizationScreen({ navigation }) {
         <TouchableOpacity accessibilityRole="button" onPress={changeLogo} disabled={logoBusy} accessibilityLabel="Change logo">
           <View style={styles.logo}>
             {logoBusy ? (
-              <ActivityIndicator color={colors.primary} />
+              <ActivityIndicator color={colors.primaryText} />
             ) : org?.logo_url ? (
               <Image source={{ uri: `${API_BASE_URL}${org.logo_url}` }} style={styles.logoImage} accessibilityLabel="Company logo" />
             ) : (
               <Text style={styles.logoInitials}>{initials}</Text>
             )}
           </View>
-          <View style={styles.logoBadge}><Ionicons name="camera" size={12} color="#FFFFFF" /></View>
+          <View style={styles.logoBadge}><Ionicons name="camera" size={12} color={colors.onPrimary} /></View>
         </TouchableOpacity>
         <View style={{ flex: 1, marginLeft: 14 }}>
           <Text style={styles.orgName}>{org?.company_name}</Text>
@@ -209,7 +209,7 @@ export default function OrganizationScreen({ navigation }) {
           <Text style={styles.cardTitle}>Company details</Text>
           {!editing ? (
             <TouchableOpacity accessibilityRole="button" style={styles.editBtn} onPress={startEdit}>
-              <Ionicons name="create-outline" size={15} color={colors.primary} />
+              <Ionicons name="create-outline" size={15} color={colors.primaryText} />
               <Text style={styles.editBtnText}>Edit</Text>
             </TouchableOpacity>
           ) : null}
@@ -223,7 +223,7 @@ export default function OrganizationScreen({ navigation }) {
                 <TextInput
                   style={[styles.input, f.multiline && styles.inputMulti]}
                   placeholder={f.placeholder}
-                  placeholderTextColor={colors.textLight}
+                  placeholderTextColor={colors.placeholder}
                   value={draft[f.key]}
                   onChangeText={(v) => setDraft((d) => ({ ...d, [f.key]: v }))}
                   maxLength={f.maxLength}
@@ -239,7 +239,7 @@ export default function OrganizationScreen({ navigation }) {
                 <Text style={styles.btnGhostText}>Cancel</Text>
               </TouchableOpacity>
               <TouchableOpacity accessibilityRole="button" style={[styles.btn, styles.btnPrimary]} onPress={saveDetails} disabled={saving}>
-                {saving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.btnPrimaryText}>Save changes</Text>}
+                {saving ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.btnPrimaryText}>Save changes</Text>}
               </TouchableOpacity>
             </View>
           </>
@@ -254,7 +254,7 @@ export default function OrganizationScreen({ navigation }) {
       </View>
 
       <View style={styles.note}>
-        <Ionicons name="information-circle-outline" size={16} color={colors.primary} />
+        <Ionicons name="information-circle-outline" size={16} color={colors.primaryText} />
         <Text style={styles.noteText}>
           GSTIN and business documents{verification === "approved" ? " (verified)" : ""} are updated through
           document verification on the website. Work schedule and office location are in Settings.
@@ -277,14 +277,14 @@ export default function OrganizationScreen({ navigation }) {
         />
       ) : (
         <TouchableOpacity accessibilityRole="button" style={styles.addBtn} onPress={() => setEditor({ policy: null })}>
-          <Ionicons name="add-circle-outline" size={18} color="#FFFFFF" />
+          <Ionicons name="add-circle-outline" size={18} color={colors.onPrimary} />
           <Text style={styles.addBtnText}>Add a policy</Text>
         </TouchableOpacity>
       )}
 
       {!policies.length && !editor ? (
         <View style={[styles.card, styles.empty]}>
-          <Ionicons name="document-text-outline" size={40} color={colors.primary} />
+          <Ionicons name="document-text-outline" size={40} color={colors.primaryText} />
           <Text style={styles.emptyTitle}>No policies yet</Text>
           <Text style={styles.emptyText}>
             Add your company's terms & conditions, rules and HR policies. Published ones appear in every employee's Policies screen.
@@ -297,7 +297,7 @@ export default function OrganizationScreen({ navigation }) {
           <View style={styles.policyTop}>
             <Text style={styles.policyCategory}>{categoryLabel(p.category)}</Text>
             <View style={[styles.status, p.is_published ? styles.statusLive : styles.statusDraft]}>
-              <Text style={[styles.statusText, { color: p.is_published ? colors.success : colors.warning }]}>
+              <Text style={[styles.statusText, { color: p.is_published ? colors.successText : colors.warningText }]}>
                 {p.is_published ? "Published" : "Draft"}
               </Text>
             </View>
@@ -306,16 +306,16 @@ export default function OrganizationScreen({ navigation }) {
           <Text style={styles.policyBody} numberOfLines={3}>{p.body}</Text>
           <View style={styles.policyActions}>
             <TouchableOpacity accessibilityRole="button" style={styles.policyAction} onPress={() => setEditor({ policy: p })}>
-              <Ionicons name="create-outline" size={15} color={colors.primary} />
+              <Ionicons name="create-outline" size={15} color={colors.primaryText} />
               <Text style={styles.policyActionText}>Edit</Text>
             </TouchableOpacity>
             <TouchableOpacity accessibilityRole="button" style={styles.policyAction} onPress={() => togglePublished(p)}>
-              <Ionicons name={p.is_published ? "eye-off-outline" : "eye-outline"} size={15} color={colors.primary} />
+              <Ionicons name={p.is_published ? "eye-off-outline" : "eye-outline"} size={15} color={colors.primaryText} />
               <Text style={styles.policyActionText}>{p.is_published ? "Unpublish" : "Publish"}</Text>
             </TouchableOpacity>
             <TouchableOpacity accessibilityRole="button" style={styles.policyAction} onPress={() => confirmDelete(p)}>
-              <Ionicons name="trash-outline" size={15} color={colors.danger} />
-              <Text style={[styles.policyActionText, { color: colors.danger }]}>Delete</Text>
+              <Ionicons name="trash-outline" size={15} color={colors.dangerText} />
+              <Text style={[styles.policyActionText, { color: colors.dangerText }]}>Delete</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -340,7 +340,7 @@ export default function OrganizationScreen({ navigation }) {
         ))}
       </View>
       {loading ? (
-        <ActivityIndicator style={{ marginTop: 40 }} color={colors.primary} />
+        <ActivityIndicator style={{ marginTop: 40 }} color={colors.primaryText} />
       ) : (
         <ScrollView
           contentContainerStyle={styles.scrollContent}
@@ -364,8 +364,8 @@ const makeStyles = (colors) => StyleSheet.create({
   },
   segmentItem: { flex: 1, paddingVertical: 9, borderRadius: 999, alignItems: "center" },
   segmentActive: { backgroundColor: colors.primary },
-  segmentText: { fontSize: 13, fontWeight: "700", color: colors.primary },
-  segmentTextActive: { color: "#FFFFFF" },
+  segmentText: { fontSize: 13, fontWeight: "700", color: colors.primaryText },
+  segmentTextActive: { color: colors.onPrimary },
   card: {
     backgroundColor: colors.surface, borderRadius: 16, padding: 16, marginBottom: 14,
     shadowColor: "#101828", shadowOpacity: 0.06, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 2,
@@ -376,7 +376,7 @@ const makeStyles = (colors) => StyleSheet.create({
     justifyContent: "center", alignItems: "center",
   },
   logoImage: { width: 64, height: 64, resizeMode: "contain", backgroundColor: "#FFFFFF" },
-  logoInitials: { fontSize: 22, fontWeight: "800", color: colors.primary },
+  logoInitials: { fontSize: 22, fontWeight: "800", color: colors.primaryText },
   logoBadge: {
     position: "absolute", right: -4, bottom: -4, width: 22, height: 22, borderRadius: 11,
     backgroundColor: colors.primary, justifyContent: "center", alignItems: "center",
@@ -391,14 +391,14 @@ const makeStyles = (colors) => StyleSheet.create({
     flexDirection: "row", alignItems: "center", paddingHorizontal: 12, paddingVertical: 6,
     borderRadius: 999, backgroundColor: colors.blueBg,
   },
-  editBtnText: { marginLeft: 5, fontSize: 12.5, fontWeight: "700", color: colors.primary },
+  editBtnText: { marginLeft: 5, fontSize: 12.5, fontWeight: "700", color: colors.primaryText },
   row: { paddingVertical: 10, borderTopWidth: 1, borderTopColor: colors.border },
   rowLabel: { fontSize: 11.5, fontWeight: "700", color: colors.textSecondary, marginBottom: 3 },
   rowValue: { fontSize: 14, color: colors.text },
   rowEmpty: { color: colors.textLight },
   label: { fontSize: 10.5, fontWeight: "800", color: colors.textSecondary, letterSpacing: 0.6, marginBottom: 6 },
   input: {
-    minHeight: 46, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.background,
+    minHeight: 46, borderRadius: 12, borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: colors.inputBg,
     paddingHorizontal: 14, paddingVertical: 10, fontSize: 14, color: colors.text, marginBottom: 14,
   },
   inputMulti: { minHeight: 84 },
@@ -407,19 +407,19 @@ const makeStyles = (colors) => StyleSheet.create({
   btnGhost: { borderWidth: 1, borderColor: colors.border },
   btnGhostText: { fontSize: 13, fontWeight: "700", color: colors.textSecondary },
   btnPrimary: { backgroundColor: colors.primary, minWidth: 130 },
-  btnPrimaryText: { fontSize: 13, fontWeight: "800", color: "#FFFFFF" },
+  btnPrimaryText: { fontSize: 13, fontWeight: "800", color: colors.onPrimary },
   note: { flexDirection: "row", padding: 12, borderRadius: 12, backgroundColor: colors.blueBg },
   noteText: { flex: 1, marginLeft: 8, fontSize: 12, lineHeight: 17, color: colors.textSecondary },
   addBtn: {
     flexDirection: "row", alignItems: "center", justifyContent: "center", height: 46, borderRadius: 999,
     backgroundColor: colors.primary, marginBottom: 14,
   },
-  addBtnText: { marginLeft: 8, fontSize: 14, fontWeight: "800", color: "#FFFFFF" },
+  addBtnText: { marginLeft: 8, fontSize: 14, fontWeight: "800", color: colors.onPrimary },
   empty: { alignItems: "center", paddingVertical: 28 },
   emptyTitle: { fontSize: 16, fontWeight: "800", color: colors.text, marginTop: 10 },
   emptyText: { fontSize: 13, color: colors.textSecondary, textAlign: "center", lineHeight: 19, marginTop: 6 },
   policyTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 6 },
-  policyCategory: { fontSize: 11, fontWeight: "800", color: colors.primary, letterSpacing: 0.5, textTransform: "uppercase" },
+  policyCategory: { fontSize: 11, fontWeight: "800", color: colors.primaryText, letterSpacing: 0.5, textTransform: "uppercase" },
   status: { paddingHorizontal: 10, paddingVertical: 3, borderRadius: 999 },
   statusLive: { backgroundColor: colors.greenBg },
   statusDraft: { backgroundColor: colors.yellowBg },
@@ -428,5 +428,5 @@ const makeStyles = (colors) => StyleSheet.create({
   policyBody: { fontSize: 13, lineHeight: 19, color: colors.textSecondary },
   policyActions: { flexDirection: "row", marginTop: 12, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 10 },
   policyAction: { flexDirection: "row", alignItems: "center", marginRight: 18 },
-  policyActionText: { marginLeft: 5, fontSize: 12.5, fontWeight: "700", color: colors.primary },
+  policyActionText: { marginLeft: 5, fontSize: 12.5, fontWeight: "700", color: colors.primaryText },
 });

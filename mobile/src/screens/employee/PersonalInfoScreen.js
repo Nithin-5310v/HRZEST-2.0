@@ -101,14 +101,14 @@ export default function PersonalInfoScreen() {
 
       {loading ? (
         <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
-          <ActivityIndicator size="large" color={colors.primary} />
+          <ActivityIndicator size="large" color={colors.primaryText} />
         </View>
       ) : (
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
           {/* Summary Card */}
           <View style={styles.summaryCard}>
             <View style={styles.avatar}>
-              <Text style={{ fontSize: 18, fontWeight: "900", color: "#FFFFFF" }}>
+              <Text style={{ fontSize: 18, fontWeight: "900", color: colors.onPrimary }}>
                 {profile.fullName.charAt(0).toUpperCase()}
               </Text>
             </View>
@@ -119,7 +119,7 @@ export default function PersonalInfoScreen() {
             </View>
 
             <TouchableOpacity accessibilityRole="button" accessibilityLabel="Edit" style={styles.editBtn} onPress={() => setModalVisible(true)}>
-              <Ionicons name="create-outline" size={20} color={colors.primary} />
+              <Ionicons name="create-outline" size={20} color={colors.primaryText} />
             </TouchableOpacity>
           </View>
 
@@ -144,17 +144,17 @@ export default function PersonalInfoScreen() {
             </View>
 
             <Text style={styles.inputLabel}>GENDER</Text>
-            <TextInput style={styles.input} value={editGender} onChangeText={setEditGender} placeholder="Male / Female / Other" />
+            <TextInput style={styles.input} value={editGender} onChangeText={setEditGender} placeholderTextColor={colors.placeholder} placeholder="Male / Female / Other" />
 
             <Text style={styles.inputLabel}>DATE OF BIRTH</Text>
-            <TextInput style={styles.input} value={editDob} onChangeText={setEditDob} placeholder="YYYY-MM-DD" />
+            <TextInput style={styles.input} value={editDob} onChangeText={setEditDob} placeholderTextColor={colors.placeholder} placeholder="YYYY-MM-DD" />
 
             <Text style={styles.inputLabel}>BLOOD GROUP</Text>
-            <TextInput style={styles.input} value={editBloodGroup} onChangeText={setEditBloodGroup} placeholder="e.g. O+" />
+            <TextInput style={styles.input} value={editBloodGroup} onChangeText={setEditBloodGroup} placeholderTextColor={colors.placeholder} placeholder="e.g. O+" />
 
             <TouchableOpacity accessibilityRole="button" style={styles.saveModalBtn} onPress={handleSave} disabled={saving}>
               {saving ? (
-                <ActivityIndicator color="#FFFFFF" />
+                <ActivityIndicator color={colors.onPrimary} />
               ) : (
                 <Text style={styles.saveModalBtnText}>Save Personal Details</Text>
               )}
@@ -199,15 +199,15 @@ const makeStyles = (colors) => StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
   },
-  modalOverlay: { flex: 1, backgroundColor: "rgba(15, 23, 42, 0.75)", justifyContent: "center", padding: 20 },
+  modalOverlay: { flex: 1, backgroundColor: colors.overlay, justifyContent: "center", padding: 20 },
   modalContent: { backgroundColor: colors.card, borderRadius: 24, padding: 24 },
   modalHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 16 },
   modalTitle: { fontSize: 16, fontWeight: "800", color: colors.text },
   inputLabel: { fontSize: 11, fontWeight: "700", color: colors.textSecondary, marginTop: 10 },
   input: {
-    backgroundColor: colors.background,
+    backgroundColor: colors.inputBg,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.borderStrong,
     borderRadius: 10,
     padding: 10,
     marginTop: 4,
@@ -221,5 +221,5 @@ const makeStyles = (colors) => StyleSheet.create({
     alignItems: "center",
     marginTop: 20,
   },
-  saveModalBtnText: { color: "#FFFFFF", fontWeight: "700", fontSize: 15 },
+  saveModalBtnText: { color: colors.onPrimary, fontWeight: "700", fontSize: 15 },
 });

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -7,50 +7,55 @@ import {
 
 import { Ionicons } from "@expo/vector-icons";
 
+import { useTheme } from "../../store/ThemeContext";
+
 export default function TicketStatusBadge({
   status = "Open",
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+
   const getStatus = () => {
     switch (status) {
       case "Open":
         return {
-          color: "#EA580C",
-          background: "#FFF7ED",
+          color: colors.warningText,
+          background: colors.yellowBg,
           icon: "alert-circle",
         };
 
       case "In Progress":
         return {
-          color: "#2563EB",
-          background: "#EEF4FF",
+          color: colors.primaryText,
+          background: colors.primaryLight,
           icon: "sync",
         };
 
       case "Resolved":
         return {
-          color: "#22C55E",
-          background: "#ECFDF5",
+          color: colors.successText,
+          background: colors.greenBg,
           icon: "checkmark-circle",
         };
 
       case "Closed":
         return {
-          color: "#475467",
-          background: "#EEF1F5",
+          color: colors.textSecondary,
+          background: colors.surfaceAlt,
           icon: "archive",
         };
 
       case "Rejected":
         return {
-          color: "#DC2626",
-          background: "#FEF2F2",
+          color: colors.dangerText,
+          background: colors.redBg,
           icon: "close-circle",
         };
 
       default:
         return {
-          color: "#475467",
-          background: "#F4F6F9",
+          color: colors.textSecondary,
+          background: colors.surfaceAlt,
           icon: "ellipse",
         };
     }
@@ -88,7 +93,7 @@ export default function TicketStatusBadge({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     flexDirection: "row",
 

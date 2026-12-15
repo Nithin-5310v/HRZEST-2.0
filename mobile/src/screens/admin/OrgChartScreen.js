@@ -74,11 +74,17 @@ export default function OrgChartScreen({ navigation }) {
               refreshing={refreshing}
               onRefresh={onRefresh}
               colors={[colors.primary]}
+              tintColor={colors.primaryText}
             />
           }
         >
           {/* Company Summary Box */}
-          <View style={styles.execCard}>
+          <LinearGradient
+            colors={colors.brandGradient}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.execCard}
+          >
             <View style={styles.execBadge}>
               <Text style={styles.execBadgeText}>ORGANIZATION</Text>
             </View>
@@ -88,7 +94,7 @@ export default function OrgChartScreen({ navigation }) {
                 {total} Total Staff • {tree.length} Reporting Root{tree.length !== 1 ? "s" : ""}
               </Text>
             </View>
-          </View>
+          </LinearGradient>
 
           <View style={styles.treeConnector} />
 
@@ -97,7 +103,7 @@ export default function OrgChartScreen({ navigation }) {
           </View>
 
           {loading ? (
-            <ActivityIndicator size="large" color="#2563EB" style={{ marginTop: 20 }} />
+            <ActivityIndicator size="large" color={colors.primaryText} style={{ marginTop: 20 }} />
           ) : tree.length === 0 ? (
             <View style={styles.emptyCard}>
               <Ionicons name="git-network-outline" size={40} color={colors.textLight} />
@@ -119,7 +125,7 @@ function OrgNode({ node, depth, styles, colors }) {
     <View style={{ marginLeft: depth * 18 }}>
       <View style={styles.nodeCard}>
         <View style={styles.nodeIconBadge}>
-          <Ionicons name="person" size={18} color="#2563EB" />
+          <Ionicons name="person" size={18} color={colors.primaryText} />
         </View>
         <View style={{ flex: 1, marginLeft: 12 }}>
           <Text style={styles.nodeName}>{node.name}</Text>
@@ -144,7 +150,6 @@ const makeStyles = (colors) => StyleSheet.create({
   container: { flex: 1 },
   content: { paddingHorizontal: 20, paddingTop: 10 },
   execCard: {
-    backgroundColor: "#2563EB",
     borderRadius: 24,
     padding: 20,
     alignItems: "center",
@@ -157,14 +162,14 @@ const makeStyles = (colors) => StyleSheet.create({
     borderRadius: 12,
     marginBottom: 8,
   },
-  execBadgeText: { color: "#BFDBFE", fontSize: 10, fontWeight: "800", letterSpacing: 1 },
-  execName: { color: "#FFFFFF", fontSize: 16, fontWeight: "800" },
+  execBadgeText: { color: colors.onBrandMuted, fontSize: 10, fontWeight: "800", letterSpacing: 1 },
+  execName: { color: colors.onBrand, fontSize: 16, fontWeight: "800" },
   execStats: { marginTop: 14, paddingTop: 10, borderTopWidth: 1, borderTopColor: "rgba(255,255,255,0.15)" },
-  execStatsText: { color: "#FFFFFF", fontSize: 12, fontWeight: "600" },
+  execStatsText: { color: colors.onBrand, fontSize: 12, fontWeight: "600" },
   treeConnector: {
     width: 2,
     height: 24,
-    backgroundColor: "#D0D5DD",
+    backgroundColor: colors.borderStrong,
     alignSelf: "center",
     marginVertical: 4,
   },
@@ -178,7 +183,7 @@ const makeStyles = (colors) => StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
   },
-  emptyText: { marginTop: 10, fontSize: 13, color: "#475467", fontWeight: "600" },
+  emptyText: { marginTop: 10, fontSize: 13, color: colors.textSecondary, fontWeight: "600" },
   nodeCard: {
     flexDirection: "row",
     alignItems: "center",
@@ -198,12 +203,12 @@ const makeStyles = (colors) => StyleSheet.create({
     alignItems: "center",
   },
   nodeName: { fontSize: 13, fontWeight: "700", color: colors.text },
-  nodeRole: { fontSize: 11, color: "#475467", marginTop: 2, fontWeight: "600" },
+  nodeRole: { fontSize: 11, color: colors.textSecondary, marginTop: 2, fontWeight: "600" },
   countBadge: {
-    backgroundColor: "#EEF1F5",
+    backgroundColor: colors.surfaceAlt,
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 12,
   },
-  countText: { fontSize: 11, fontWeight: "700", color: "#344054" },
+  countText: { fontSize: 11, fontWeight: "700", color: colors.textSecondary },
 });

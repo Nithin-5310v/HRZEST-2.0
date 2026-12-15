@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 
 import {
   View,
@@ -9,6 +9,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 
 import SALARY_THEME from "../../../constants/salaryTheme";
+import { useTheme } from "../../../store/ThemeContext";
 
 function StatCard({
   title,
@@ -16,6 +17,7 @@ function StatCard({
   icon,
   color,
   backgroundColor,
+  styles,
 }) {
   return (
     <View style={styles.card}>
@@ -58,46 +60,52 @@ export default function SalaryStatsGrid({
   deductions,
   netSalary,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.container}>
 
       <StatCard
+        styles={styles}
         title="Employees"
         value={totalEmployees}
         icon="people-outline"
-        color={SALARY_THEME.colors.primary}
+        color={colors.primaryText}
         backgroundColor={
-          SALARY_THEME.colors.primaryLight
+          colors.primaryLight
         }
       />
 
       <StatCard
+        styles={styles}
         title="Gross Salary"
         value={`₹ ${grossSalary.toLocaleString()}`}
         icon="wallet-outline"
-        color={SALARY_THEME.colors.success}
+        color={colors.successText}
         backgroundColor={
-          SALARY_THEME.colors.successLight
+          colors.greenBg
         }
       />
 
       <StatCard
+        styles={styles}
         title="Deductions"
         value={`₹ ${deductions.toLocaleString()}`}
         icon="remove-circle-outline"
-        color={SALARY_THEME.colors.danger}
+        color={colors.dangerText}
         backgroundColor={
-          SALARY_THEME.colors.dangerLight
+          colors.redBg
         }
       />
 
       <StatCard
+        styles={styles}
         title="Net Salary"
         value={`₹ ${netSalary.toLocaleString()}`}
         icon="cash-outline"
-        color={SALARY_THEME.colors.warning}
+        color={colors.warningText}
         backgroundColor={
-          SALARY_THEME.colors.warningLight
+          colors.yellowBg
         }
       />
 
@@ -105,7 +113,7 @@ export default function SalaryStatsGrid({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -117,7 +125,7 @@ const styles = StyleSheet.create({
     width: "48%",
 
     backgroundColor:
-      SALARY_THEME.colors.surface,
+      colors.card,
 
     borderRadius:
       SALARY_THEME.radius.lg,
@@ -129,7 +137,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
 
     borderColor:
-      SALARY_THEME.colors.border,
+      colors.border,
 
     ...SALARY_THEME.shadow,
   },
@@ -154,7 +162,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
 
     color:
-      SALARY_THEME.colors.textPrimary,
+      colors.text,
   },
 
   title: {
@@ -165,6 +173,6 @@ const styles = StyleSheet.create({
     fontWeight: "600",
 
     color:
-      SALARY_THEME.colors.textMuted,
+      colors.textSecondary,
   },
 });

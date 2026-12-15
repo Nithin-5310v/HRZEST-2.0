@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -6,6 +6,8 @@ import {
   StyleSheet,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+
+import { useTheme } from "../../store/ThemeContext";
 
 const MONTHS = [
   "January",
@@ -28,6 +30,8 @@ export default function MonthYearPicker({
   onPrevious,
   onNext,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.container}>
       {/* Header */}
@@ -52,7 +56,7 @@ export default function MonthYearPicker({
             <Ionicons
               name="chevron-back"
               size={20}
-              color="#2563EB"
+              color={colors.primaryText}
             />
           </TouchableOpacity>
 
@@ -64,7 +68,7 @@ export default function MonthYearPicker({
             <Ionicons
               name="chevron-forward"
               size={20}
-              color="#2563EB"
+              color={colors.primaryText}
             />
           </TouchableOpacity>
         </View>
@@ -76,7 +80,7 @@ export default function MonthYearPicker({
         <Ionicons
           name="calendar-outline"
           size={18}
-          color="#2563EB"
+          color={colors.primaryText}
         />
 
         <Text style={styles.badgeText}>
@@ -87,7 +91,7 @@ export default function MonthYearPicker({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     marginBottom: 18,
   },
@@ -100,7 +104,7 @@ const styles = StyleSheet.create({
 
   smallTitle: {
     fontSize: 13,
-    color: "#475467",
+    color: colors.textSecondary,
     fontWeight: "600",
   },
 
@@ -108,7 +112,7 @@ const styles = StyleSheet.create({
     marginTop: 3,
     fontSize: 28,
     fontWeight: "800",
-    color: "#101828",
+    color: colors.text,
   },
 
   navigation: {
@@ -120,7 +124,7 @@ const styles = StyleSheet.create({
     height: 42,
     borderRadius: 12,
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     justifyContent: "center",
     alignItems: "center",
@@ -145,7 +149,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     alignSelf: "flex-start",
 
-    backgroundColor: "#EEF4FF",
+    backgroundColor: colors.primaryLight,
 
     paddingHorizontal: 14,
     paddingVertical: 8,
@@ -155,7 +159,7 @@ const styles = StyleSheet.create({
 
   badgeText: {
     marginLeft: 8,
-    color: "#2563EB",
+    color: colors.primaryText,
     fontSize: 14,
     fontWeight: "700",
   },

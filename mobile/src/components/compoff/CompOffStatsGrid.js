@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -6,38 +6,40 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
-const DATA = [
+import { useTheme } from "../../store/ThemeContext";
+
+const data = (colors) => [
   {
     key: "otHours",
     title: "Overtime",
     subtitle: "Hours Worked",
     icon: "time-outline",
-    color: "#2563EB",
-    bg: "#EEF4FF",
+    color: colors.primaryText,
+    bg: colors.primaryLight,
   },
   {
     key: "availableDays",
     title: "Available",
     subtitle: "Comp-off Balance",
     icon: "calendar-clear-outline",
-    color: "#16A34A",
-    bg: "#ECFDF5",
+    color: colors.successText,
+    bg: colors.greenBg,
   },
   {
     key: "usedDays",
     title: "Used",
     subtitle: "Days Consumed",
     icon: "trending-down-outline",
-    color: "#EA580C",
-    bg: "#FFF7ED",
+    color: colors.analytics,
+    bg: colors.yellowBg,
   },
   {
     key: "earnedDays",
     title: "Earned",
     subtitle: "Lifetime Total",
     icon: "sparkles-outline",
-    color: "#7C3AED",
-    bg: "#F5F3FF",
+    color: colors.purple,
+    bg: colors.purpleBg,
   },
 ];
 
@@ -47,6 +49,9 @@ export default function CompOffStatsGrid({
   usedDays = "0.0",
   earnedDays = "0.0",
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const DATA = data(colors);
   const values = {
     otHours,
     availableDays,
@@ -83,7 +88,7 @@ export default function CompOffStatsGrid({
               <Ionicons
                 name="ellipsis-horizontal"
                 size={15}
-                color="#667085"
+                color={colors.textLight}
               />
             </View>
           </View>
@@ -118,7 +123,7 @@ export default function CompOffStatsGrid({
             <Ionicons
               name="arrow-forward"
               size={14}
-              color="#D0D5DD"
+              color={colors.borderStrong}
             />
           </View>
         </View>
@@ -127,7 +132,7 @@ export default function CompOffStatsGrid({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -139,7 +144,7 @@ const styles = StyleSheet.create({
   card: {
     width: "48.2%",
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 18,
 
@@ -148,7 +153,7 @@ const styles = StyleSheet.create({
     marginBottom: 12,
 
     borderWidth: 1,
-    borderColor: "#EDF2F7",
+    borderColor: colors.border,
 
     shadowColor: "#101828",
     shadowOpacity: 0.04,
@@ -186,7 +191,7 @@ const styles = StyleSheet.create({
 
     borderRadius: 8,
 
-    backgroundColor: "#F4F6F9",
+    backgroundColor: colors.surfaceAlt,
 
     justifyContent: "center",
 
@@ -202,7 +207,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#101828",
+    color: colors.text,
 
     letterSpacing: -0.4,
   },
@@ -214,7 +219,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "700",
 
-    color: "#344054",
+    color: colors.textSecondary,
   },
 
   subtitle: {
@@ -222,7 +227,7 @@ const styles = StyleSheet.create({
 
     fontSize: 11,
 
-    color: "#667085",
+    color: colors.textLight,
 
     fontWeight: "600",
   },
@@ -240,7 +245,7 @@ const styles = StyleSheet.create({
 
     borderTopWidth: 1,
 
-    borderTopColor: "#EEF1F5",
+    borderTopColor: colors.divider,
   },
     footerLeft: {
     flexDirection: "row",
@@ -252,7 +257,7 @@ const styles = StyleSheet.create({
     height: 7,
     borderRadius: 4,
 
-    backgroundColor: "#22C55E",
+    backgroundColor: colors.successText,
 
     marginRight: 6,
   },
@@ -260,7 +265,7 @@ const styles = StyleSheet.create({
   footerText: {
     fontSize: 11,
 
-    color: "#667085",
+    color: colors.textLight,
 
     fontWeight: "600",
   },
@@ -271,7 +276,7 @@ const styles = StyleSheet.create({
     top: 14,
     right: 14,
 
-    backgroundColor: "#F4F6F9",
+    backgroundColor: colors.surfaceAlt,
 
     borderRadius: 20,
 
@@ -284,13 +289,13 @@ const styles = StyleSheet.create({
 
     fontWeight: "700",
 
-    color: "#475467",
+    color: colors.textSecondary,
   },
 
   divider: {
     height: 1,
 
-    backgroundColor: "#EEF1F5",
+    backgroundColor: colors.divider,
 
     marginVertical: 12,
   },
@@ -324,7 +329,7 @@ const styles = StyleSheet.create({
   metricLabel: {
     fontSize: 12,
 
-    color: "#475467",
+    color: colors.textSecondary,
 
     fontWeight: "600",
   },
@@ -332,7 +337,7 @@ const styles = StyleSheet.create({
   metricNumber: {
     fontSize: 18,
 
-    color: "#101828",
+    color: colors.text,
 
     fontWeight: "800",
   },

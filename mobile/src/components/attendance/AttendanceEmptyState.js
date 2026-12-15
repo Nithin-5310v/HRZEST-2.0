@@ -1,14 +1,18 @@
-import React from "react";
+import React, { useMemo } from "react";
 import { View, Text, StyleSheet } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
+import { useTheme } from "../../store/ThemeContext";
+
 export default function AttendanceEmptyState() {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.container}>
       <Ionicons
         name="calendar-outline"
         size={70}
-        color="#D0D5DD"
+        color={colors.borderStrong}
       />
 
       <Text style={styles.title}>
@@ -22,7 +26,7 @@ export default function AttendanceEmptyState() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     marginTop: 40,
     alignItems: "center",
@@ -34,13 +38,13 @@ const styles = StyleSheet.create({
     marginTop: 16,
     fontSize: 18,
     fontWeight: "700",
-    color: "#2563EB",
+    color: colors.primaryText,
   },
 
   subtitle: {
     marginTop: 8,
     textAlign: "center",
-    color: "#475467",
+    color: colors.textSecondary,
     fontSize: 14,
     lineHeight: 22,
   },

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -7,6 +7,7 @@ import {
 } from "react-native";
 
 import { Ionicons } from "@expo/vector-icons";
+import { useTheme } from "../../store/ThemeContext";
 
 export default function EmployeeAttendanceCard({
 
@@ -17,6 +18,8 @@ export default function EmployeeAttendanceCard({
   onCheckIn,
 
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
 
   const loginTime = attendance?.login_time || attendance?.check_in || (attendance?.status === "Checked In" ? "Present" : null);
   const logoutTime = attendance?.logout_time || attendance?.check_out;
@@ -48,7 +51,7 @@ export default function EmployeeAttendanceCard({
       {/* Time */}
       <View style={styles.timeContainer}>
         <View style={styles.timeBox}>
-          <Ionicons name="log-in-outline" size={18} color="#16A34A" />
+          <Ionicons name="log-in-outline" size={18} color={colors.successText} />
           <Text style={styles.timeLabel}>Check In</Text>
           <Text style={styles.timeValue}>
             {loginTime ? (loginTime.length > 5 ? loginTime.slice(0, 5) : loginTime) : "--:--"}
@@ -58,7 +61,7 @@ export default function EmployeeAttendanceCard({
         <View style={styles.divider} />
 
         <View style={styles.timeBox}>
-          <Ionicons name="log-out-outline" size={18} color="#DC2626" />
+          <Ionicons name="log-out-outline" size={18} color={colors.dangerText} />
           <Text style={styles.timeLabel}>Check Out</Text>
           <Text style={styles.timeValue}>
             {logoutTime ? (logoutTime.length > 5 ? logoutTime.slice(0, 5) : logoutTime) : "--:--"}
@@ -88,10 +91,10 @@ export default function EmployeeAttendanceCard({
             {
               backgroundColor:
                 checkedIn
-                  ? "#22C55E"
+                  ? colors.successText
                   : completed
-                  ? "#2563EB"
-                  : "#D0D5DD",
+                  ? colors.primaryText
+                  : colors.borderStrong,
             },
           ]}
         />
@@ -119,7 +122,7 @@ export default function EmployeeAttendanceCard({
               : "log-in-outline"
           }
           size={20}
-          color="#FFFFFF"
+          color={colors.onPrimary}
         />
         <Text style={styles.buttonText}>
           {checking
@@ -134,11 +137,11 @@ export default function EmployeeAttendanceCard({
   );
 
 }
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
 
   card: {
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 24,
 
@@ -148,9 +151,9 @@ const styles = StyleSheet.create({
 
     borderWidth: 1,
 
-    borderColor: "#E9EEF5",
+    borderColor: colors.border,
 
-    shadowColor: "#101828",
+    shadowColor: colors.shadow,
 
     shadowOpacity: 0.05,
 
@@ -183,7 +186,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#101828",
+    color: colors.text,
 
   },
 
@@ -193,7 +196,7 @@ const styles = StyleSheet.create({
 
     fontSize: 13,
 
-    color: "#475467",
+    color: colors.textSecondary,
 
   },
 
@@ -203,7 +206,7 @@ const styles = StyleSheet.create({
 
     alignItems: "center",
 
-    backgroundColor: "#ECFDF5",
+    backgroundColor: colors.greenBg,
 
     paddingHorizontal: 12,
 
@@ -221,7 +224,7 @@ const styles = StyleSheet.create({
 
     borderRadius: 4,
 
-    backgroundColor: "#22C55E",
+    backgroundColor: colors.successText,
 
     marginRight: 6,
 
@@ -229,7 +232,7 @@ const styles = StyleSheet.create({
 
   liveText: {
 
-    color: "#16A34A",
+    color: colors.successText,
 
     fontWeight: "700",
 
@@ -245,7 +248,7 @@ const styles = StyleSheet.create({
 
     justifyContent: "space-between",
 
-    backgroundColor: "#F4F6F9",
+    backgroundColor: colors.surfaceAlt,
 
     borderRadius: 18,
 
@@ -261,7 +264,7 @@ const styles = StyleSheet.create({
 
     height: 55,
 
-    backgroundColor: "#E5E7EB",
+    backgroundColor: colors.border,
 
   },
 
@@ -277,7 +280,7 @@ const styles = StyleSheet.create({
 
     marginTop: 8,
 
-    color: "#475467",
+    color: colors.textSecondary,
 
     fontSize: 12,
 
@@ -291,7 +294,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#101828",
+    color: colors.text,
 
   },
 
@@ -311,7 +314,7 @@ const styles = StyleSheet.create({
 
     fontSize: 12,
 
-    color: "#667085",
+    color: colors.textLight,
 
     marginBottom: 4,
 
@@ -323,7 +326,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "700",
 
-    color: "#101828",
+    color: colors.text,
 
   },
 
@@ -353,13 +356,13 @@ const styles = StyleSheet.create({
 
   checkinButton: {
 
-    backgroundColor: "#2563EB",
+    backgroundColor: colors.primary,
 
   },
 
   checkoutButton: {
 
-    backgroundColor: "#EF4444",
+    backgroundColor: colors.danger,
 
   },
 
@@ -367,7 +370,7 @@ const styles = StyleSheet.create({
 
     marginLeft: 10,
 
-    color: "#FFFFFF",
+    color: colors.onPrimary,
 
     fontWeight: "700",
 
@@ -376,12 +379,12 @@ const styles = StyleSheet.create({
   },
 
   reloginButton: {
-    backgroundColor: "#3B82F6",
+    backgroundColor: colors.primary,
   },
 
   completedBox: {
 
-    backgroundColor: "#ECFDF5",
+    backgroundColor: colors.greenBg,
 
     borderRadius: 16,
 
@@ -399,7 +402,7 @@ const styles = StyleSheet.create({
 
     marginLeft: 8,
 
-    color: "#15803D",
+    color: colors.successText,
 
     fontWeight: "700",
 

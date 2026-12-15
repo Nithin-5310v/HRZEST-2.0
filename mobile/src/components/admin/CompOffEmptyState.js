@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 
 import {
   View,
@@ -9,7 +9,7 @@ import {
 
 import { Ionicons } from "@expo/vector-icons";
 
-import COMPOFF_THEME from "../../constants/compOffTheme";
+import { useTheme } from "../../store/ThemeContext";
 
 export default function CompOffEmptyState({
   title = "No Records Found",
@@ -17,6 +17,8 @@ export default function CompOffEmptyState({
   buttonTitle = "Refresh",
   onPress,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.card}>
 
@@ -29,7 +31,7 @@ export default function CompOffEmptyState({
           <Ionicons
             name="document-text-outline"
             size={64}
-            color={COMPOFF_THEME.colors.primary}
+            color={colors.primaryText}
           />
 
         </View>
@@ -59,7 +61,7 @@ export default function CompOffEmptyState({
         <Ionicons
           name="refresh-outline"
           size={20}
-          color="#FFFFFF"
+          color={colors.onPrimary}
         />
 
         <Text style={styles.buttonText}>
@@ -72,11 +74,11 @@ export default function CompOffEmptyState({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
 
   card: {
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 28,
 
@@ -89,9 +91,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
 
     borderColor:
-      COMPOFF_THEME.colors.border,
-
-    ...COMPOFF_THEME.shadow,
+      colors.border,
   },
 
   iconContainer: {
@@ -102,7 +102,7 @@ const styles = StyleSheet.create({
 
     borderRadius: 65,
 
-    backgroundColor: "#F4F6F9",
+    backgroundColor: colors.surfaceAlt,
 
     justifyContent: "center",
 
@@ -120,7 +120,7 @@ const styles = StyleSheet.create({
     borderRadius: 47,
 
     backgroundColor:
-      COMPOFF_THEME.colors.primaryLight,
+      colors.primaryLight,
 
     justifyContent: "center",
 
@@ -134,7 +134,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
 
     color:
-      COMPOFF_THEME.colors.textPrimary,
+      colors.text,
 
     textAlign: "center",
   },
@@ -150,7 +150,7 @@ const styles = StyleSheet.create({
     lineHeight: 24,
 
     color:
-      COMPOFF_THEME.colors.textMuted,
+      colors.textSecondary,
 
     paddingHorizontal: 12,
   },
@@ -166,15 +166,13 @@ const styles = StyleSheet.create({
     borderRadius: 16,
 
     backgroundColor:
-      COMPOFF_THEME.colors.primary,
+      colors.primary,
 
     flexDirection: "row",
 
     justifyContent: "center",
 
     alignItems: "center",
-
-    ...COMPOFF_THEME.shadow,
   },
 
   buttonText: {
@@ -185,7 +183,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#FFFFFF",
+    color: colors.onPrimary,
   },
 
 });

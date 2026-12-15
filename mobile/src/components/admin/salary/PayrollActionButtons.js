@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 
 import {
   View,
@@ -10,6 +10,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 
 import SALARY_THEME from "../../../constants/salaryTheme";
+import { useTheme } from "../../../store/ThemeContext";
 
 const ActionButton = ({
   icon,
@@ -17,7 +18,10 @@ const ActionButton = ({
   color,
   background,
   onPress,
-}) => (
+}) => {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  return (
   <TouchableOpacity accessibilityRole="button"
     activeOpacity={0.85}
     style={[
@@ -32,7 +36,7 @@ const ActionButton = ({
       style={[
         styles.iconContainer,
         {
-          backgroundColor: "#FFFFFF",
+          backgroundColor: colors.card,
         },
       ]}
     >
@@ -47,7 +51,8 @@ const ActionButton = ({
       {title}
     </Text>
   </TouchableOpacity>
-);
+  );
+};
 
 export default function PayrollActionButtons({
   onGenerate,
@@ -55,6 +60,8 @@ export default function PayrollActionButtons({
   onEmail,
   onMore,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.container}>
       <Text style={styles.sectionTitle}>
@@ -66,32 +73,32 @@ export default function PayrollActionButtons({
         <ActionButton
           title="Generate"
           icon="flash-outline"
-          color={SALARY_THEME.colors.primary}
-          background="#EFF6FF"
+          color={colors.primaryText}
+          background={colors.blueBg}
           onPress={onGenerate}
         />
 
         <ActionButton
           title="Export"
           icon="download-outline"
-          color={SALARY_THEME.colors.success}
-          background="#ECFDF5"
+          color={colors.successText}
+          background={colors.greenBg}
           onPress={onExport}
         />
 
         <ActionButton
           title="Email"
           icon="mail-outline"
-          color={SALARY_THEME.colors.warning}
-          background="#FFFBEB"
+          color={colors.warningText}
+          background={colors.yellowBg}
           onPress={onEmail}
         />
 
         <ActionButton
           title="More"
           icon="ellipsis-horizontal"
-          color={SALARY_THEME.colors.purple}
-          background="#F5F3FF"
+          color={colors.purple}
+          background={colors.purpleBg}
           onPress={onMore}
         />
 
@@ -100,7 +107,7 @@ export default function PayrollActionButtons({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     marginBottom: 20,
   },
@@ -109,7 +116,7 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: "700",
     color:
-      SALARY_THEME.colors.textPrimary,
+      colors.text,
     marginBottom: 16,
   },
 
@@ -131,7 +138,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
 
     borderColor:
-      SALARY_THEME.colors.border,
+      colors.border,
   },
 
   iconContainer: {
@@ -154,7 +161,7 @@ const styles = StyleSheet.create({
     fontWeight: "700",
 
     color:
-      SALARY_THEME.colors.textPrimary,
+      colors.text,
 
     textAlign: "center",
   },

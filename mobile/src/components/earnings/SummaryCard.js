@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -6,25 +6,29 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
+import { useTheme } from "../../store/ThemeContext";
+
 export default function SummaryCard({
   icon,
   title,
   value,
-  color = "#2563EB",
-  background = "#EEF4FF",
+  color,
+  background,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.container}>
       <View
         style={[
           styles.iconContainer,
-          { backgroundColor: background },
+          { backgroundColor: background || colors.primaryLight },
         ]}
       >
         <Ionicons
           name={icon}
           size={24}
-          color={color}
+          color={color || colors.primaryText}
         />
       </View>
 
@@ -41,12 +45,12 @@ export default function SummaryCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     flexDirection: "row",
     alignItems: "center",
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 20,
 
@@ -55,9 +59,9 @@ const styles = StyleSheet.create({
     marginBottom: 14,
 
     borderWidth: 1,
-    borderColor: "#E6E9EF",
+    borderColor: colors.border,
 
-    shadowColor: "#101828",
+    shadowColor: colors.shadow,
     shadowOpacity: 0.04,
     shadowRadius: 10,
     shadowOffset: {
@@ -86,7 +90,7 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 14,
     fontWeight: "600",
-    color: "#475467",
+    color: colors.textSecondary,
   },
 
   value: {
@@ -96,6 +100,6 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#101828",
+    color: colors.text,
   },
 });

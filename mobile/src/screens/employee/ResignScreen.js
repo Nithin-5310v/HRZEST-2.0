@@ -107,7 +107,7 @@ export default function ResignScreen() {
   if (loading) {
     return (
       <LinearGradient colors={colors.screenGradient} style={styles.centerContainer}>
-        <ActivityIndicator size="large" color={colors.primary} />
+        <ActivityIndicator size="large" color={colors.primaryText} />
       </LinearGradient>
     );
   }
@@ -131,7 +131,7 @@ export default function ResignScreen() {
               <View style={styles.statusHeaderRow}>
                 <View style={styles.statusTitleGroup}>
                   <Text style={styles.statusHeaderLabel}>CURRENT STATUS</Text>
-                  <Text style={[styles.statusHeaderTitle, { color: isAccepted ? colors.success : colors.warning }]}>
+                  <Text style={[styles.statusHeaderTitle, { color: isAccepted ? colors.successText : colors.warningText }]}>
                     {existing.status}
                   </Text>
                 </View>
@@ -139,10 +139,10 @@ export default function ResignScreen() {
                   <Ionicons
                     name={isAccepted ? "checkmark-circle" : "time"}
                     size={14}
-                    color={isAccepted ? colors.success : colors.warning}
+                    color={isAccepted ? colors.successText : colors.warningText}
                     style={{ marginRight: 4 }}
                   />
-                  <Text style={[styles.badgeText, { color: isAccepted ? colors.success : colors.warning }]}>
+                  <Text style={[styles.badgeText, { color: isAccepted ? colors.successText : colors.warningText }]}>
                     {existing.status}
                   </Text>
                 </View>
@@ -152,7 +152,7 @@ export default function ResignScreen() {
 
               <View style={styles.detailItem}>
                 <View style={styles.detailIconCircle}>
-                  <Ionicons name="calendar-outline" size={16} color={colors.danger} />
+                  <Ionicons name="calendar-outline" size={16} color={colors.dangerText} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.detailLabel}>Last Working Day</Text>
@@ -180,7 +180,7 @@ export default function ResignScreen() {
             {/* Info Hint Card */}
             {isPending && (
               <View style={styles.infoBanner}>
-                <Ionicons name="hourglass-outline" size={20} color={colors.warning} style={{ marginRight: 10 }} />
+                <Ionicons name="hourglass-outline" size={20} color={colors.warningText} style={{ marginRight: 10 }} />
                 <Text style={styles.infoBannerText}>
                   Your resignation request is currently under review by management. You will be notified once a decision is made.
                 </Text>
@@ -188,9 +188,9 @@ export default function ResignScreen() {
             )}
 
             {isAccepted && (
-              <View style={[styles.infoBanner, { backgroundColor: colors.greenBg, borderColor: "#A7F3D0" }]}>
-                <Ionicons name="checkmark-done-circle-outline" size={20} color={colors.success} style={{ marginRight: 10 }} />
-                <Text style={[styles.infoBannerText, { color: colors.success }]}>
+              <View style={[styles.infoBanner, { backgroundColor: colors.greenBg, borderColor: colors.greenBg }]}>
+                <Ionicons name="checkmark-done-circle-outline" size={20} color={colors.successText} style={{ marginRight: 10 }} />
+                <Text style={[styles.infoBannerText, { color: colors.successText }]}>
                   Your resignation request has been accepted. Please coordinate with HR for handover and offboarding formalities.
                 </Text>
               </View>
@@ -212,7 +212,7 @@ export default function ResignScreen() {
         >
           {existing?.status === "Declined" && (
             <View style={styles.declinedNotice}>
-              <Ionicons name="alert-circle" size={18} color={colors.danger} style={{ marginRight: 8 }} />
+              <Ionicons name="alert-circle" size={18} color={colors.dangerText} style={{ marginRight: 8 }} />
               <Text style={styles.declinedNoticeText}>
                 Your previous resignation request was declined by management. You may submit a new request if needed.
               </Text>
@@ -222,7 +222,7 @@ export default function ResignScreen() {
           {/* Warning Notice Card */}
           <View style={styles.warningCard}>
             <View style={styles.warningTitleRow}>
-              <Ionicons name="warning" size={18} color={colors.danger} style={{ marginRight: 6 }} />
+              <Ionicons name="warning" size={18} color={colors.dangerText} style={{ marginRight: 6 }} />
               <Text style={styles.warningTitle}>Notice Policy Guidelines</Text>
             </View>
             <Text style={styles.warningText}>• Standard 30-day notice period is required.</Text>
@@ -269,9 +269,9 @@ export default function ResignScreen() {
             </ScrollView>
 
             <View style={styles.selectedDateBadge}>
-              <Ionicons name="calendar-sharp" size={14} color={colors.primary} style={{ marginRight: 6 }} />
+              <Ionicons name="calendar-sharp" size={14} color={colors.primaryText} style={{ marginRight: 6 }} />
               <Text style={styles.selectedDateText}>
-                Selected Last Day: <Text style={{ fontWeight: "800", color: colors.primary }}>{new Date(lastDay).toDateString()}</Text>
+                Selected Last Day: <Text style={{ fontWeight: "800", color: colors.primaryText }}>{new Date(lastDay).toDateString()}</Text>
               </Text>
             </View>
           </View>
@@ -294,7 +294,7 @@ export default function ResignScreen() {
                     <Ionicons
                       name={r.icon}
                       size={14}
-                      color={active ? "#FFFFFF" : colors.textSecondary}
+                      color={active ? colors.onPrimary : colors.textSecondary}
                       style={{ marginRight: 6 }}
                     />
                     <Text style={[styles.reasonChipText, active && styles.reasonChipTextActive]}>
@@ -312,7 +312,7 @@ export default function ResignScreen() {
               value={confirmed}
               onValueChange={setConfirmed}
               trackColor={{ true: colors.danger, false: colors.border }}
-              thumbColor="#FFFFFF"
+              thumbColor={colors.onPrimary}
             />
             <Text style={styles.confirmText}>
               I confirm that this resignation request is official and I understand it will be logged with HR.
@@ -327,10 +327,10 @@ export default function ResignScreen() {
             onPress={handleSubmit}
           >
             {submitting ? (
-              <ActivityIndicator color="#FFFFFF" />
+              <ActivityIndicator color={colors.onPrimary} />
             ) : (
               <>
-                <Ionicons name="paper-plane-sharp" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
+                <Ionicons name="paper-plane-sharp" size={18} color={colors.onPrimary} style={{ marginRight: 8 }} />
                 <Text style={styles.submitBtnText}>Submit Official Resignation</Text>
               </>
             )}
@@ -362,12 +362,12 @@ const makeStyles = (colors) => StyleSheet.create({
     padding: 12,
     marginBottom: 16,
     borderWidth: 1,
-    borderColor: "#FCA5A5",
+    borderColor: colors.redBg,
   },
   declinedNoticeText: {
     flex: 1,
     fontSize: 12,
-    color: colors.danger,
+    color: colors.dangerText,
     fontWeight: "600",
   },
   warningCard: {
@@ -376,7 +376,7 @@ const makeStyles = (colors) => StyleSheet.create({
     padding: 16,
     marginBottom: 16,
     borderWidth: 1,
-    borderColor: "#FECACA",
+    borderColor: colors.redBg,
   },
   warningTitleRow: {
     flexDirection: "row",
@@ -386,11 +386,11 @@ const makeStyles = (colors) => StyleSheet.create({
   warningTitle: {
     fontSize: 14,
     fontWeight: "700",
-    color: colors.danger,
+    color: colors.dangerText,
   },
   warningText: {
     fontSize: 12,
-    color: colors.danger,
+    color: colors.dangerText,
     lineHeight: 18,
     marginTop: 2,
   },
@@ -401,7 +401,7 @@ const makeStyles = (colors) => StyleSheet.create({
     marginBottom: 16,
     borderWidth: 1,
     borderColor: colors.border,
-    shadowColor: "#101828",
+    shadowColor: colors.shadow,
     shadowOpacity: 0.04,
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 3 },
@@ -427,7 +427,7 @@ const makeStyles = (colors) => StyleSheet.create({
     width: 58,
     height: 64,
     borderRadius: 12,
-    backgroundColor: colors.background,
+    backgroundColor: colors.surfaceAlt,
     borderWidth: 1,
     borderColor: colors.border,
     justifyContent: "center",
@@ -443,7 +443,7 @@ const makeStyles = (colors) => StyleSheet.create({
     color: colors.text,
   },
   dateNumActive: {
-    color: "#FFFFFF",
+    color: colors.onPrimary,
   },
   dateMon: {
     fontSize: 11,
@@ -452,7 +452,7 @@ const makeStyles = (colors) => StyleSheet.create({
     marginTop: 2,
   },
   dateMonActive: {
-    color: "rgba(255,255,255,0.9)",
+    color: colors.onPrimary,
   },
   selectedDateBadge: {
     flexDirection: "row",
@@ -479,7 +479,7 @@ const makeStyles = (colors) => StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 10,
-    backgroundColor: colors.background,
+    backgroundColor: colors.surfaceAlt,
     borderWidth: 1,
     borderColor: colors.border,
   },
@@ -493,7 +493,7 @@ const makeStyles = (colors) => StyleSheet.create({
     color: colors.textSecondary,
   },
   reasonChipTextActive: {
-    color: "#FFFFFF",
+    color: colors.onPrimary,
     fontWeight: "700",
   },
   confirmCard: {
@@ -532,7 +532,7 @@ const makeStyles = (colors) => StyleSheet.create({
     elevation: 0,
   },
   submitBtnText: {
-    color: "#FFFFFF",
+    color: colors.onPrimary,
     fontSize: 15,
     fontWeight: "700",
   },
@@ -603,11 +603,11 @@ const makeStyles = (colors) => StyleSheet.create({
   detailValueRed: {
     fontSize: 15,
     fontWeight: "800",
-    color: colors.danger,
+    color: colors.dangerText,
     marginTop: 1,
   },
   reasonBox: {
-    backgroundColor: colors.background,
+    backgroundColor: colors.surfaceAlt,
     borderRadius: 10,
     padding: 10,
     marginBottom: 10,
@@ -642,12 +642,12 @@ const makeStyles = (colors) => StyleSheet.create({
     borderRadius: 14,
     padding: 14,
     borderWidth: 1,
-    borderColor: "#FDE68A",
+    borderColor: colors.yellowBg,
   },
   infoBannerText: {
     flex: 1,
     fontSize: 12,
-    color: colors.warning,
+    color: colors.warningText,
     lineHeight: 18,
     fontWeight: "500",
   },

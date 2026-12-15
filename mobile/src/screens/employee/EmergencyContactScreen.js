@@ -99,14 +99,14 @@ export default function EmergencyContactScreen() {
 
       {loading ? (
         <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
-          <ActivityIndicator size="large" color={colors.primary} />
+          <ActivityIndicator size="large" color={colors.primaryText} />
         </View>
       ) : (
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
           {/* Summary Card */}
           <View style={styles.summaryCard}>
             <View style={styles.avatar}>
-              <Ionicons name="medical" size={24} color="#FFFFFF" />
+              <Ionicons name="medical" size={24} color={colors.onPrimary} />
             </View>
 
             <View style={styles.summaryText}>
@@ -115,7 +115,7 @@ export default function EmergencyContactScreen() {
             </View>
 
             <TouchableOpacity accessibilityRole="button" accessibilityLabel="Edit" style={styles.editBtn} onPress={() => setModalVisible(true)}>
-              <Ionicons name="create-outline" size={20} color={colors.primary} />
+              <Ionicons name="create-outline" size={20} color={colors.primaryText} />
             </TouchableOpacity>
           </View>
 
@@ -139,10 +139,10 @@ export default function EmergencyContactScreen() {
             </View>
 
             <Text style={styles.inputLabel}>CONTACT NAME</Text>
-            <TextInput style={styles.input} value={editName} onChangeText={setEditName} placeholder="Family member name" />
+            <TextInput style={styles.input} value={editName} onChangeText={setEditName} placeholderTextColor={colors.placeholder} placeholder="Family member name" />
 
             <Text style={styles.inputLabel}>RELATIONSHIP</Text>
-            <TextInput style={styles.input} value={editRelation} onChangeText={setEditRelation} placeholder="Parent / Spouse / Sibling" />
+            <TextInput style={styles.input} value={editRelation} onChangeText={setEditRelation} placeholderTextColor={colors.placeholder} placeholder="Parent / Spouse / Sibling" />
 
             <Text style={styles.inputLabel}>PHONE NUMBER</Text>
             <TextInput style={styles.input} value={editPhone} onChangeText={setEditPhone} keyboardType="phone-pad" />
@@ -152,7 +152,7 @@ export default function EmergencyContactScreen() {
 
             <TouchableOpacity accessibilityRole="button" style={styles.saveModalBtn} onPress={handleSave} disabled={saving}>
               {saving ? (
-                <ActivityIndicator color="#FFFFFF" />
+                <ActivityIndicator color={colors.onPrimary} />
               ) : (
                 <Text style={styles.saveModalBtnText}>Save Emergency Contact</Text>
               )}
@@ -197,15 +197,15 @@ const makeStyles = (colors) => StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
   },
-  modalOverlay: { flex: 1, backgroundColor: "rgba(15, 23, 42, 0.75)", justifyContent: "center", padding: 20 },
+  modalOverlay: { flex: 1, backgroundColor: colors.overlay, justifyContent: "center", padding: 20 },
   modalContent: { backgroundColor: colors.card, borderRadius: 24, padding: 24 },
   modalHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 16 },
   modalTitle: { fontSize: 16, fontWeight: "800", color: colors.text },
   inputLabel: { fontSize: 11, fontWeight: "700", color: colors.textSecondary, marginTop: 10 },
   input: {
-    backgroundColor: colors.background,
+    backgroundColor: colors.inputBg,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.borderStrong,
     borderRadius: 10,
     padding: 10,
     marginTop: 4,
@@ -219,5 +219,5 @@ const makeStyles = (colors) => StyleSheet.create({
     alignItems: "center",
     marginTop: 20,
   },
-  saveModalBtnText: { color: "#FFFFFF", fontWeight: "700", fontSize: 15 },
+  saveModalBtnText: { color: colors.onPrimary, fontWeight: "700", fontSize: 15 },
 });

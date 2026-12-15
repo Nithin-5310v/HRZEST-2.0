@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -6,16 +6,19 @@ import {
   TouchableOpacity,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { useTheme } from "../../store/ThemeContext";
 
 export default function DetailCard({
   icon = "person-outline",
-  iconColor = "#2563EB",
-  iconBackground = "#EEF4FF",
+  iconColor,
+  iconBackground,
   label = "Full Name",
   value = "John Doe",
   editable = false,
   onPress,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <TouchableOpacity accessibilityRole="button"
       activeOpacity={editable ? 0.85 : 1}
@@ -29,14 +32,14 @@ export default function DetailCard({
           style={[
             styles.iconContainer,
             {
-              backgroundColor: iconBackground,
+              backgroundColor: iconBackground || colors.primaryLight,
             },
           ]}
         >
           <Ionicons
             name={icon}
             size={20}
-            color={iconColor}
+            color={iconColor || colors.primaryText}
           />
         </View>
 
@@ -61,7 +64,7 @@ export default function DetailCard({
           <Ionicons
             name="create-outline"
             size={18}
-            color="#2563EB"
+            color={colors.primaryText}
           />
         </View>
       )}
@@ -69,9 +72,9 @@ export default function DetailCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   card: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 18,
 
@@ -88,9 +91,9 @@ const styles = StyleSheet.create({
 
     borderWidth: 1,
 
-    borderColor: "#E6E9EF",
+    borderColor: colors.border,
 
-    shadowColor: "#101828",
+    shadowColor: colors.shadow,
 
     shadowOpacity: 0.04,
 
@@ -134,7 +137,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "600",
 
-    color: "#667085",
+    color: colors.textLight,
 
     textTransform: "uppercase",
 
@@ -148,7 +151,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "700",
 
-    color: "#101828",
+    color: colors.text,
 
     lineHeight: 22,
   },
@@ -159,11 +162,11 @@ const styles = StyleSheet.create({
 
     borderRadius: 12,
 
-    backgroundColor: "#F4F6F9",
+    backgroundColor: colors.surfaceAlt,
 
     borderWidth: 1,
 
-    borderColor: "#E6E9EF",
+    borderColor: colors.border,
 
     justifyContent: "center",
 

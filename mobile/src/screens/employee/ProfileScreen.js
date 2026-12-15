@@ -236,72 +236,72 @@ export default function ProfileScreen() {
       title: "My ID Card",
       subtitle: "View & Save Employee ID Card",
       icon: "id-card-outline",
-      color: "#0F766E",
-      background: "#F0FDFA",
+      color: colors.infoText,
+      background: colors.greenBg,
       screen: "IdCard",
     },
     {
       title: "Personal Information",
       subtitle: "Name, DOB, Gender & Identity",
       icon: "person-outline",
-      color: "#2563EB",
-      background: "#EEF4FF",
+      color: colors.primaryText,
+      background: colors.primaryLight,
       screen: "PersonalInfo",
     },
     {
       title: "Work Information",
       subtitle: "Designation & Department",
       icon: "briefcase-outline",
-      color: "#7C3AED",
-      background: "#F5F3FF",
+      color: colors.purple,
+      background: colors.purpleBg,
       screen: "WorkInfo",
     },
     {
       title: "Contact Details",
       subtitle: "Email, Phone & Address",
       icon: "call-outline",
-      color: "#059669",
-      background: "#ECFDF5",
+      color: colors.successText,
+      background: colors.greenBg,
       screen: "Contact",
     },
     {
       title: "Emergency Contact",
       subtitle: "Family Contact Details",
       icon: "people-outline",
-      color: "#EA580C",
-      background: "#FFF7ED",
+      color: colors.analytics,
+      background: colors.yellowBg,
       screen: "EmergencyContact",
     },
     {
       title: "Education",
       subtitle: "Academic Qualifications",
       icon: "school-outline",
-      color: "#DC2626",
-      background: "#FEF2F2",
+      color: colors.dangerText,
+      background: colors.redBg,
       screen: "Education",
     },
     {
       title: "Experience",
       subtitle: "Previous Employment",
       icon: "layers-outline",
-      color: "#0891B2",
-      background: "#ECFEFF",
+      color: colors.infoText,
+      background: colors.blueBg,
       screen: "Experience",
     },
     {
       title: "Documents",
       subtitle: "Certificates & Proofs",
       icon: "document-text-outline",
-      color: "#2563EB",
-      background: "#EEF2FF",
+      color: colors.primaryText,
+      background: colors.primaryLight,
       screen: "Documents",
     },
     {
       title: "Bank Details",
       subtitle: "Salary Account Information",
       icon: "card-outline",
-      color: "#16A34A",
-      background: "#F0FDF4",
+      color: colors.successText,
+      background: colors.greenBg,
       screen: "BankDetails",
     },
   ];
@@ -352,21 +352,21 @@ export default function ProfileScreen() {
 
           <View style={styles.quickCard}>
             <View style={styles.quickRow}>
-              <Ionicons name="mail-outline" size={18} color={colors.primary} />
+              <Ionicons name="mail-outline" size={18} color={colors.primaryText} />
               <Text style={styles.quickText}>{profileData.email}</Text>
             </View>
 
             <View style={styles.divider} />
 
             <View style={styles.quickRow}>
-              <Ionicons name="call-outline" size={18} color={colors.primary} />
+              <Ionicons name="call-outline" size={18} color={colors.primaryText} />
               <Text style={styles.quickText}>{profileData.phone}</Text>
             </View>
 
             <View style={styles.divider} />
 
             <View style={styles.quickRow}>
-              <Ionicons name="location-outline" size={18} color={colors.primary} />
+              <Ionicons name="location-outline" size={18} color={colors.primaryText} />
               <Text style={styles.quickText}>{profileData.address}</Text>
             </View>
           </View>
@@ -399,7 +399,7 @@ export default function ProfileScreen() {
 
       {/* Edit Profile Modal */}
       <Modal visible={editModalVisible} transparent animationType="slide" onRequestClose={() => setEditModalVisible(false)}>
-        <View style={{ flex: 1, backgroundColor: "rgba(15, 23, 42, 0.75)", justifyContent: "center", padding: 20 }}>
+        <View style={{ flex: 1, backgroundColor: colors.overlay, justifyContent: "center", padding: 20 }}>
           <View style={{ backgroundColor: colors.card, borderRadius: 24, padding: 24 }}>
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
               <Text style={{ fontSize: 15, fontWeight: "800", color: colors.text }}>Edit Profile Details</Text>
@@ -444,7 +444,7 @@ export default function ProfileScreen() {
               disabled={submitting}
             >
               {submitting ? (
-                <ActivityIndicator color="#FFFFFF" />
+                <ActivityIndicator color={colors.onPrimary} />
               ) : (
                 <Text style={styles.saveBtnText}>Save Profile Changes</Text>
               )}
@@ -481,7 +481,7 @@ const makeStyles = (colors) => StyleSheet.create({
     padding: 18,
     borderWidth: 1,
     borderColor: colors.border,
-    shadowColor: "#000",
+    shadowColor: colors.shadow,
     shadowOpacity: 0.04,
     shadowRadius: 10,
     shadowOffset: {
@@ -507,9 +507,9 @@ const makeStyles = (colors) => StyleSheet.create({
     marginVertical: 12,
   },
   modalInput: {
-    backgroundColor: colors.background,
+    backgroundColor: colors.inputBg,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.borderStrong,
     borderRadius: 10,
     padding: 10,
     marginTop: 4,
@@ -524,7 +524,7 @@ const makeStyles = (colors) => StyleSheet.create({
     marginTop: 20,
   },
   saveBtnText: {
-    color: "#FFFFFF",
+    color: colors.onPrimary,
     fontWeight: "700",
     fontSize: 15,
   },

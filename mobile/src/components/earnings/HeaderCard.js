@@ -1,7 +1,9 @@
-import React from "react";
+import React, { useMemo } from "react";
 import { View, Text, StyleSheet } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
+
+import { useTheme } from "../../store/ThemeContext";
 
 export default function HeaderCard({
   month,
@@ -11,9 +13,11 @@ export default function HeaderCard({
   incentives,
   overtime,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <LinearGradient
-      colors={["#1D4ED8", "#2563EB"]}
+      colors={colors.brandGradient}
       start={{ x: 0, y: 0 }}
       end={{ x: 1, y: 1 }}
       style={styles.container}
@@ -35,7 +39,7 @@ export default function HeaderCard({
           <Ionicons
             name="wallet-outline"
             size={20}
-            color="#FFFFFF"
+            color={colors.onBrand}
           />
 
           <Text style={styles.label}>
@@ -51,7 +55,7 @@ export default function HeaderCard({
           <Ionicons
             name="trophy-outline"
             size={20}
-            color="#FFFFFF"
+            color={colors.onBrand}
           />
 
           <Text style={styles.label}>
@@ -67,7 +71,7 @@ export default function HeaderCard({
           <Ionicons
             name="time-outline"
             size={20}
-            color="#FFFFFF"
+            color={colors.onBrand}
           />
 
           <Text style={styles.label}>
@@ -83,7 +87,7 @@ export default function HeaderCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     borderRadius: 24,
     padding: 22,
@@ -91,20 +95,20 @@ const styles = StyleSheet.create({
   },
 
   month: {
-    color: "rgba(255,255,255,0.8)",
+    color: colors.onBrandMuted,
     fontSize: 14,
     fontWeight: "600",
   },
 
   title: {
-    color: "#FFFFFF",
+    color: colors.onBrand,
     marginTop: 4,
     fontSize: 18,
     fontWeight: "700",
   },
 
   total: {
-    color: "#FFFFFF",
+    color: colors.onBrand,
     fontSize: 38,
     fontWeight: "900",
     marginTop: 10,
@@ -118,6 +122,7 @@ const styles = StyleSheet.create({
 
   card: {
     flex: 1,
+    // White highlight on the brand gradient.
     backgroundColor: "rgba(255,255,255,0.15)",
     borderRadius: 18,
     paddingVertical: 16,
@@ -127,14 +132,14 @@ const styles = StyleSheet.create({
   },
 
   label: {
-    color: "#FFFFFF",
+    color: colors.onBrand,
     marginTop: 8,
     fontSize: 12,
     opacity: 0.9,
   },
 
   value: {
-    color: "#FFFFFF",
+    color: colors.onBrand,
     fontWeight: "800",
     marginTop: 6,
     fontSize: 16,

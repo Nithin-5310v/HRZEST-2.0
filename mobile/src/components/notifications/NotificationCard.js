@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -8,10 +8,18 @@ import {
 
 import { Ionicons } from "@expo/vector-icons";
 
+import { useTheme } from "../../store/ThemeContext";
+
 export default function NotificationCard({
   notification,
   onPress,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  // The API sends no colour per notification; without one the icon fell
+  // back to black, which vanishes on a dark card.
+  const tone = notification.color || colors.primaryText;
+
   return (
     <TouchableOpacity accessibilityRole="button"
       activeOpacity={0.9}
@@ -28,15 +36,16 @@ export default function NotificationCard({
         style={[
           styles.iconContainer,
           {
-            backgroundColor:
-              notification.color + "15",
+            backgroundColor: notification.color
+              ? notification.color + "15"
+              : colors.primaryLight,
           },
         ]}
       >
         <Ionicons
           name={notification.icon}
           size={24}
-          color={notification.color}
+          color={tone}
         />
       </View>
 
@@ -76,7 +85,7 @@ export default function NotificationCard({
             <Ionicons
               name="time-outline"
               size={14}
-              color="#667085"
+              color={colors.textLight}
             />
 
             <Text style={styles.time}>
@@ -87,7 +96,7 @@ export default function NotificationCard({
           <Ionicons
             name="chevron-forward"
             size={18}
-            color="#667085"
+            color={colors.textLight}
           />
         </View>
       </View>
@@ -99,9 +108,9 @@ export default function NotificationCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   card: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 22,
 
@@ -112,7 +121,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
 
     borderWidth: 1,
-    borderColor: "#E6E9EF",
+    borderColor: colors.border,
 
     shadowColor: "#000",
     shadowOpacity: 0.05,
@@ -127,7 +136,7 @@ const styles = StyleSheet.create({
 
   unreadCard: {
     borderLeftWidth: 5,
-    borderLeftColor: "#2563EB",
+    borderLeftColor: colors.primary,
   },
 
   iconContainer: {
@@ -158,11 +167,11 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#101828",
+    color: colors.text,
   },
 
   newBadge: {
-    backgroundColor: "#EEF4FF",
+    backgroundColor: colors.primaryLight,
 
     paddingHorizontal: 10,
     paddingVertical: 4,
@@ -173,7 +182,7 @@ const styles = StyleSheet.create({
   },
 
   newText: {
-    color: "#2563EB",
+    color: colors.primaryText,
 
     fontWeight: "800",
 
@@ -187,7 +196,7 @@ const styles = StyleSheet.create({
 
     lineHeight: 22,
 
-    color: "#475467",
+    color: colors.textSecondary,
   },
 
   bottomRow: {
@@ -210,7 +219,7 @@ const styles = StyleSheet.create({
 
     fontSize: 13,
 
-    color: "#667085",
+    color: colors.textLight,
 
     fontWeight: "600",
   },
@@ -226,6 +235,6 @@ const styles = StyleSheet.create({
 
     borderRadius: 5,
 
-    backgroundColor: "#2563EB",
+    backgroundColor: colors.primary,
   },
 });

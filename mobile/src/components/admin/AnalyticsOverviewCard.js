@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -7,35 +7,39 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
+import { useTheme } from "../../store/ThemeContext";
+
 export default function AnalyticsOverviewCard({
   navigation,
   productivity = "0%",
   performance = "N/A",
   attrition = "0%",
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const cards = [
     {
       title: "Productivity",
       value: productivity,
       icon: "trending-up",
-      color: "#16A34A",
-      background: "#DCFCE7",
+      color: colors.successText,
+      background: colors.greenBg,
       screen: "Analytics",
     },
     {
       title: "Performance",
       value: performance,
       icon: "ribbon",
-      color: "#1D4ED8",
-      background: "#EFF6FF",
+      color: colors.primaryText,
+      background: colors.blueBg,
       screen: "Performance",
     },
     {
       title: "Attrition",
       value: attrition,
       icon: "people",
-      color: "#F59E0B",
-      background: "#FEF3C7",
+      color: colors.warningText,
+      background: colors.yellowBg,
       screen: "Analytics",
     },
   ];
@@ -73,14 +77,14 @@ export default function AnalyticsOverviewCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     marginBottom: 26,
   },
   heading: {
     fontSize: 20,
     fontWeight: "800",
-    color: "#101828",
+    color: colors.text,
     marginBottom: 16,
   },
   row: {
@@ -89,12 +93,12 @@ const styles = StyleSheet.create({
   },
   card: {
     width: "31.5%",
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
     borderRadius: 20,
     paddingVertical: 16,
     alignItems: "center",
     borderWidth: 1,
-    borderColor: "#E4E7EC",
+    borderColor: colors.border,
     shadowColor: "#101828",
     shadowOpacity: 0.04,
     shadowRadius: 10,
@@ -112,12 +116,12 @@ const styles = StyleSheet.create({
   value: {
     fontSize: 22,
     fontWeight: "800",
-    color: "#101828",
+    color: colors.text,
   },
   label: {
     marginTop: 4,
     fontSize: 12,
-    color: "#475467",
+    color: colors.textSecondary,
     fontWeight: "600",
   },
 });

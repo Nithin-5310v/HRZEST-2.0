@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 
 import {
   View,
@@ -9,7 +9,7 @@ import {
 
 import { Ionicons } from "@expo/vector-icons";
 
-import COMPOFF_THEME from "../../constants/compOffTheme";
+import { useTheme } from "../../store/ThemeContext";
 
 export default function CompOffQuickActions({
   onApplyOT,
@@ -17,37 +17,39 @@ export default function CompOffQuickActions({
   onHistory,
   onExport,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const actions = [
     {
       title: "Apply OT",
       subtitle: "New OT Entry",
       icon: "time-outline",
-      color: "#2563EB",
-      background: "#EEF4FF",
+      color: colors.primaryText,
+      background: colors.primaryLight,
       onPress: onApplyOT,
     },
     {
       title: "Comp-off",
       subtitle: "Raise Request",
       icon: "calendar-clear-outline",
-      color: "#10B981",
-      background: "#ECFDF5",
+      color: colors.successText,
+      background: colors.greenBg,
       onPress: onRequestCompOff,
     },
     {
       title: "History",
       subtitle: "Past Records",
       icon: "document-text-outline",
-      color: "#7C3AED",
-      background: "#F3E8FF",
+      color: colors.purple,
+      background: colors.purpleBg,
       onPress: onHistory,
     },
     {
       title: "Export",
       subtitle: "Download",
       icon: "download-outline",
-      color: "#F59E0B",
-      background: "#FEF3C7",
+      color: colors.warningText,
+      background: colors.yellowBg,
       onPress: onExport,
     },
   ];
@@ -106,7 +108,7 @@ export default function CompOffQuickActions({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
 
   container: {
     marginBottom: 24,
@@ -118,7 +120,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
 
     color:
-      COMPOFF_THEME.colors.textPrimary,
+      colors.text,
 
     marginBottom: 16,
   },
@@ -134,7 +136,7 @@ const styles = StyleSheet.create({
   card: {
     width: "48%",
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 22,
 
@@ -147,9 +149,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
 
     borderColor:
-      COMPOFF_THEME.colors.border,
-
-    ...COMPOFF_THEME.shadow,
+      colors.border,
   },
 
   iconContainer: {
@@ -172,7 +172,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
 
     color:
-      COMPOFF_THEME.colors.textPrimary,
+      colors.text,
   },
 
   subtitle: {
@@ -183,7 +183,7 @@ const styles = StyleSheet.create({
     lineHeight: 18,
 
     color:
-      COMPOFF_THEME.colors.textMuted,
+      colors.textSecondary,
 
     fontWeight: "600",
   },

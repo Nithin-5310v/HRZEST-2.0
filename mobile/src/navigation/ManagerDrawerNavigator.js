@@ -2,10 +2,12 @@ import React from "react";
 import { createDrawerNavigator } from "@react-navigation/drawer";
 import ManagerBottomNavigator from "./ManagerBottomNavigator";
 import ManagerDrawerContent from "../screens/manager/ManagerDrawerContent";
+import { useTheme } from "../store/ThemeContext";
 
 const Drawer = createDrawerNavigator();
 
 export default function ManagerDrawerNavigator() {
+  const { colors } = useTheme();
   return (
     <Drawer.Navigator
       initialRouteName="ManagerTabs"
@@ -15,15 +17,15 @@ export default function ManagerDrawerNavigator() {
         drawerType: "slide",
         drawerPosition: "left",
         swipeEnabled: true,
-        overlayColor: "rgba(15, 23, 42, 0.4)",
+        overlayColor: colors.overlay,
         drawerStyle: {
           width: 320,
-          backgroundColor: "#F4F6F9",
+          backgroundColor: colors.surface,
           borderTopRightRadius: 24,
           borderBottomRightRadius: 24,
         },
         sceneContainerStyle: {
-          backgroundColor: "#F4F6F9",
+          backgroundColor: colors.background,
         },
       }}
     >

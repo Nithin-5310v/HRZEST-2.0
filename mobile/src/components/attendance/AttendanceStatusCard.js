@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -6,6 +6,8 @@ import {
   TouchableOpacity,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+
+import { useTheme } from "../../store/ThemeContext";
 
 export default function AttendanceStatusCard({
   checkIn = "--:--",
@@ -15,26 +17,28 @@ export default function AttendanceStatusCard({
   onCheckIn,
   checking = false,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const checkedIn = checkIn !== "--:--" && checkOut === "--:--";
   const completed = checkIn !== "--:--" && checkOut !== "--:--";
 
   const statusColor =
     status === "Present" || checkedIn
-      ? "#22C55E"
+      ? colors.successText
       : status === "Late"
-      ? "#F59E0B"
+      ? colors.warningText
       : status === "Absent"
-      ? "#EF4444"
-      : "#667085";
+      ? colors.dangerText
+      : colors.textLight;
 
   const statusBg =
     status === "Present" || checkedIn
-      ? "#ECFDF5"
+      ? colors.greenBg
       : status === "Late"
-      ? "#FFFBEB"
+      ? colors.yellowBg
       : status === "Absent"
-      ? "#FEF2F2"
-      : "#EEF1F5";
+      ? colors.redBg
+      : colors.surfaceAlt;
 
   return (
     <View style={styles.card}>
@@ -67,13 +71,13 @@ export default function AttendanceStatusCard({
           <View
             style={[
               styles.iconCircle,
-              { backgroundColor: "#ECFDF5" },
+              { backgroundColor: colors.greenBg },
             ]}
           >
             <Ionicons
               name="log-in-outline"
               size={22}
-              color="#22C55E"
+              color={colors.successText}
             />
           </View>
 
@@ -92,13 +96,13 @@ export default function AttendanceStatusCard({
           <View
             style={[
               styles.iconCircle,
-              { backgroundColor: "#FEF2F2" },
+              { backgroundColor: colors.redBg },
             ]}
           >
             <Ionicons
               name="log-out-outline"
               size={22}
-              color="#EF4444"
+              color={colors.dangerText}
             />
           </View>
 
@@ -118,7 +122,7 @@ export default function AttendanceStatusCard({
         <Ionicons
           name="time-outline"
           size={18}
-          color="#2563EB"
+          color={colors.primaryText}
         />
 
         <View style={{ marginLeft: 10 }}>
@@ -154,7 +158,7 @@ export default function AttendanceStatusCard({
                 : "log-in-outline"
             }
             size={20}
-            color="#FFFFFF"
+            color={colors.onPrimary}
             style={{ marginRight: 8 }}
           />
           <Text style={styles.actionBtnText}>
@@ -201,9 +205,9 @@ export default function AttendanceStatusCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   card: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
     borderRadius: 24,
     padding: 20,
 
@@ -231,20 +235,20 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 15,
     fontWeight: "800",
-    color: "#101828",
+    color: colors.text,
   },
 
   subtitle: {
     marginTop: 4,
     fontSize: 12,
-    color: "#475467",
+    color: colors.textSecondary,
   },
 
   liveBadge: {
     flexDirection: "row",
     alignItems: "center",
 
-    backgroundColor: "#DCFCE7",
+    backgroundColor: colors.greenBg,
 
     paddingHorizontal: 10,
     paddingVertical: 5,
@@ -256,13 +260,13 @@ const styles = StyleSheet.create({
     width: 7,
     height: 7,
     borderRadius: 4,
-    backgroundColor: "#22C55E",
+    backgroundColor: colors.successText,
 
     marginRight: 6,
   },
 
   liveText: {
-    color: "#15803D",
+    color: colors.successText,
     fontWeight: "700",
     fontSize: 11,
   },
@@ -270,19 +274,19 @@ const styles = StyleSheet.create({
   timeContainer: {
     flexDirection: "row",
 
-    backgroundColor: "#F4F6F9",
+    backgroundColor: colors.surfaceAlt,
 
     borderRadius: 18,
 
     overflow: "hidden",
 
     borderWidth: 1,
-    borderColor: "#EEF1F5",
+    borderColor: colors.border,
   },
 
   divider: {
     width: 1,
-    backgroundColor: "#E5E7EB",
+    backgroundColor: colors.border,
   },
 
   timeBox: {
@@ -304,7 +308,7 @@ const styles = StyleSheet.create({
 
   timeLabel: {
     marginTop: 10,
-    color: "#475467",
+    color: colors.textSecondary,
     fontSize: 11,
   },
 
@@ -312,13 +316,13 @@ const styles = StyleSheet.create({
     marginTop: 4,
     fontSize: 18,
     fontWeight: "800",
-    color: "#101828",
+    color: colors.text,
   },
 
   workCard: {
     marginTop: 18,
 
-    backgroundColor: "#EEF4FF",
+    backgroundColor: colors.primaryLight,
 
     borderRadius: 16,
 
@@ -329,7 +333,7 @@ const styles = StyleSheet.create({
   },
 
   workLabel: {
-    color: "#475467",
+    color: colors.textSecondary,
     fontSize: 11,
   },
 
@@ -337,7 +341,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
     fontSize: 16,
     fontWeight: "800",
-    color: "#2563EB",
+    color: colors.primaryText,
   },
 
   statusRow: {
@@ -351,7 +355,7 @@ const styles = StyleSheet.create({
   statusTitle: {
     fontWeight: "700",
     fontSize: 13,
-    color: "#101828",
+    color: colors.text,
   },
 
   statusBadge: {
@@ -388,19 +392,19 @@ const styles = StyleSheet.create({
   },
 
   checkinBtn: {
-    backgroundColor: "#2563EB",
+    backgroundColor: colors.primary,
   },
 
   checkoutBtn: {
-    backgroundColor: "#DC2626",
+    backgroundColor: colors.danger,
   },
 
   reloginBtn: {
-    backgroundColor: "#3B82F6",
+    backgroundColor: colors.primary,
   },
 
   actionBtnText: {
-    color: "#FFFFFF",
+    color: colors.onPrimary,
     fontSize: 15,
     fontWeight: "800",
   },
@@ -409,7 +413,7 @@ const styles = StyleSheet.create({
     marginTop: 16,
     height: 44,
     borderRadius: 16,
-    backgroundColor: "#DCFCE7",
+    backgroundColor: colors.greenBg,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
@@ -417,7 +421,7 @@ const styles = StyleSheet.create({
   },
 
   completedText: {
-    color: "#15803D",
+    color: colors.successText,
     fontSize: 14,
     fontWeight: "800",
   },

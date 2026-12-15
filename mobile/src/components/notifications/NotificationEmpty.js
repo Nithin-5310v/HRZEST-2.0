@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -7,14 +7,18 @@ import {
 
 import { Ionicons } from "@expo/vector-icons";
 
+import { useTheme } from "../../store/ThemeContext";
+
 export default function NotificationEmpty() {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.container}>
       <View style={styles.iconContainer}>
         <Ionicons
           name="notifications-off-outline"
           size={70}
-          color="#D0D5DD"
+          color={colors.textLight}
         />
       </View>
 
@@ -32,9 +36,9 @@ export default function NotificationEmpty() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 24,
 
@@ -44,7 +48,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
 
     borderWidth: 1,
-    borderColor: "#E6E9EF",
+    borderColor: colors.border,
 
     shadowColor: "#000",
     shadowOpacity: 0.05,
@@ -65,7 +69,7 @@ const styles = StyleSheet.create({
 
     borderRadius: 60,
 
-    backgroundColor: "#F4F6F9",
+    backgroundColor: colors.surfaceAlt,
 
     justifyContent: "center",
     alignItems: "center",
@@ -78,7 +82,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#101828",
+    color: colors.text,
   },
 
   description: {
@@ -90,7 +94,7 @@ const styles = StyleSheet.create({
 
     textAlign: "center",
 
-    color: "#475467",
+    color: colors.textSecondary,
 
     paddingHorizontal: 12,
   },

@@ -114,14 +114,14 @@ export default function EducationScreen() {
         showBack
         rightAction={
           <TouchableOpacity accessibilityRole="button" onPress={() => setModalVisible(true)}>
-            <Ionicons name="add-circle-outline" size={26} color={colors.primary} />
+            <Ionicons name="add-circle-outline" size={26} color={colors.primaryText} />
           </TouchableOpacity>
         }
       />
 
       {loading ? (
         <View style={styles.centerFill}>
-          <ActivityIndicator size="large" color={colors.primary} />
+          <ActivityIndicator size="large" color={colors.primaryText} />
         </View>
       ) : (
         <ScrollView
@@ -141,7 +141,7 @@ export default function EducationScreen() {
             entries.map((entry) => (
               <View key={entry.id} style={styles.card}>
                 <View style={styles.cardIcon}>
-                  <Ionicons name="school" size={22} color={colors.primary} />
+                  <Ionicons name="school" size={22} color={colors.primaryText} />
                 </View>
                 <View style={styles.cardBody}>
                   <Text style={styles.cardTitle}>{entry.degree}</Text>
@@ -152,7 +152,7 @@ export default function EducationScreen() {
                   </Text>
                 </View>
                 <TouchableOpacity accessibilityRole="button" accessibilityLabel="Delete" style={styles.deleteBtn} onPress={() => handleDelete(entry)}>
-                  <Ionicons name="trash-outline" size={18} color={colors.danger} />
+                  <Ionicons name="trash-outline" size={18} color={colors.dangerText} />
                 </TouchableOpacity>
               </View>
             ))
@@ -171,19 +171,19 @@ export default function EducationScreen() {
             </View>
 
             <Text style={styles.inputLabel}>DEGREE</Text>
-            <TextInput style={styles.input} value={degree} onChangeText={setDegree} placeholder="e.g. B.Tech Computer Science" />
+            <TextInput style={styles.input} value={degree} onChangeText={setDegree} placeholderTextColor={colors.placeholder} placeholder="e.g. B.Tech Computer Science" />
 
             <Text style={styles.inputLabel}>INSTITUTION</Text>
-            <TextInput style={styles.input} value={institution} onChangeText={setInstitution} placeholder="e.g. Anna University" />
+            <TextInput style={styles.input} value={institution} onChangeText={setInstitution} placeholderTextColor={colors.placeholder} placeholder="e.g. Anna University" />
 
             <Text style={styles.inputLabel}>YEAR OF PASSING</Text>
-            <TextInput style={styles.input} value={yearOfPassing} onChangeText={setYearOfPassing} keyboardType="number-pad" placeholder="e.g. 2020" />
+            <TextInput style={styles.input} value={yearOfPassing} onChangeText={setYearOfPassing} keyboardType="number-pad" placeholderTextColor={colors.placeholder} placeholder="e.g. 2020" />
 
             <Text style={styles.inputLabel}>PERCENTAGE / CGPA</Text>
-            <TextInput style={styles.input} value={percentage} onChangeText={setPercentage} keyboardType="decimal-pad" placeholder="e.g. 78.5" />
+            <TextInput style={styles.input} value={percentage} onChangeText={setPercentage} keyboardType="decimal-pad" placeholderTextColor={colors.placeholder} placeholder="e.g. 78.5" />
 
             <TouchableOpacity accessibilityRole="button" style={styles.saveModalBtn} onPress={handleAdd} disabled={saving}>
-              {saving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.saveModalBtnText}>Add Education</Text>}
+              {saving ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.saveModalBtnText}>Add Education</Text>}
             </TouchableOpacity>
           </View>
         </View>
@@ -228,15 +228,15 @@ const makeStyles = (colors) => StyleSheet.create({
     alignItems: "center",
     marginLeft: 8,
   },
-  modalOverlay: { flex: 1, backgroundColor: "rgba(15, 23, 42, 0.75)", justifyContent: "center", padding: 20 },
+  modalOverlay: { flex: 1, backgroundColor: colors.overlay, justifyContent: "center", padding: 20 },
   modalContent: { backgroundColor: colors.card, borderRadius: 24, padding: 24 },
   modalHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 16 },
   modalTitle: { fontSize: 16, fontWeight: "800", color: colors.text },
   inputLabel: { fontSize: 11, fontWeight: "700", color: colors.textSecondary, marginTop: 10 },
   input: {
-    backgroundColor: colors.background,
+    backgroundColor: colors.inputBg,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.borderStrong,
     borderRadius: 10,
     padding: 10,
     marginTop: 4,
@@ -250,5 +250,5 @@ const makeStyles = (colors) => StyleSheet.create({
     alignItems: "center",
     marginTop: 20,
   },
-  saveModalBtnText: { color: "#FFFFFF", fontWeight: "700", fontSize: 15 },
+  saveModalBtnText: { color: colors.onPrimary, fontWeight: "700", fontSize: 15 },
 });

@@ -61,14 +61,14 @@ export default function WorkInfoScreen() {
 
       {loading ? (
         <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
-          <ActivityIndicator size="large" color={colors.primary} />
+          <ActivityIndicator size="large" color={colors.primaryText} />
         </View>
       ) : (
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
           {/* Summary Card */}
           <View style={styles.summaryCard}>
             <View style={styles.avatar}>
-              <Ionicons name="briefcase" size={24} color="#FFFFFF" />
+              <Ionicons name="briefcase" size={24} color={colors.onPrimary} />
             </View>
 
             <View style={styles.summaryText}>
@@ -85,7 +85,7 @@ export default function WorkInfoScreen() {
           <DetailCard icon="mail-outline" label="Office Email" value={workInfo.officeEmail} />
 
           <View style={styles.infoNoteCard}>
-            <Ionicons name="information-circle-outline" size={18} color={colors.primary} style={{ marginRight: 8 }} />
+            <Ionicons name="information-circle-outline" size={18} color={colors.primaryText} style={{ marginRight: 8 }} />
             <Text style={styles.infoNoteText}>
               Official role assignments are managed by HR/Admin on the web dashboard.
             </Text>
@@ -131,12 +131,12 @@ const makeStyles = (colors) => StyleSheet.create({
     padding: 14,
     marginTop: 14,
     borderWidth: 1,
-    borderColor: "#DBEAFE",
+    borderColor: colors.border,
   },
   infoNoteText: {
     flex: 1,
     fontSize: 12,
-    color: "#1D4ED8",
+    color: colors.primaryText,
     fontWeight: "600",
     lineHeight: 18,
   },
