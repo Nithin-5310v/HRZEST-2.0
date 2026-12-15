@@ -36,20 +36,7 @@ import EmployeeRecentAttendance from "../../components/employee/EmployeeRecentAt
 import EmployeeAnnouncementCard from "../../components/employee/EmployeeAnnouncementCard";
 import EmployeeUpcomingEvents from "../../components/employee/EmployeeUpcomingEvents";
 import AiHelpdeskModal from "../../components/common/AiHelpdeskModal";
-
-// The website's "Upcoming holidays" widget, as event cards.
-export function holidayEvents(holidays) {
-  return (holidays || []).map((h) => {
-    const d = new Date(`${h.date}T00:00:00`);
-    const valid = !Number.isNaN(d.getTime());
-    return {
-      title: h.name,
-      subtitle: valid ? d.toLocaleDateString("en-IN", { weekday: "long" }) : "Holiday",
-      date: valid ? d.toLocaleDateString("en-IN", { day: "2-digit", month: "short" }) : h.date,
-      icon: "sunny-outline",
-    };
-  });
-}
+import { holidayEvents } from "../../utils/portalSummary";
 
 export default function EmployeeDashboard({ navigation }) {
 

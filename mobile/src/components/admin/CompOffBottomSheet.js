@@ -134,7 +134,54 @@ export default function CompOffBottomSheet({
                 value={`₹${record.ot_pay}`}
               />
 
+              {/* An employee's own From-To request (/api/overtime sends these). */}
+              {record.self_requested ? (
+                <InfoRow
+                  icon="person-outline"
+                  label="Requested by"
+                  value="The employee"
+                />
+              ) : null}
+
+              {record.start && record.end ? (
+                <InfoRow
+                  icon="swap-horizontal-outline"
+                  label="Requested window"
+                  value={`${record.start} - ${record.end}`}
+                />
+              ) : null}
+
+              {record.requested_minutes ? (
+                <InfoRow
+                  icon="timer-outline"
+                  label="Requested time"
+                  value={`${Math.round((record.requested_minutes / 60) * 10) / 10} Hours`}
+                />
+              ) : null}
+
+              {record.approver ? (
+                <InfoRow
+                  icon="shield-checkmark-outline"
+                  label="Approver"
+                  value={record.approver}
+                />
+              ) : null}
+
             </View>
+
+            {!!record.reason && (
+              <View style={styles.reasonCard}>
+
+                <Text style={styles.sectionTitle}>
+                  Employee's reason
+                </Text>
+
+                <Text style={styles.reason}>
+                  {record.reason}
+                </Text>
+
+              </View>
+            )}
 
             {/* Notes */}
 

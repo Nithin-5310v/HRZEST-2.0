@@ -1296,18 +1296,20 @@ def save_hike_config():
 
 @payroll_bp.route("/api/salary_config", methods=["GET"])
 @api_required
-@api_role_required("admin")
+@api_require_access("payroll", "view")   # as the website's /view_salary
 @limiter.limit("10 per minute")
 @data_cache("payroll")
 def api_salary_config_get():
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
-    cursor.execute("""
+    _hr, _hr_args = hr_scope_column(alias="e")   # a team-scoped role: its own people
+    cursor.execute(f"""
         SELECT e.employee_id, e.name, s.salary_per_day
         FROM employees e
         LEFT JOIN salary_config s ON e.employee_id = s.employee_id
+        WHERE 1=1 {_hr}
         ORDER BY e.name
-    """)
+    """, _hr_args)  # nosec B608 -- fixed fragment from hr_scope_column
     rows = cursor.fetchall()
     cursor.close()
     db.close()
@@ -1318,13 +1320,19 @@ def api_salary_config_get():
 
 @payroll_bp.route("/api/salary_config", methods=["POST"])
 @api_required
-@api_role_required("admin")
+@api_require_access("payroll", "edit")   # as the website's /update_salary
 def api_salary_config_post():
     data = request.get_json() or {}
     emp_id = data.get("employee_id")
     salary = data.get("salary_per_day")
     if not emp_id or salary is None:
         return jsonify({"ok": False, "msg": "employee_id and salary_per_day required"}), 400
+    # Team scope, and no self-raise for anyone below the owner (as on the
+    # website, security review 2026-11-20).
+    from utils.helpers import admin_actor
+    _me, _role = admin_actor()
+    if _role not in ("admin", "superadmin") and (hr_scope_denied(emp_id) or emp_id == _me):
+        return jsonify({"ok": False, "msg": "Access denied: you can't change this salary."}), 403
     try:
         enc_salary = encrypt_amount(salary)
     except ValueError:

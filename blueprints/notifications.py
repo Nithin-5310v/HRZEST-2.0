@@ -65,6 +65,23 @@ def api_mark_notifications_read():
     return jsonify({"ok": True})
 
 
+@notifications_bp.route("/api/notifications/clear", methods=["POST"])
+@api_required
+def api_clear_notifications():
+    """The app's "Clear all" on the admin bell: the twin of the website's
+    /web/admin/notifications/clear (same shared admin/HR feed, same rule:
+    any admin-side sign-in)."""
+    db = get_db_connection()
+    cursor = db.cursor()
+    try:
+        cursor.execute("DELETE FROM notifications WHERE recipient_type='admin'")
+        db.commit()
+    finally:
+        cursor.close()
+        db.close()
+    return jsonify({"ok": True})
+
+
 @notifications_bp.route("/api/notifications/broadcast", methods=["POST"])
 @api_required
 @api_require_access("announcements", "edit")   # as the website's Announcements page
@@ -160,6 +177,25 @@ def api_employee_mark_notifications_read():
     db.commit()
     cursor.close()
     db.close()
+    return jsonify({"ok": True})
+
+
+@notifications_bp.route("/api/employee/notifications/clear", methods=["POST"])
+@employee_api_required
+def api_employee_clear_notifications():
+    """The app's "Clear all" on the employee bell: the twin of the website's
+    /web/notifications/clear -- only this employee's own notifications."""
+    db = get_db_connection()
+    cursor = db.cursor()
+    try:
+        cursor.execute(
+            "DELETE FROM notifications WHERE recipient_type='employee' AND employee_id=%s",
+            (_g.api_emp_id,),
+        )
+        db.commit()
+    finally:
+        cursor.close()
+        db.close()
     return jsonify({"ok": True})
 
 

@@ -267,8 +267,8 @@ class TestHrInTheApp:
                            headers=_bearer(token))
         assert resp.status_code == 403
 
-    def test_organization_view_follows_roles_and_editing_stays_owner_only(self, client, seed_hr_admin,
-                                                                         role_access):
+    def test_organization_view_follows_roles_and_editing_stays_owner_only(
+            self, client, seed_hr_admin, role_access):
         role_access("hr", "organization", "edit")
         token = _admin_token(client, seed_hr_admin["username"], seed_hr_admin["password"])
         assert client.get("/api/admin/organization", headers=_bearer(token)).status_code == 200
@@ -330,3 +330,116 @@ class TestSalaryRulesSaveKeepsWhatWasNotSent:
         resp = client.post("/api/settings/salary_rules", headers=_bearer(token),
                            json={"late_deduction_pct": "NaN"})
         assert resp.status_code == 400
+
+
+class TestOvertimeListWithPay:
+    """ot_pay is stored encrypted; the app's overtime list used float() on it,
+    so the list failed once any overtime row carried pay."""
+
+    def test_admin_overtime_list_reads_encrypted_pay(self, client, seed_admin, paid_employee):
+        token = _admin_token(client, seed_admin["username"], seed_admin["password"])
+        resp = client.get("/api/overtime", headers=_bearer(token))
+        assert resp.status_code == 200, resp.get_data(as_text=True)[:300]
+        rows = [r for r in resp.get_json()["overtime"] if r["employee_id"] == paid_employee["employee_id"]]
+        assert rows and rows[0]["ot_pay"] == 375.0
+
+
+class TestSalaryAndShiftsForRoles:
+    def test_hr_salary_list_is_its_team_and_no_self_raise(self, client, db_engine, seed_hr_admin, seed_employee,
+                                                          seed_assigned_employee, role_access):
+        role_access("hr", "payroll", "edit")
+        token = _admin_token(client, seed_hr_admin["username"], seed_hr_admin["password"])
+        lst = client.get("/api/salary_config", headers=_bearer(token))
+        assert lst.status_code == 200, lst.get_data(as_text=True)
+        ids = {r["employee_id"] for r in lst.get_json()["salaries"]}
+        assert seed_assigned_employee["employee_id"] in ids and seed_employee["employee_id"] not in ids
+        outside = client.post("/api/salary_config", headers=_bearer(token),
+                              json={"employee_id": seed_employee["employee_id"], "salary_per_day": 9999})
+        assert outside.status_code == 403
+        own = client.post("/api/salary_config", headers=_bearer(token),
+                          json={"employee_id": seed_hr_admin["username"], "salary_per_day": 9999})
+        assert own.status_code == 403
+        inside = client.post("/api/salary_config", headers=_bearer(token),
+                             json={"employee_id": seed_assigned_employee["employee_id"], "salary_per_day": 1200})
+        assert inside.status_code == 200, inside.get_data(as_text=True)
+        cur = db_engine.cursor()
+        cur.execute("DELETE FROM salary_config WHERE employee_id=%s", (seed_assigned_employee["employee_id"],))
+        cur.close()
+
+    def test_hr_shift_list_and_assign_are_team_scoped(self, client, seed_hr_admin, seed_employee,
+                                                      seed_assigned_employee, role_access):
+        role_access("hr", "attendance", "edit")
+        token = _admin_token(client, seed_hr_admin["username"], seed_hr_admin["password"])
+        resp = client.get("/api/shifts", headers=_bearer(token))
+        assert resp.status_code == 200
+        ids = {e["emp_id"] for e in resp.get_json()["employees"]}
+        assert seed_assigned_employee["employee_id"] in ids and seed_employee["employee_id"] not in ids
+        refused = client.post("/api/shifts/assign", headers=_bearer(token),
+                              json={"emp_id": seed_employee["employee_id"], "shift_id": None})
+        assert refused.status_code == 403
+        ok = client.post("/api/shifts/assign", headers=_bearer(token),
+                         json={"emp_id": seed_assigned_employee["employee_id"], "shift_id": None})
+        assert ok.status_code == 200
+
+
+class TestAccessLevelsForTheApp:
+    """GET /api/admin/me tells the app the sign-in's Roles & Access levels, so
+    it shows the same buttons the website's menus do."""
+
+    def test_owner_has_full_access(self, client, seed_admin):
+        token = _admin_token(client, seed_admin["username"], seed_admin["password"])
+        d = client.get("/api/admin/me", headers=_bearer(token)).get_json()
+        assert d["role"] == "admin"
+        assert d["team_scope"] is False
+        assert d["access"] and set(d["access"].values()) == {"edit"}
+
+    def test_hr_gets_its_role_levels(self, client, seed_hr_admin, role_access):
+        role_access("hr", "announcements", "edit")
+        role_access("hr", "payroll", "view")
+        role_access("hr", "organization", "none")
+        token = _admin_token(client, seed_hr_admin["username"], seed_hr_admin["password"])
+        d = client.get("/api/admin/me", headers=_bearer(token)).get_json()
+        assert d["role"] == "hr"
+        assert d["access"]["announcements"] == "edit"
+        assert d["access"]["payroll"] == "view"
+        assert d["access"]["organization"] == "none"
+        assert d["linked_employee_id"] is None
+
+
+def _note(cur, recipient_type, employee_id, title):
+    cur.execute(
+        "INSERT INTO notifications (recipient_type, employee_id, title, message) "
+        "VALUES (%s, %s, %s, 'parity test')", (recipient_type, employee_id, title))
+
+
+class TestClearAllNotifications:
+    """The app's "Clear all" matches the website's bell."""
+
+    def test_admin_clear_removes_the_admin_feed_only(self, client, db_engine, seed_admin, seed_employee):
+        cur = db_engine.cursor()
+        _note(cur, "admin", None, "parity-admin")
+        _note(cur, "employee", seed_employee["employee_id"], "parity-emp")
+        token = _admin_token(client, seed_admin["username"], seed_admin["password"])
+        resp = client.post("/api/notifications/clear", headers=_bearer(token))
+        assert resp.status_code == 200 and resp.get_json()["ok"] is True
+        cur.execute("SELECT recipient_type FROM notifications WHERE title IN ('parity-admin','parity-emp')")
+        assert [r[0] for r in cur.fetchall()] == ["employee"]
+        cur.execute("DELETE FROM notifications WHERE title IN ('parity-admin','parity-emp')")
+        cur.close()
+
+    def test_employee_clear_removes_only_its_own(self, client, db_engine, seed_employee, seed_assigned_employee):
+        cur = db_engine.cursor()
+        _note(cur, "employee", seed_employee["employee_id"], "parity-mine")
+        _note(cur, "employee", seed_assigned_employee["employee_id"], "parity-other")
+        _note(cur, "admin", None, "parity-admin2")
+        token = _emp_token(client, seed_employee)
+        resp = client.post("/api/employee/notifications/clear", headers=_bearer(token))
+        assert resp.status_code == 200
+        cur.execute("SELECT title FROM notifications WHERE title LIKE 'parity-%%' ORDER BY title")
+        assert [r[0] for r in cur.fetchall()] == ["parity-admin2", "parity-other"]
+        cur.execute("DELETE FROM notifications WHERE title LIKE 'parity-%%'")
+        cur.close()
+
+    def test_needs_a_sign_in(self, client):
+        assert client.post("/api/notifications/clear").status_code == 401
+        assert client.post("/api/employee/notifications/clear").status_code == 401

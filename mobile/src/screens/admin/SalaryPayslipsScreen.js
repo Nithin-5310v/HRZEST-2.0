@@ -21,7 +21,10 @@ import PayrollSummaryCard from "../../components/admin/salary/PayrollSummaryCard
 import SalaryStatsGrid from "../../components/admin/salary/SalaryStatsGrid";
 import PayrollActionButtons from "../../components/admin/salary/PayrollActionButtons";
 import EmployeeSalaryList from "../../components/admin/salary/EmployeeSalaryList";
-import { fetchSalaryReport, fetchEmployees, sendPayslipEmail, fetchPayrollStatus, lockPayroll, unlockPayroll, fetchSalaryReportExport } from "../../api/client";
+import { fetchSalaryReport, fetchEmployees, sendPayslipEmail, fetchPayrollStatus, lockPayroll, unlockPayroll, fetchSalaryReportExport, updateSalaryConfig } from "../../api/client";
+import EmployeeSalaryDetailSheet from "../../components/admin/salary/EmployeeSalaryDetailSheet";
+import { useAuth } from "../../store/AuthContext";
+import { canAccess } from "../../utils/access";
 import { shareBase64File } from "../../utils/fileShare";
 import SaasFilterSheet from "../../components/common/SaasFilterSheet";
 import { useTheme } from "../../store/ThemeContext";
@@ -37,6 +40,9 @@ const now = new Date();
 const YEARS = [-2, -1, 0, 1].map((offset) => String(now.getFullYear() + offset));
 
 export default function SalaryPayslipsScreen({ navigation }) {
+  const { user } = useAuth();
+  // Daily rate edits need payroll "edit" in Roles & Access (website parity).
+  const canEditRate = canAccess(user, "payroll", "edit", true);
   const { colors } = useTheme();
   const styles = React.useMemo(() => makeStyles(colors), [colors]);
   const [search, setSearch] = useState("");
@@ -61,6 +67,7 @@ export default function SalaryPayslipsScreen({ navigation }) {
   const [payrollLocked, setPayrollLocked] = useState(false);
   const [payrollLoading, setPayrollLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [detailEmployee, setDetailEmployee] = useState(null);
 
   useEffect(() => {
     loadSalaryData();
@@ -95,6 +102,8 @@ export default function SalaryPayslipsScreen({ navigation }) {
           net: entry.net,
           deductions: entry.deduction,
           workDays: entry.billable,
+          spd: entry.spd,
+          raw: entry,
           attendance: {
             full: entry.full_days,
             late: entry.late_days,
@@ -325,12 +334,29 @@ export default function SalaryPayslipsScreen({ navigation }) {
 
         <EmployeeSalaryList
           employees={filteredEmployees}
-          onSelectEmployee={(emp) =>
-            Alert.alert("Employee Payslip", `${emp.name}${emp.role ? ` (${emp.role})` : ""}\nNet Pay: ₹${(emp.net || 0).toLocaleString()}`)
-          }
+          onSelectEmployee={(emp) => setDetailEmployee(emp)}
           onEmailEmployee={handleEmailPayslip}
         />
       </ScrollView>
+
+      <EmployeeSalaryDetailSheet
+        employee={detailEmployee}
+        visible={!!detailEmployee}
+        onClose={() => setDetailEmployee(null)}
+        canEditRate={canEditRate}
+        onSaveRate={async (emp, value) => {
+          try {
+            const res = await updateSalaryConfig(emp.employeeId, value);
+            if (!res?.data?.ok) return res?.data?.msg || "Save failed: the daily rate wasn't saved.";
+            setDetailEmployee(null);
+            Alert.alert("Saved", `Daily rate for ${emp.name} is now ₹${value.toLocaleString("en-IN")}.`);
+            await loadSalaryData();
+            return null;
+          } catch (e) {
+            return errorMessage(e, "Save failed: the daily rate wasn't saved.");
+          }
+        }}
+      />
 
       {/* Month Selector Modal */}
       <Modal

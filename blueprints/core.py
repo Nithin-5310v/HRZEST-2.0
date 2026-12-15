@@ -369,18 +369,36 @@ def api_admin_me():
     "Me" tab needs (utils/own_profile.py). Asked on each app focus rather
     than carried in the login answer, so a profile made on the website
     shows up without signing in again. Only the owner admin has one; HR
-    and manager logins already are employees and get null here."""
+    and manager logins already are employees and get null here.
+
+    Also carries the sign-in's Roles & Access levels ({module: none|view|
+    edit}) and whether it is limited to its own team, so the app shows the
+    same buttons the website's menus do for that role. The server still
+    checks every request; this only hides what would be refused."""
     from utils.own_profile import OWNER_ROLE, linked_employee_id
+    from utils.helpers.rbac import RBAC_MODULES, can_access
+    from utils.helpers.scoping import team_scope_active
     with _db() as (cursor, _conn):
         cursor.execute("SELECT COALESCE(role,'admin') FROM admin_users WHERE username=%s", (g.api_user,))
         row = cursor.fetchone()
-        emp_id = linked_employee_id(cursor, g.api_user) if row and row[0] == OWNER_ROLE else None
+        role = row[0] if row else None
+        emp_id = linked_employee_id(cursor, g.api_user) if role == OWNER_ROLE else None
         name = None
         if emp_id:
             cursor.execute("SELECT name FROM employees WHERE employee_id=%s", (emp_id,))
             name_row = cursor.fetchone()
             name = name_row[0] if name_row else None
-    return jsonify({"ok": True, "linked_employee_id": emp_id, "name": name})
+    access = {}
+    if role:
+        for module in RBAC_MODULES:
+            if can_access(module, "edit", role=role):
+                access[module] = "edit"
+            elif can_access(module, "view", role=role):
+                access[module] = "view"
+            else:
+                access[module] = "none"
+    return jsonify({"ok": True, "linked_employee_id": emp_id, "name": name,
+                    "role": role, "access": access, "team_scope": bool(role) and team_scope_active()})
 
 
 def _end_app_sign_in():

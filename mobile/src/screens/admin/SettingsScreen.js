@@ -20,12 +20,13 @@ import AdminHeader from "../../components/admin/AdminHeader";
 import { useAuth } from "../../store/AuthContext";
 import { useTheme } from "../../store/ThemeContext";
 import {
-  fetchShifts, createShift, fetchSettings, saveCompanySettings, saveGeoRadius,
+  fetchShifts, createShift, deleteShift, assignShift, fetchSettings, saveCompanySettings, saveGeoRadius,
   toggleCompanyFeature, fetchAdminProfile, changeAdminPassword, saveSalaryRules,
 } from "../../api/client";
 import { reportError } from "../../utils/crashReporting";
 
 import { errorMessage } from "../../api/errors";
+import { shiftMidpoint } from "../../utils/shifts";
 // company_settings.working_days is a free-form CSV of day abbreviations
 // (e.g. "Mon,Tue,Wed,Thu,Fri"), but this screen's UI is a simpler 3-chip
 // picker -- these two maps translate between them so the picker can stay
@@ -77,6 +78,9 @@ export default function SettingsScreen({ navigation, route }) {
   // hardcoded 3-shift list this used to show regardless of what actually
   // existed in the database.
   const [shifts, setShifts] = useState([]);
+  // Who is on which shift (/api/shifts sends it), for the Assign list.
+  const [shiftEmployees, setShiftEmployees] = useState([]);
+  const [assignTarget, setAssignTarget] = useState(null);
   const [gracePeriod, setGracePeriod] = useState("15");
   const [savingShiftRules, setSavingShiftRules] = useState(false);
 
@@ -92,9 +96,13 @@ export default function SettingsScreen({ navigation, route }) {
   const [latitude, setLatitude] = useState("");
   const [longitude, setLongitude] = useState("");
   const [faceRecog, setFaceRecog] = useState(false);
+  // The website's other check-in methods (Settings -> Attendance).
+  const [qrEnabled, setQrEnabled] = useState(false);
+  const [fingerprintEnabled, setFingerprintEnabled] = useState(false);
 
   // Form States - Security
-  const [sessionTimeout, setSessionTimeout] = useState("30");
+  // Read-only here: the website changes it behind the authenticator step-up.
+  const [sessionTimeout, setSessionTimeout] = useState("");
   const [currentPass, setCurrentPass] = useState("");
   const [newPass, setNewPass] = useState("");
   const [confirmPass, setConfirmPass] = useState("");
@@ -121,6 +129,9 @@ export default function SettingsScreen({ navigation, route }) {
   const [halfDayDeductionPct, setHalfDayDeductionPct] = useState("50");
   const [holidayPay, setHolidayPay] = useState("paid");
   const [leavePay, setLeavePay] = useState("exclude");
+  // The website's half-day hours and early-logout rules (Payroll Rules).
+  const [halfDayMinHours, setHalfDayMinHours] = useState("");
+  const [earlyLogoutHourly, setEarlyLogoutHourly] = useState(false);
   const [savingPayrollRules, setSavingPayrollRules] = useState(false);
 
   // Modal State for Adding Shift
@@ -151,7 +162,12 @@ export default function SettingsScreen({ navigation, route }) {
         parseFloat(halfDayDeductionPct) || 0,
         parseInt(gracePeriod, 10) || 0,
         holidayPay,
-        leavePay
+        leavePay,
+        {
+          ...(halfDayMinHours !== "" && Number.isFinite(parseFloat(halfDayMinHours))
+            ? { half_day_min_hours: parseFloat(halfDayMinHours) } : {}),
+          early_logout_hourly: earlyLogoutHourly,
+        }
       );
     } catch (e) {
       res = e?.response;
@@ -181,6 +197,11 @@ export default function SettingsScreen({ navigation, route }) {
         setLatitude(s.office_lat != null ? String(s.office_lat) : "");
         setLongitude(s.office_lon != null ? String(s.office_lon) : "");
         setFaceRecog(!!s.face_auth_enabled);
+        setQrEnabled(!!s.qr_enabled);
+        setFingerprintEnabled(!!s.fingerprint_enabled);
+        setSessionTimeout(s.session_timeout != null ? String(s.session_timeout) : "");
+        setHalfDayMinHours(s.half_day_min_hours != null ? String(s.half_day_min_hours) : "");
+        setEarlyLogoutHourly(Number(s.early_logout_hourly) === 1);
         setNotifyLeave(!!s.notify_leave);
         setNotifyPayslip(!!s.notify_payslip);
         setNotifyResignation(!!s.notify_resignation);
@@ -316,6 +337,7 @@ export default function SettingsScreen({ navigation, route }) {
       const res = await fetchShifts();
       if (res?.data?.ok && Array.isArray(res.data.shifts)) {
         setShifts(res.data.shifts);
+        setShiftEmployees(Array.isArray(res.data.employees) ? res.data.employees : []);
       }
     } catch (e) { reportError(e, { where: "SettingsScreen" }); }
   };
@@ -332,10 +354,9 @@ export default function SettingsScreen({ navigation, route }) {
     try {
       const start24 = to24Hour(newShiftStart);
       const end24 = to24Hour(newShiftEnd);
-      // No half-day time field in this form yet -- defaults to the
-      // midpoint-ish 13:00, matching what the shift list already implies
-      // as a typical half-day cutoff.
-      const res = await createShift(newShiftName.trim(), start24, "13:00", end24);
+      // Half-day cut-off: halfway through the shift (it used to be a fixed
+      // 13:00, wrong for any shift that isn't 9 to 6).
+      const res = await createShift(newShiftName.trim(), start24, shiftMidpoint(start24, end24), end24);
       if (res?.data?.ok) {
         Alert.alert("Success", `Shift "${newShiftName}" created successfully!`);
         setAddShiftModal(false);
@@ -346,6 +367,40 @@ export default function SettingsScreen({ navigation, route }) {
       }
     } catch (e) {
       Alert.alert("Failed", errorMessage(e, "Could not create shift."));
+    }
+  };
+
+  const handleDeleteShift = (shift) => {
+    Alert.alert(
+      "Delete shift",
+      `Delete "${shift.name}"? Employees on it go back to the default shift.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete", style: "destructive", onPress: async () => {
+            try {
+              const res = await deleteShift(shift.id);
+              if (!res?.data?.ok) throw new Error(res?.data?.msg);
+              await loadShifts();
+            } catch (e) {
+              Alert.alert("Delete failed", errorMessage(e, "Could not delete the shift."));
+            }
+          },
+        },
+      ],
+    );
+  };
+
+  const handleAssignShift = async (shiftId) => {
+    const target = assignTarget;
+    setAssignTarget(null);
+    if (!target) return;
+    try {
+      const res = await assignShift(target.emp_id, shiftId);
+      if (!res?.data?.ok) throw new Error(res?.data?.msg);
+      await loadShifts();
+    } catch (e) {
+      Alert.alert("Assign failed", errorMessage(e, "Could not assign the shift."));
     }
   };
 
@@ -516,8 +571,29 @@ export default function SettingsScreen({ navigation, route }) {
                   <View style={styles.activeTag}>
                     <Text style={styles.activeTagText}>Active</Text>
                   </View>
+                  <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Delete ${s.name}`}
+                    onPress={() => handleDeleteShift(s)} style={{ marginLeft: 10, padding: 4 }}>
+                    <Ionicons name="trash-outline" size={18} color={colors.dangerText} />
+                  </TouchableOpacity>
                 </View>
               ))}
+
+              {shiftEmployees.length > 0 ? (
+                <>
+                  <Text style={[styles.label, { marginTop: 16, marginBottom: 10 }]}>ASSIGN SHIFTS</Text>
+                  {shiftEmployees.map((e) => (
+                    <TouchableOpacity accessibilityRole="button" key={e.emp_id}
+                      style={styles.settingRow} onPress={() => setAssignTarget(e)}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.settingRowTitle}>{e.name}</Text>
+                        <Text style={styles.settingRowSub}>{e.emp_id}{e.role ? ` · ${e.role}` : ""}</Text>
+                      </View>
+                      <Text style={[styles.settingRowSub, { marginRight: 6 }]}>{e.shift_name || "Default"}</Text>
+                      <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
+                    </TouchableOpacity>
+                  ))}
+                </>
+              ) : null}
 
               <TouchableOpacity accessibilityRole="button"
                 style={styles.saveButton}
@@ -606,6 +682,32 @@ export default function SettingsScreen({ navigation, route }) {
                 />
               </View>
 
+              <View style={styles.settingRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.settingRowTitle}>QR Code Check-in</Text>
+                  <Text style={styles.settingRowSub}>Employees scan their QR code to check in</Text>
+                </View>
+                <Switch
+                  value={qrEnabled}
+                  onValueChange={(v) => handleToggleFeature("qr_enabled", v, setQrEnabled)}
+                  trackColor={{ false: colors.borderStrong, true: colors.primary }}
+                  thumbColor={colors.onPrimary}
+                />
+              </View>
+
+              <View style={styles.settingRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.settingRowTitle}>Fingerprint Check-in</Text>
+                  <Text style={styles.settingRowSub}>Verify with the phone's fingerprint or the kiosk passkey</Text>
+                </View>
+                <Switch
+                  value={fingerprintEnabled}
+                  onValueChange={(v) => handleToggleFeature("fingerprint_enabled", v, setFingerprintEnabled)}
+                  trackColor={{ false: colors.borderStrong, true: colors.primary }}
+                  thumbColor={colors.onPrimary}
+                />
+              </View>
+
               <TouchableOpacity accessibilityRole="button"
                 style={styles.saveButton}
                 activeOpacity={0.8}
@@ -634,12 +736,10 @@ export default function SettingsScreen({ navigation, route }) {
 
               <View style={styles.inputGroup}>
                 <Text style={styles.label}>SESSION INACTIVITY TIMEOUT (MINUTES)</Text>
-                <TextInput
-                  style={styles.input}
-                  value={sessionTimeout}
-                  onChangeText={setSessionTimeout}
-                  keyboardType="numeric"
-                />
+                <Text style={styles.settingRowTitle}>{sessionTimeout ? `${sessionTimeout} minutes` : "--"}</Text>
+                <Text style={styles.settingRowSub}>
+                  Change it on the website: Settings, Security. It asks for your authenticator code first.
+                </Text>
               </View>
 
               <View style={styles.divider} />
@@ -793,6 +893,31 @@ export default function SettingsScreen({ navigation, route }) {
                     keyboardType="numeric"
                   />
                 </View>
+              </View>
+
+              <View style={styles.inputGroup}>
+                <Text style={styles.label}>HALF-DAY MINIMUM HOURS</Text>
+                <TextInput
+                  style={styles.input}
+                  value={halfDayMinHours}
+                  onChangeText={setHalfDayMinHours}
+                  keyboardType="numeric"
+                  placeholder="3"
+                  placeholderTextColor={colors.placeholder}
+                />
+              </View>
+
+              <View style={styles.settingRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.settingRowTitle}>Early Logout Deduction</Text>
+                  <Text style={styles.settingRowSub}>Deduct whole hours missed at the hourly rate, after the grace minutes</Text>
+                </View>
+                <Switch
+                  value={earlyLogoutHourly}
+                  onValueChange={setEarlyLogoutHourly}
+                  trackColor={{ false: colors.borderStrong, true: colors.primary }}
+                  thumbColor={colors.onPrimary}
+                />
               </View>
 
               <View style={styles.settingRow}>
@@ -999,10 +1124,40 @@ export default function SettingsScreen({ navigation, route }) {
             </View>
           </View>
         </Modal>
+
+        {/* Pick a shift for one employee (Shifts tab, Assign list). */}
+        <Modal visible={!!assignTarget} transparent animationType="fade" onRequestClose={() => setAssignTarget(null)}>
+          <View style={styles.modalOverlay}>
+            <View style={styles.modalCard}>
+              <View style={styles.modalHeader}>
+                <Text style={styles.modalTitle}>Shift for {assignTarget?.name}</Text>
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close" onPress={() => setAssignTarget(null)}>
+                  <Ionicons name="close" size={22} color={colors.textSecondary} />
+                </TouchableOpacity>
+              </View>
+              <TouchableOpacity accessibilityRole="button" style={styles.settingRow} onPress={() => handleAssignShift(null)}>
+                <Text style={styles.settingRowTitle}>Default shift</Text>
+              </TouchableOpacity>
+              {shifts.map((s) => (
+                <TouchableOpacity accessibilityRole="button" key={s.id} style={styles.settingRow}
+                  onPress={() => handleAssignShift(s.id)}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.settingRowTitle}>{s.name}</Text>
+                    <Text style={styles.settingRowSub}>{s.start} — {s.end}</Text>
+                  </View>
+                  {assignTarget?.shift_id === s.id ? (
+                    <Ionicons name="checkmark" size={18} color={colors.primaryText} />
+                  ) : null}
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+        </Modal>
       </SafeAreaView>
     </LinearGradient>
   );
 }
+
 
 const makeStyles = (colors) => StyleSheet.create({
   container: { flex: 1 },

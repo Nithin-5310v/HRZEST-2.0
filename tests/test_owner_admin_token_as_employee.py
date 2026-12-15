@@ -124,8 +124,9 @@ class TestAdminMe:
     def test_owner_with_a_profile_gets_its_id_and_name(self, client, db_engine, owner, seed_employee):
         token = _token(db_engine, owner["username"])
         body = client.get("/api/admin/me", headers={"Authorization": f"Bearer {token}"}).get_json()
-        assert body == {"ok": True, "linked_employee_id": seed_employee["employee_id"],
-                        "name": seed_employee["name"]}
+        assert body["ok"] is True
+        assert body["linked_employee_id"] == seed_employee["employee_id"]
+        assert body["name"] == seed_employee["name"]
 
     def test_owner_without_a_profile_gets_null(self, client, db_engine, seed_admin):
         token = _token(db_engine, seed_admin["username"])
