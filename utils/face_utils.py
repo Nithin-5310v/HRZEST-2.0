@@ -73,6 +73,32 @@ def detection_array(image):
     return np.array(img)
 
 
+# A phone's main camera is 12-50 megapixels; past this it is not a face photo.
+FACE_PHOTO_MAX_PIXELS = 60_000_000
+
+
+def face_photo_image(source):
+    """A face photo sent for matching (a check-in, a kiosk punch, kiosk
+    passkey enrolment), as an RGB PIL image no bigger than
+    DETECTION_MAX_SIDE: refused past FACE_PHOTO_MAX_PIXELS before anything
+    is decoded, a JPEG decoded straight at the smaller size, turned upright
+    by its EXIF orientation. Face detection time grows with the pixel count,
+    so a full-size photo -- or a crafted one, up to Pillow's 178-megapixel
+    limit -- held a worker for seconds to minutes per request. `source` is a
+    file object or the image's bytes. Raises ValueError (or Pillow's own
+    error) for an image that can't be used."""
+    import io
+    from PIL import Image, ImageOps
+    img = Image.open(io.BytesIO(source) if isinstance(source, (bytes, bytearray)) else source)
+    width, height = img.size
+    if width * height > FACE_PHOTO_MAX_PIXELS:
+        raise ValueError(f"face photo of {width} x {height} pixels is too large")
+    img.draft("RGB", (DETECTION_MAX_SIDE, DETECTION_MAX_SIDE))
+    img = ImageOps.exif_transpose(img).convert("RGB")
+    img.thumbnail((DETECTION_MAX_SIDE, DETECTION_MAX_SIDE))
+    return img
+
+
 # Cache known face encodings by (employee_id, file_mtime) to avoid recomputing on every punch
 _face_enc_cache: dict = {}
 
@@ -108,11 +134,10 @@ def verify_uploaded_face(emp_id: str, registered_face_path: str, face_photo_stor
     if not registered_face_path or not os.path.exists(registered_face_path):
         return False, "No registered face found. Please contact your admin."
     try:
-        from PIL import Image as _PILImage
         os.makedirs(save_dir, exist_ok=True)
         ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
         face_path = os.path.join(save_dir, f"{emp_id}_{ts}.jpg")
-        img = _PILImage.open(face_photo_storage.stream).convert("RGB")
+        img = face_photo_image(face_photo_storage.stream)
         from utils.storage import save_image, decrypted_stream
         save_image(img, face_path, "JPEG", quality=80)
 

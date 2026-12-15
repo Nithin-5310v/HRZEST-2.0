@@ -191,6 +191,13 @@ class TestEmployeeDocumentsApi:
         assert client.delete(f"/api/employee/documents/{did}", headers=headers).status_code == 200
         assert _docs(db_engine, "TST001") == [] and not os.path.exists(stored)
 
+    def test_a_document_hr_added_is_not_the_employees_to_delete(self, client, db_engine, seed_employee):
+        headers = _bearer(db_engine, seed_employee["employee_id"], "employee")
+        hr_copy = _insert_doc(db_engine, "TST001")
+        resp = client.delete(f"/api/employee/documents/{hr_copy}", headers=headers)
+        assert resp.status_code == 403 and "only HR" in resp.get_json()["msg"]
+        assert [r[0] for r in _docs(db_engine, "TST001")] == [hr_copy]
+
     @pytest.mark.parametrize("data,filename,content,needle", [
         ({"doc_type": ""}, "offer.pdf", FAKE_PDF, "required"),
         ({}, "tool.exe", b"MZ\x90\x00", "not allowed"),

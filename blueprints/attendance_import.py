@@ -36,10 +36,14 @@ from database import get_db_connection
 from extensions import app_log, limiter
 from utils.attendance_utils import clear_attendance_lockout, fetch_holidays_set, is_company_working_day
 from utils.auth import admin_required, require_access
+from utils.csv_export import spreadsheet_safe
 from utils.helpers import _audit, co_scope_column, company_today, hr_scope_column
+from utils.xlsx_upload import WorkbookTooLarge, open_uploaded_xlsx, sheet_rows
 
 MAX_BYTES = 5 * 1024 * 1024
 MAX_EMPLOYEES = 5000
+# Blank rows between employees are fine; past this row the sheet is refused.
+MAX_SHEET_ROWS = 4 * MAX_EMPLOYEES
 MAX_PROBLEMS = 200
 _INSERT_CHUNK = 500
 
@@ -163,7 +167,9 @@ def attendance_import_template():
     ws.row_dimensions[1].height = 30
     ws.freeze_panes = "C2"
     for emp_id, name in employees.items():
-        ws.append([emp_id, name] + [on_file.get((emp_id, d), "") for d in days])
+        # A name is typed by people; one starting with "=" would otherwise be
+        # written as a live formula into the sheet HR opens.
+        ws.append([spreadsheet_safe(emp_id), spreadsheet_safe(name)] + [on_file.get((emp_id, d), "") for d in days])
     last_row = max(2, len(employees) + 1)
     for i, d in enumerate(days, start=3):
         fill = holiday_fill if d in holidays else (None if is_company_working_day(d) else off_fill)
@@ -230,8 +236,10 @@ def _read_sheet(file_storage, year, month):
         return None, "File too large: the sheet is over 5 MB. Split it into smaller sheets."
     days_in_month = calendar.monthrange(year, month)[1]
     try:
-        from openpyxl import load_workbook
-        wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+        wb = open_uploaded_xlsx(data)
+    except WorkbookTooLarge as exc:
+        app_log.info("attendance import: workbook refused: %s", exc)
+        return None, WorkbookTooLarge.user_message
     except Exception:
         app_log.info("attendance import: unreadable workbook", exc_info=True)
         return None, "Unreadable file: it isn't a valid Excel .xlsx file. Save it as .xlsx and try again."
@@ -242,7 +250,7 @@ def _read_sheet(file_storage, year, month):
             other = _month_label(int(sheet_month.group(1)), int(sheet_month.group(2)))
             return None, (f"Wrong month: this sheet is for {other}, but you chose {_month_label(year, month)}. "
                           f"Choose {other}, or download the {_month_label(year, month)} template.")
-        rows = ws.iter_rows(values_only=True)
+        rows = sheet_rows(ws, MAX_SHEET_ROWS)
         header = next(rows, None) or ()
         id_col = next((i for i, h in enumerate(header)
                        if _text(h).lower() in ("employee id", "emp id", "employee_id", "id")), None)
@@ -266,7 +274,7 @@ def _read_sheet(file_storage, year, month):
             cells = {day: values[i] for i, day in day_cols.items() if i < len(values) and _text(values[i])}
             if not emp_id and not cells:
                 continue  # blank row
-            if len(out) >= MAX_EMPLOYEES:
+            if len(out) >= MAX_EMPLOYEES or number > MAX_SHEET_ROWS:
                 return None, f"Too many rows: a sheet can have up to {MAX_EMPLOYEES} employees. Split it."
             out.append((number, emp_id, cells))
         if not out:
