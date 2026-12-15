@@ -175,6 +175,16 @@ services:
       - backend
     expose:
       - "5000"
+    # SECURITY NOTE (audit finding F01): this loads the whole .env, including
+    # DB_OWNER_USER/DB_OWNER_PASS. The app legitimately needs the owner role at
+    # runtime -- tenant sign-up (CREATE SCHEMA), tenant deletion (DROP SCHEMA),
+    # the daily audit-chain verifier and retention all run under
+    # database.owner_privileges() inside this process -- so the owner creds
+    # cannot simply be removed here without those in-process jobs failing.
+    # Fully isolating them (owner creds only in a root-only file used by
+    # out-of-process migration/verification jobs) is an architecture change:
+    # move those jobs out of the web process first. Until then, .dockerignore
+    # at least keeps .env out of the image build context.
     env_file: .env
     environment:
       DB_HOST: db

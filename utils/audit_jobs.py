@@ -19,7 +19,7 @@ import json
 def emit_anchors():
     from extensions import app_log
     from database import get_db_connection
-    from migrations.audit_integrity import CHAINED_TABLES
+    from utils.audit_chain import chained_tables_in
     import re
     ident = re.compile(r"^[A-Za-z0-9_]+$")
     emitted = 0
@@ -32,13 +32,29 @@ def emit_anchors():
             "ORDER BY table_schema")
         schemas = [r[0] for r in cur.fetchall() if ident.match(r[0])]
         for schema in schemas:
-            for table in CHAINED_TABLES:
+            # Only the chained tables that actually exist in this schema:
+            # soc_audit_log lives in att_master alone, audit_logs/security_events
+            # in public and the tenant schemas. Without this filter, anchoring a
+            # schema would query a table it does not have and error on every run.
+            for table in chained_tables_in(cur, schema):
                 try:
                     cur.execute(
                         f'SELECT row_hash, id FROM "{schema}"."{table}" '  # nosec B608 -- identifiers validated + constant table names
                         "WHERE row_hash IS NOT NULL ORDER BY id DESC LIMIT 1")
                     row = cur.fetchone()
-                except Exception:  # nosec B112 -- skip a table the role cannot read
+                except Exception as exc:
+                    # The table exists (chained_tables_in confirmed it) but could
+                    # not be read: a misconfigured grant or a lock timeout. Surface
+                    # it -- silently skipping a chained schema leaves its audit
+                    # chain un-anchored off-box, exactly the gap anchors close.
+                    # The failed statement may have aborted the transaction, so
+                    # roll back before the next schema/table.
+                    app_log.warning("emit_anchors: could not read %s.%s for anchoring: %s: %s",
+                                    schema, table, type(exc).__name__, exc)
+                    try:
+                        db.rollback()
+                    except Exception:  # nosec B110 -- best effort; the pool recycles it
+                        pass
                     continue
                 if not row:
                     continue
