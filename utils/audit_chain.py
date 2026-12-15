@@ -89,6 +89,25 @@ def list_chained_schemas(cursor):
     return [r[0] for r in cursor.fetchall()]
 
 
+def chained_tables_in(cursor, schema):
+    """The CHAINED_TABLES actually present in `schema`, in CHAINED_TABLES order.
+
+    Not every chained table lives in every schema: audit_logs/security_events
+    are in public and the tenant schemas, soc_audit_log only in att_master. A
+    schema has a chain head once any one of them is set up, so callers that
+    iterate chained tables for a schema must check which are really there --
+    otherwise verifying att_master would query a non-existent audit_logs and
+    error. Identifiers are validated by _q() before use."""
+    present = []
+    for t in CHAINED_TABLES:
+        if not _IDENT_RE.match(schema):
+            continue
+        cursor.execute("SELECT to_regclass(%s)", (f'"{schema}"."{t}"',))
+        if cursor.fetchone()[0] is not None:
+            present.append(t)
+    return present
+
+
 def verify_table(cursor, schema, table, anchors=None, deadline=None, archived=None):
     """-> report dict. `anchors` is an optional iterable of head hashes (as
     previously emitted by emit_anchor) that must still be on the chain -- or,
@@ -201,6 +220,20 @@ def verify_table(cursor, schema, table, anchors=None, deadline=None, archived=No
     if recorded_head is None and rows_chained:
         violations.append({"type": "head_missing", "meaning": "chained rows exist but no head pointer"})
 
+    if unchained_after:
+        # A row inserted after the chain started but never hash-chained. The
+        # only way to produce one is the chain trigger's EXCEPTION-WHEN-OTHERS
+        # fallback firing (a lock timeout, a permissions slip) -- the runtime
+        # role cannot drop or bypass the trigger. These rows sit outside the
+        # tamper-evidence, so they are a break, not a warning: the daily
+        # verifier must page on them, not let them pass silently (audit finding
+        # F02). unchained_legacy_rows (before the chain started) stay benign.
+        violations.append({
+            "type": "unchained_rows", "count": unchained_after,
+            "meaning": "rows inserted after the chain started but not hash-chained (the chain trigger's "
+                       "failure fallback fired for them); they are outside the tamper-evidence",
+        })
+
     missing_anchors = []
     for a in (anchors or ()):
         a = (a or "").strip()
@@ -233,7 +266,8 @@ def verify_table(cursor, schema, table, anchors=None, deadline=None, archived=No
 def verify_schema(cursor, schema, anchors_by_table=None, deadline=None, archived=None):
     anchors_by_table = anchors_by_table or {}
     return [verify_table(cursor, schema, t, anchors_by_table.get(t), deadline,
-                         archived if t == "security_events" else None) for t in CHAINED_TABLES]
+                         archived if t == "security_events" else None)
+            for t in chained_tables_in(cursor, schema)]
 
 
 def build_anchor(report):
