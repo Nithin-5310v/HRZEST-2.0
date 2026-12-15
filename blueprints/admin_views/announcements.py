@@ -2,7 +2,7 @@
 """admin_views: announcements, attachments, test email, expiring documents"""
 import uuid
 from database import get_db_connection
-from extensions import app, app_log, log_security_event
+from extensions import app, app_log, limiter, log_security_event
 from flask import abort, flash, jsonify, redirect, request, send_file, session
 from io import BytesIO
 from utils.auth import admin_required, any_user_required, role_required, require_access
@@ -158,7 +158,12 @@ def download_announcement(aid):
 
 @admin_views_bp.route("/test_email", methods=["POST"])
 @role_required("admin")
+@limiter.limit("5 per minute")
+@limiter.limit("20 per hour")
 def test_email():
+    # Rate-limited: a company with no mail settings of its own sends through
+    # the server's, so this would otherwise send any number of emails to any
+    # address under the platform's name (security review 2026-12-15).
     to_email = request.form.get("test_to", "").strip()
     config = get_email_config()
     if not config:

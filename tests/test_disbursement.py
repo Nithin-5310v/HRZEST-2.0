@@ -1,8 +1,8 @@
 """Tests for blueprints/disbursement.py + utils/payout_utils.py.
 
-REQUIRE_PAYOUT_2FA defaults to False (same convention as REQUIRE_EMAIL_2FA),
-so these tests exercise the routes without a TOTP step-up unless a test
-explicitly flips that config flag.
+REQUIRE_PAYOUT_2FA is on by default and set False for the suite in
+tests/conftest.py (as REQUIRE_EMAIL_2FA is), so these tests exercise the
+routes without a TOTP step-up unless a test explicitly flips that flag.
 """
 from utils.helpers import encrypt_amount as _pay  # pay columns only accept ciphertext
 import datetime

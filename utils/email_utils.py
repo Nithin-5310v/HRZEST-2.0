@@ -111,8 +111,15 @@ def get_email_config():
         # indication why -- now at least surfaced before falling back to
         # .env config.
         app_log.warning("get_email_config: DB lookup failed, falling back to .env config: %s", exc, exc_info=True)
-    # No company SMTP saved: .env's Microsoft 365 app (EMAIL_PROVIDER=
-    # microsoft_graph, utils/graph_mail.py) before .env's SMTP_* settings.
+    # No company SMTP saved: the server's own (.env).
+    return env_email_config()
+
+
+def env_email_config():
+    """The server's own mail settings from .env, or None: the Microsoft 365
+    app (EMAIL_PROVIDER=microsoft_graph, utils/graph_mail.py) before the
+    SMTP_* settings. Mail for the platform's operators goes this way rather
+    than through a company's own SMTP (app_setup/errors.py)."""
     graph_cfg = graph_mail.config_from_env()
     if graph_cfg:
         return graph_cfg
