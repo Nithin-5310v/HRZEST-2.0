@@ -6,7 +6,7 @@ which functions can change anything. Every function returns (ok, message[, data]
 and records the outcome in the append-only soc_audit_log.
 """
 from utils import soc_auth
-from utils.soc_db import list_tenants, write_cursor
+from utils.soc_db import list_tenants, read_cursor, write_cursor
 from utils.soc_queries import banned_ips_table
 from utils.soc_util import clamp_int, looks_like_ip
 
@@ -42,7 +42,9 @@ def _canonical(ip):
 # ── IP bans ──────────────────────────────────────────────────────────
 # A ban made here is enforced by the app at once, and copied by the firewall
 # agent to the host firewall and the edge (Cloudflare or the AWS WAF) within seconds
-# (utils/firewall_events.blocklist, docs/FIREWALL.md).
+# (utils/firewall_events.blocklist, docs/FIREWALL.md) -- unless several signed-in
+# accounts share the address (an office): there the app alone enforces it, and
+# lets the devices that signed in there through.
 def ban_ip(ip, reason, minutes, actor, actor_ip):
     """Ban one address, or a range given in CIDR form (203.0.113.0/24)."""
     ip = _text(ip)
@@ -76,6 +78,55 @@ def ban_ip(ip, reason, minutes, actor, actor_ip):
         return False, "The ban could not be written."
     _invalidate()
     return True, "banned"
+
+
+# ── Device bans (utils/device_id.py) ─────────────────────────────────
+# One browser or app install, by the device id the app gave it: stops one
+# person without touching anyone else behind the same office address. Enforced
+# by the app only; the host firewall and Cloudflare can't see devices.
+def ban_device(device, reason, minutes, actor, actor_ip):
+    from utils import device_id, waf
+    device = _text(device)
+    reason = _text(reason)
+    if not device_id.valid_id(device):
+        return False, "That is not a device id."
+    if not 3 <= len(reason) <= 240:
+        return False, "Give a reason (3-240 characters)."
+    mine = device_id.current()
+    if mine is not None and mine.id == device:
+        return False, "You cannot ban the device you are using."
+    if minutes in (None, "", 0, "0"):
+        minutes = None
+    else:
+        minutes = clamp_int(minutes, 60, 1, MAX_BAN_MINUTES)
+    last_ip = account = user_agent = None
+    with read_cursor("public") as cur:
+        cur.execute("SELECT ip, account, user_agent FROM public.device_sightings WHERE device_id=%s "
+                    "ORDER BY last_seen DESC LIMIT 1", (device,))
+        row = cur.fetchone()
+        if row:
+            last_ip, account, user_agent = row
+    written = waf.ban_device(device, f"SOC: {reason}", banned_by=f"soc:{actor}", minutes=minutes,
+                             ip=last_ip, user_agent=user_agent, account=account)
+    soc_auth.audit(actor, "ban_device" if written else "ban_device_failed", target=device,
+                   detail=f"{reason} | {'permanent' if minutes is None else str(minutes) + ' min'}", ip=actor_ip)
+    if not written:
+        return False, "The ban could not be written."
+    _invalidate()
+    return True, "banned"
+
+
+def unban_device(device, actor, actor_ip):
+    from utils import device_id
+    device = _text(device)
+    if not device_id.valid_id(device):
+        return False, "That is not a device id."
+    with write_cursor("public") as cur:
+        cur.execute("DELETE FROM public.banned_devices WHERE device_id=%s", (device,))
+        removed = cur.rowcount
+    soc_auth.audit(actor, "unban_device", target=device, detail="removed" if removed else "no ban found", ip=actor_ip)
+    _invalidate()
+    return (True, "lifted") if removed else (False, "No ban found for that device.")
 
 
 def unban_ip(ip, actor, actor_ip, tenant_id=None):

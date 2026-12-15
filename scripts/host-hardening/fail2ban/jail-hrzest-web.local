@@ -13,6 +13,12 @@
 # Thresholds are high on purpose: customers often share one office or
 # mobile-network address, and a shift-start login rush must not ban them.
 # __IGNOREIP__ is filled in by the installer (--ignore).
+#
+# ignorecommand: never ban an address several signed-in accounts share (an
+# office) or one an analyst trusted. The firewall agent keeps that list in
+# /run/hrzest-fw/shared.txt; without the file every address may be banned, as
+# before. Inside such an office the app bans the attacker's device instead,
+# and ModSecurity still refuses every attack request on its own.
 
 [hrzest-modsec]
 # Requests ModSecurity refused (attack payloads, scanners).
@@ -28,6 +34,7 @@ bantime   = 1h
 bantime.increment = true
 bantime.maxtime   = 1w
 ignoreip  = 127.0.0.1/8 ::1 __IGNOREIP__
+ignorecommand = /usr/local/sbin/hrzest-shared-ip <ip>
 
 [hrzest-nginx-limit]
 # Sustained rate-limit refusals (hzwaf_* zones): a flood, not a busy office.
@@ -41,6 +48,7 @@ maxretry  = 120
 findtime  = 10m
 bantime   = 15m
 ignoreip  = 127.0.0.1/8 ::1 __IGNOREIP__
+ignorecommand = /usr/local/sbin/hrzest-shared-ip <ip>
 
 [hrzest-nginx-auth]
 # Failed API sign-ins (401/403 from /api/login and friends). Web form sign-ins
@@ -55,3 +63,4 @@ maxretry  = 30
 findtime  = 10m
 bantime   = 1h
 ignoreip  = 127.0.0.1/8 ::1 __IGNOREIP__
+ignorecommand = /usr/local/sbin/hrzest-shared-ip <ip>

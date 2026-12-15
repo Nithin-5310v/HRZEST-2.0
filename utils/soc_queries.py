@@ -613,7 +613,31 @@ def _company_ban(ip):
 
 
 def entity_ip(ip, days=30):
-    return _profile("ip", ip, days)
+    out = _profile("ip", ip, days)
+    out["devices"] = devices_at(ip, days)
+    return out
+
+
+def devices_at(ip, days=30):
+    """The signed-in devices seen at this address (public.device_sightings,
+    utils/device_id.py), newest first: the network address and the device side
+    by side, so one person behind a shared office IP can be told apart and
+    blocked alone. -> [{"device", "account", "browser", "first_seen",
+    "last_seen", "banned"}]"""
+    from utils.session_context import browser_of
+    days = clamp_int(days, 30, 1, 90)
+    with read_cursor("public") as cur:
+        cur.execute("SELECT to_regclass('public.device_sightings')")
+        if cur.fetchone()[0] is None:
+            return []
+        cur.execute("SELECT s.device_id, s.account, s.user_agent, s.first_seen, s.last_seen, "
+                    "(b.device_id IS NOT NULL AND (b.expires_at IS NULL OR b.expires_at > NOW())) "
+                    "FROM public.device_sightings s "
+                    "LEFT JOIN public.banned_devices b ON b.device_id = s.device_id "
+                    "WHERE s.ip = %s AND s.last_seen >= NOW() - (%s * INTERVAL '1 day') "
+                    "ORDER BY s.last_seen DESC LIMIT 200", (ip, days))
+        return [{"device": d, "account": a, "browser": browser_of(ua), "first_seen": iso(f), "last_seen": iso(ls),
+                 "banned": bool(bn)} for d, a, ua, f, ls, bn in cur.fetchall()]
 
 
 def entity_identifier(identifier, days=30):
@@ -921,7 +945,25 @@ def bans():
     rows.sort(key=lambda b: b["at"] or "", reverse=True)    # newest first ...
     rows.sort(key=lambda b: not b["active"])                # ... within active, then expired (stable)
     active_total, testing = _count_bans(active_ips)
-    return {"bans": rows[:BANS_LIMIT], "active_total": active_total, "testing_active": testing, "errors": errors}
+    return {"bans": rows[:BANS_LIMIT], "active_total": active_total, "testing_active": testing,
+            "devices": device_bans(), "errors": errors}
+
+
+def device_bans():
+    """Device bans (public.banned_devices), active first: each with the network
+    address it was last seen at, so the console shows both. -> [{"device",
+    "ip", "account", "browser", "reason", "by", "at", "expires", "active"}]"""
+    from utils.session_context import browser_of
+    with read_cursor("public") as cur:
+        cur.execute("SELECT to_regclass('public.banned_devices')")
+        if cur.fetchone()[0] is None:
+            return []
+        cur.execute("SELECT device_id, last_ip, account, user_agent, reason, banned_by, banned_at, expires_at, "
+                    "(expires_at IS NULL OR expires_at > NOW()) AS act "
+                    "FROM public.banned_devices ORDER BY act DESC, banned_at DESC LIMIT %s", (BANS_LIMIT,))
+        return [{"device": d, "ip": ip, "account": a, "browser": browser_of(ua) if ua else None, "reason": r,
+                 "by": by, "at": iso(at), "expires": iso(ex), "active": bool(act)}
+                for d, ip, a, ua, r, by, at, ex, act in cur.fetchall()]
 
 
 def _active_platform_bans(cur):

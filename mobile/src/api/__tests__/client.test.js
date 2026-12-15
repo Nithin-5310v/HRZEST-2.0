@@ -30,10 +30,11 @@ jest.mock('axios', () => ({
 jest.mock('../../utils/secureStorage', () => ({
   __esModule: true,
   secureGetItem: jest.fn(),
+  secureSetItem: jest.fn(() => Promise.resolve()),
 }));
 
 const axios = require('axios');
-const { secureGetItem } = require('../../utils/secureStorage');
+const { secureGetItem, secureSetItem } = require('../../utils/secureStorage');
 const { API_BASE_URL } = require('../../config');
 const client = require('../client');
 
@@ -719,5 +720,42 @@ describe('plan expired (402 billing_locked)', () => {
     const other = { response: { status: 402, data: { ok: false } } };
     await expect(onError(other)).rejects.toBe(other);
     expect(Alert.alert).not.toHaveBeenCalled();
+  });
+});
+
+describe('device token (X-HZ-Device, the server\'s utils/device_id.py)', () => {
+  const getRequestInterceptor = () => mockAxiosInstance.interceptors.request.use.mock.calls[0][0];
+  const getResponseErrorHandler = () => mockAxiosInstance.interceptors.response.use.mock.calls[0][1];
+  const getResponseSuccessHandler = () => mockAxiosInstance.interceptors.response.use.mock.calls[0][0];
+  const TOKEN_A = `1.${'a'.repeat(32)}.1765700000.0.${'b'.repeat(32)}`;
+  const TOKEN_B = `1.${'c'.repeat(32)}.1765700000.1.${'d'.repeat(32)}`;
+
+  beforeEach(() => {
+    secureGetItem.mockReset();
+    secureGetItem.mockResolvedValue(null);
+    secureSetItem.mockClear();
+  });
+
+  it('keeps the token a response hands out and sends it back on the next call', async () => {
+    const response = { headers: { 'x-hz-device': TOKEN_A } };
+    expect(getResponseSuccessHandler()(response)).toBe(response);
+    expect(secureSetItem).toHaveBeenCalledWith('hrz_device_token', TOKEN_A);
+    const config = await getRequestInterceptor()({ headers: {} });
+    expect(config.headers['X-HZ-Device']).toBe(TOKEN_A);
+  });
+
+  it('ignores a header that is not a device token', async () => {
+    client.rememberDeviceToken({ headers: { 'x-hz-device': 'not-a-token' } });
+    expect(secureSetItem).not.toHaveBeenCalled();
+    const config = await getRequestInterceptor()({ headers: {} });
+    expect(config.headers['X-HZ-Device']).not.toBe('not-a-token');
+  });
+
+  it('takes the token from a refused response too (the upgrade can come with any answer)', async () => {
+    await expect(getResponseErrorHandler()({ response: { status: 403, headers: { 'x-hz-device': TOKEN_B }, data: {} }, config: { url: '/api/x' } }))
+      .rejects.toBeTruthy();
+    expect(secureSetItem).toHaveBeenCalledWith('hrz_device_token', TOKEN_B);
+    const config = await getRequestInterceptor()({ headers: {} });
+    expect(config.headers['X-HZ-Device']).toBe(TOKEN_B);
   });
 });

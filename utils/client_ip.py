@@ -188,15 +188,27 @@ def _reset_warning_for_tests():
 def rate_limit_key():
     """Flask-Limiter key function.
 
+    A device that has signed in before (utils/device_id.py: a server-signed
+    token the sign-in marked) -> its own bucket, "dev:<id>", whatever its
+    address, so the people sharing an office address don't share one bucket
+    with each other or with someone flooding from the same office. Not on
+    sign-in, password and MFA checks (device_id.rate_limit_device): each new
+    sign-in mints a new signed-in token, so there every device keeps sharing
+    its address's bucket, as below.
     Routable client address -> the address itself (unchanged behaviour).
     Shared/non-routable address -> the address PLUS the signed-session
     identity when there is one, so an authenticated user doesn't share a
     bucket with every other visitor (and with whoever is attacking the
     login form). Anonymous traffic stays in the single shared bucket on
     purpose: any client-controlled discriminator (User-Agent, unvalidated
-    bearer token) would let an attacker mint unlimited buckets.
+    bearer token, a device token anyone can get by clearing cookies) would
+    let an attacker mint unlimited buckets.
     """
     from flask import request, session
+    from utils import device_id
+    dev = device_id.rate_limit_device()
+    if dev is not None:
+        return f"dev:{dev.id}"
     ip = request.remote_addr or "unknown"
     if not is_protected_ip(ip):
         return ip
