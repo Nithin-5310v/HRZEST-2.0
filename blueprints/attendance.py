@@ -35,7 +35,9 @@ from utils.attendance_utils import (
     check_attendance_lockout, record_attendance_failure, clear_attendance_lockout,
     geofence_check_error, fetch_employee_work_location,
 )
-from utils.face_utils import face_recognition, _face_recognition_available, _get_known_face_encoding
+from utils.face_utils import (
+    face_recognition, _face_recognition_available, _get_known_face_encoding, face_photo_image,
+)
 from utils.webauthn_utils import _wa_fingerprint_recently_verified
 from utils import punch_integrity as pi
 from utils import workday
@@ -1361,9 +1363,7 @@ def send_absentee_report():
 @attendance_bp.route("/attendance", methods=["POST"])
 def attendance():
     import base64
-    import io
     import numpy as np
-    from PIL import Image
 
     data = request.get_json() or {}
     emp_id = data.get("employee_id", "").strip()
@@ -1442,8 +1442,7 @@ def attendance():
     if needs_face:
         try:
             img_bytes = base64.b64decode(face_b64)
-            pil_img = Image.open(io.BytesIO(img_bytes)).convert("RGB")
-            frame = np.array(pil_img)
+            frame = np.array(face_photo_image(img_bytes))
         except Exception:
             return jsonify({"ok": False, "msg": "Invalid face image data."})
 

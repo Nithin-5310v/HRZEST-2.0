@@ -3,7 +3,7 @@
 import uuid
 from io import BytesIO
 from flask import Blueprint, request, session, redirect, flash, send_file, jsonify, render_template, g as _g
-from extensions import app, app_log
+from extensions import app, app_log, log_security_event
 from database import get_db_connection, transaction
 from werkzeug.utils import secure_filename
 from utils.auth import (
@@ -209,27 +209,53 @@ def upload_my_document():
     return redirect(self_service_return_path("#documents"))
 
 
+_HR_ADDED_DOC_MSG = "HR added this document, so only HR can remove it."
+
+
+def _delete_own_upload(emp_id, did):
+    """An employee deletes one of their own documents: "deleted",
+    "hr_added" (HR's copy of a contract, an ID proof under verification --
+    the employee can see it but not remove it) or "not_found"."""
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    try:
+        cursor.execute("SELECT stored_name, uploaded_by, doc_kind, doc_type, original_name FROM employee_documents "
+                       "WHERE id=%s AND employee_id=%s", (did, emp_id))
+        row = cursor.fetchone()
+        if not row:
+            return "not_found"
+        stored_ref, uploaded_by, doc_kind, doc_type, original_name = row
+        if uploaded_by != "employee" or doc_kind is not None:
+            log_security_event("access.denied", "Employee tried to delete a document HR added",
+                               level="WARNING", identifier=emp_id, document_id=did)
+            return "hr_added"
+        cursor.execute("DELETE FROM employee_documents WHERE id=%s AND employee_id=%s "
+                       "AND uploaded_by='employee' AND doc_kind IS NULL", (did, emp_id))
+        db.commit()
+    finally:
+        cursor.close()
+        db.close()
+    try:
+        delete_private(stored_ref)
+    except Exception as exc:
+        app_log.warning("Could not remove document file %s: %s", stored_ref, exc)
+    _audit("delete_my_document", "employee_documents", emp_id, f"doc_type={doc_type} file={original_name}")
+    return "deleted"
+
+
 @documents_bp.route("/delete_my_document/<int:did>", methods=["POST"])
 @any_user_required
 def delete_my_document(did):
     emp_id = self_service_emp_id()
     if not emp_id:
         return redirect(tpath("/login"))
-    db = get_db_connection()
-    cursor = db.cursor(buffered=True)
-    cursor.execute("SELECT employee_id, stored_name FROM employee_documents WHERE id=%s AND employee_id=%s", (did, emp_id))
-    row = cursor.fetchone()
-    if row:
-        stored_ref = row[1]
-        try:
-            delete_private(stored_ref)
-        except Exception as exc:
-            app_log.warning("Could not remove document file %s: %s", stored_ref, exc)
-        cursor.execute("DELETE FROM employee_documents WHERE id=%s AND employee_id=%s", (did, emp_id))
-        db.commit()
-    cursor.close()
-    db.close()
-    flash("Document deleted.", "success")
+    outcome = _delete_own_upload(emp_id, did)
+    if outcome == "deleted":
+        flash("Document deleted.", "success")
+    elif outcome == "hr_added":
+        flash(_HR_ADDED_DOC_MSG, "danger")
+    else:
+        flash("Document not found.", "danger")
     return redirect(self_service_return_path("#documents"))
 
 
@@ -407,24 +433,11 @@ def api_my_documents_upload():
 @documents_bp.route("/api/employee/documents/<int:did>", methods=["DELETE"])
 @employee_api_required
 def api_my_documents_delete(did):
-    emp_id = _g.api_emp_id
-    db = get_db_connection()
-    cursor = db.cursor(buffered=True)
-    cursor.execute("SELECT stored_name FROM employee_documents WHERE id=%s AND employee_id=%s", (did, emp_id))
-    row = cursor.fetchone()
-    if not row:
-        cursor.close()
-        db.close()
+    outcome = _delete_own_upload(_g.api_emp_id, did)
+    if outcome == "hr_added":
+        return jsonify({"ok": False, "msg": _HR_ADDED_DOC_MSG}), 403
+    if outcome != "deleted":
         return jsonify({"ok": False, "msg": "Document not found."}), 404
-    stored_ref = row[0]
-    try:
-        delete_private(stored_ref)
-    except Exception as exc:
-        app_log.warning("Could not remove document file %s: %s", stored_ref, exc)
-    cursor.execute("DELETE FROM employee_documents WHERE id=%s AND employee_id=%s", (did, emp_id))
-    db.commit()
-    cursor.close()
-    db.close()
     return jsonify({"ok": True, "msg": "Document deleted."})
 
 

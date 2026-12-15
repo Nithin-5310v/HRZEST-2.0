@@ -359,14 +359,35 @@ class TestEmployeeDocumentSelfService:
         }, content_type="multipart/form-data", follow_redirects=True)
         assert resp.status_code == 200
 
-    def test_employee_delete_own_document(self, client, seed_employee, employee_document, db_engine):
+    def test_employee_delete_own_document(self, client, seed_employee, db_engine):
+        cur = db_engine.cursor()
+        cur.execute("INSERT INTO employee_documents (employee_id, doc_type, original_name, stored_name, uploaded_by) "
+                    "VALUES (%s, 'Resume', 'cv.pdf', 'stored_cv.pdf', 'employee') RETURNING id",
+                    (seed_employee["employee_id"],))
+        did = cur.fetchone()[0]
         _emp_session(client, seed_employee)
-        resp = client.post(f"/delete_my_document/{employee_document['id']}",
-                           follow_redirects=True)
-        assert resp.status_code == 200
+        resp = client.post(f"/delete_my_document/{did}")
+        assert resp.status_code == 302
+        with client.session_transaction() as sess:
+            assert ("success", "Document deleted.") in sess.get("_flashes", [])
+        cur.execute("SELECT id FROM employee_documents WHERE id=%s", (did,))
+        assert cur.fetchone() is None
+        cur.execute("SELECT detail FROM audit_logs WHERE action='delete_my_document' AND target_id=%s "
+                    "ORDER BY id DESC LIMIT 1", (seed_employee["employee_id"],))
+        assert "cv.pdf" in cur.fetchone()[0]
+        cur.close()
+
+    def test_employee_cannot_delete_a_document_hr_added(self, client, seed_employee, employee_document,
+                                                        db_engine):
+        # HR's copy (a signed contract, an ID proof) is shown to the employee
+        # without a delete button; the route must refuse it too.
+        _emp_session(client, seed_employee)
+        client.post(f"/delete_my_document/{employee_document['id']}")
+        with client.session_transaction() as sess:
+            assert any("only HR can remove it" in msg for _cat, msg in sess.get("_flashes", []))
         cur = db_engine.cursor()
         cur.execute("SELECT id FROM employee_documents WHERE id=%s", (employee_document["id"],))
-        assert cur.fetchone() is None
+        assert cur.fetchone() is not None
         cur.close()
 
     def test_employee_cannot_delete_other_employees_document(self, client, seed_employee, db_engine):

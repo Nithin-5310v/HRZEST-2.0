@@ -46,6 +46,10 @@ def _scan_for_malware(file_storage):
             log_security_event("validation.failure", "Malware detected in upload", level="ERROR",
                                upload_filename=file_storage.filename, signature=signature)
             return False, "Upload blocked: the virus scanner flagged this file, so it can't be uploaded."
+        if status != "OK":
+            # ERROR (a size limit, a file it couldn't unpack, no memory) or no answer at all:
+            # the file was not checked, so it is handled like an unreachable scanner below.
+            raise RuntimeError(f"scanner answered {status!r}: {signature}")
         return True, None
     except Exception as _e:
         app_log.error("ClamAV scan failed (%s): %s", type(_e).__name__, _e)

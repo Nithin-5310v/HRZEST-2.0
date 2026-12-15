@@ -47,9 +47,12 @@ from utils.leave_utils import assign_leave_balances_for_employee
 from . import employees_bp
 from .registration import _max_emp_seq, _send_welcome_credentials_email, assign_default_onboarding
 from utils.tokens import waf_safe_token
+from utils.xlsx_upload import WorkbookTooLarge, open_uploaded_xlsx, sheet_rows
 
 MAX_ROWS = 1000
 MAX_BYTES = 2 * 1024 * 1024
+# Blank rows between employees are fine; past this row the sheet is refused.
+MAX_SHEET_ROWS = 5 * MAX_ROWS
 
 # (key, header in the template, column width)
 COLUMNS = (
@@ -121,10 +124,9 @@ def _read_sheet(file_storage):
     if len(data) > MAX_BYTES:
         return None, "That file is over 2 MB. Split it into smaller sheets."
     try:
-        from openpyxl import load_workbook
-        wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+        wb = open_uploaded_xlsx(data)
         ws = wb.worksheets[0]
-        rows = ws.iter_rows(values_only=True)
+        rows = sheet_rows(ws, MAX_SHEET_ROWS)
         header = next(rows, None) or ()
         keys = [_HEADER_KEYS.get(_norm(h)) for h in header]
         if "name" not in keys:
@@ -135,11 +137,14 @@ def _read_sheet(file_storage):
             record = {k: v for k, v in zip(keys, values) if k}
             if not any(_text(v) for v in record.values()):
                 continue  # blank row
-            if len(out) >= MAX_ROWS:
+            if len(out) >= MAX_ROWS or number > MAX_SHEET_ROWS:
                 wb.close()
                 return None, f"A sheet can have up to {MAX_ROWS} employees. Split it into smaller sheets."
             out.append((number, record))
         wb.close()
+    except WorkbookTooLarge as exc:
+        app_log.info("employee import: workbook refused: %s", exc)
+        return None, WorkbookTooLarge.user_message
     except Exception as exc:
         app_log.info("employee import: unreadable sheet: %s", exc)
         return None, "That file couldn't be read as an Excel sheet. Save it as .xlsx and try again."

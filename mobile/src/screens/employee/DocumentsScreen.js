@@ -178,13 +178,16 @@ export default function DocumentsScreen() {
                   {doc.expiry_date ? ` • Expires ${doc.expiry_date}` : ""}
                 </Text>
               </View>
-              <TouchableOpacity accessibilityRole="button" accessibilityLabel="Delete" onPress={() => handleDelete(doc)} disabled={deletingId === doc.id} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                {deletingId === doc.id ? (
-                  <ActivityIndicator size="small" color={colors.danger} />
-                ) : (
-                  <Ionicons name="trash-outline" size={20} color={colors.danger} />
-                )}
-              </TouchableOpacity>
+              {/* Only the employee's own uploads: HR's copies are HR's to remove (the server refuses too). */}
+              {doc.uploaded_by === "employee" ? (
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Delete" onPress={() => handleDelete(doc)} disabled={deletingId === doc.id} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                  {deletingId === doc.id ? (
+                    <ActivityIndicator size="small" color={colors.danger} />
+                  ) : (
+                    <Ionicons name="trash-outline" size={20} color={colors.danger} />
+                  )}
+                </TouchableOpacity>
+              ) : null}
             </View>
           ))
         )}
