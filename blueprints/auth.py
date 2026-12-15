@@ -1009,6 +1009,8 @@ def logout():
 
 @auth_bp.route("/change_admin_password", methods=["POST"])
 @admin_required
+@limiter.limit("5 per minute")   # each try checks the current password: not a free
+@limiter.limit("20 per hour")    # guessing oracle for a stolen session (review 2026-12-15)
 def change_admin_password():
     current_pw = request.form.get("current_password", "")
     new_pw = request.form.get("new_password", "")
@@ -1031,6 +1033,8 @@ def change_admin_password():
 
 @auth_bp.route("/api/admin/password", methods=["POST"])
 @api_required
+@limiter.limit("5 per minute")
+@limiter.limit("20 per hour")
 def api_change_admin_password():
     """Bearer-token twin of change_admin_password() above -- same
     own-account-only scoping (the Bearer token's identity, not a
@@ -1455,6 +1459,8 @@ def employee_logout():
 
 @auth_bp.route("/change_password", methods=["POST"])
 @any_user_required
+@limiter.limit("5 per minute")
+@limiter.limit("20 per hour")
 def change_password():
     emp_id = self_service_emp_id()
     if not emp_id:

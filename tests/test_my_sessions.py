@@ -125,6 +125,29 @@ class TestOwnSessions:
         assert a.post("/api/my/sessions/end", json={"all_others": True}).get_json()["ended"] == 2
         assert [_signed_in(o) for o in others] == [False, False] and _signed_in(a)
 
+    def test_all_others_ends_the_mobile_app_sign_ins_too(self, client, seed_admin):
+        """App sign-ins are tokens, not web sessions, so they never showed in
+        the list and used to keep working (security review 2026-12-15)."""
+        token = client.post("/api/signin", json={"identifier": seed_admin["username"],
+                                                 "password": seed_admin["password"]}).get_json()["token"]
+        phone = flask_app.test_client()
+        bearer = {"Authorization": f"Bearer {token}"}
+        assert phone.get("/api/admin/profile", headers=bearer).status_code == 200
+        a = _admin(seed_admin)
+        assert a.post("/api/my/sessions/end", json={"all_others": True}).get_json()["ended"] >= 1
+        assert phone.get("/api/admin/profile", headers=bearer).status_code == 401
+        assert _signed_in(a)
+
+    def test_ending_one_session_leaves_the_app_signed_in(self, client, seed_admin):
+        token = client.post("/api/signin", json={"identifier": seed_admin["username"],
+                                                 "password": seed_admin["password"]}).get_json()["token"]
+        a, b = _admin(seed_admin), _admin(seed_admin, ua=FIREFOX, ip="198.51.100.9")
+        ref = next(s["ref"] for s in a.get("/api/my/sessions").get_json()["sessions"] if not s["current"])
+        assert a.post("/api/my/sessions/end", json={"ref": ref}).get_json()["ended"] == 1
+        assert not _signed_in(b)
+        phone = flask_app.test_client()
+        assert phone.get("/api/admin/profile", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+
     def test_employee_sessions_work_too(self, client, seed_employee):
         with client.session_transaction() as sess:
             sess["employee_id"] = seed_employee["employee_id"]

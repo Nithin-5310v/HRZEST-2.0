@@ -32,7 +32,7 @@ from utils.auth import (
 from utils.helpers import (
     tpath, _audit, decrypt_pii, encrypt_pii, get_pending_counts, get_company_settings, company_today, coerce_datetime,
     hr_scope_column, int_param, parse_finite_float, encrypt_amount, amount, self_service_emp_id, csp_nonce, csp_nonce_attr,
-    audit_changes, audit_read, hr_scope_denied,
+    audit_changes, audit_read, hr_scope_denied, own_record_denied,
 )
 from utils.email_utils import get_email_config, send_email_smtp, _mask_email
 from utils.attendance_utils import (
@@ -1015,6 +1015,25 @@ def my_attendance_pdf():
     return trusted_html(html)
 
 
+def _pay_change_targets(cursor, emp_ids, action):
+    """The selected employees a hike or bonus may go to: the session's team,
+    and never the caller's own record below the owner -- the rules
+    update_salary already has. Without them a payroll role could raise its
+    own pay, or pay people outside its team, by posting their IDs."""
+    _hr, _hr_args = hr_scope_column()
+    cursor.execute(f"SELECT employee_id FROM employees WHERE employee_id = ANY(%s) {_hr}",  # nosec B608 -- fixed fragment
+                   (list(emp_ids),) + tuple(_hr_args))
+    in_scope = {row[0] for row in cursor.fetchall()}
+    allowed = [e for e in dict.fromkeys(emp_ids) if e in in_scope and not own_record_denied(e)]
+    refused = len(set(emp_ids)) - len(allowed)
+    if refused:
+        log_security_event("access.denied", f"{action}: skipped {refused} employee(s) outside this account's reach "
+                           "(its own pay, or outside its team)", level="WARNING",
+                           identifier=session.get("admin_username"))
+        flash(f"{refused} employee(s) skipped: you can't change your own pay or pay outside your team.", "warning")
+    return allowed
+
+
 @payroll_bp.route("/apply_hike", methods=["POST"])
 @admin_required
 @require_access("payroll", "edit")
@@ -1029,6 +1048,7 @@ def apply_hike():
 
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
+    emp_ids = _pay_change_targets(cursor, emp_ids, "apply_hike")
     cursor.execute("SELECT min_rating, max_rating, hike_pct FROM hike_config ORDER BY min_rating DESC")
     bands = cursor.fetchall()
 
@@ -1111,6 +1131,7 @@ def award_performance_bonus():
 
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
+    emp_ids = _pay_change_targets(cursor, emp_ids, "award_performance_bonus")
 
     cursor.execute("SELECT id FROM incentive_goals WHERE title='Performance Bonus' LIMIT 1")
     row = cursor.fetchone()
@@ -1152,6 +1173,7 @@ def award_performance_bonus():
     already_awarded = {row[0] for row in cursor.fetchall()}
 
     awarded = 0
+    bonuses = []
     for emp_id in emp_ids:
         rating = ratings.get(emp_id, 0.0)
         if rating == 0:
@@ -1186,10 +1208,14 @@ def award_performance_bonus():
         )
         if cursor.rowcount:
             awarded += 1
+            bonuses.append((emp_id, bonus_amount, inc_pct, rating))
 
     db.commit()
     cursor.close()
     db.close()
+    for emp_id, bonus_amount, inc_pct, rating in bonuses:
+        audit_changes("award_performance_bonus", "employee_incentives", emp_id, {}, {"amount": bonus_amount},
+                      hidden=("amount",), incentive_pct=inc_pct, rating=rating, quarter=f"Q{q} {yr}")
     flash(f"Performance bonus awarded to {awarded} employee(s).", "success")
     return redirect(tpath(f"/performance?tab=hike&quarter={q}&year={yr}"))
 
@@ -1212,20 +1238,42 @@ def save_hike_config():
         flash("No band data received.", "error")
         return redirect(tpath(f"/performance?tab=hike&quarter={q}&year={yr}"))
 
-    db = get_db_connection()
-    cursor = db.cursor(buffered=True)
+    # The same limits as the form's inputs: ratings are out of 5, and no band
+    # pays more than 100% of CTC. Unchecked, any value went straight into
+    # every hike and bonus worked out from these bands.
+    bands = []
     for i in range(n):
         try:
-            cursor.execute(
-                "UPDATE hike_config SET label=%s, min_rating=%s, max_rating=%s, hike_pct=%s, incentive_pct=%s WHERE id=%s",
-                (labels[i], float(min_rats[i]), float(max_rats[i]),
-                 float(hike_pcts[i]), float(inc_pcts[i]), int(ids[i]))
-            )
+            band = (labels[i], float(min_rats[i]), float(max_rats[i]), float(hike_pcts[i]), float(inc_pcts[i]),
+                    int(ids[i]))
         except (ValueError, TypeError):
             continue
+        _label, mn, mx, hike, inc, _bid = band
+        if not (0 <= mn <= mx <= 5 and 0 <= hike <= 100 and 0 <= inc <= 100):
+            flash("Ratings must be between 0 and 5 (minimum not above maximum), and percentages between 0 and 100.",
+                  "error")
+            return redirect(tpath(f"/performance?tab=hike&quarter={q}&year={yr}"))
+        bands.append(band)
+
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    cursor.execute("SELECT id, label, min_rating, max_rating, hike_pct, incentive_pct FROM hike_config")
+    before = {row[0]: row[1:] for row in cursor.fetchall()}
+    changed = []
+    for label, mn, mx, hike, inc, bid in bands:
+        cursor.execute(
+            "UPDATE hike_config SET label=%s, min_rating=%s, max_rating=%s, hike_pct=%s, incentive_pct=%s WHERE id=%s",
+            (label, mn, mx, hike, inc, bid)
+        )
+        if cursor.rowcount and bid in before:
+            changed.append((bid, before[bid], (label, mn, mx, hike, inc)))
     db.commit()
     cursor.close()
     db.close()
+    fields = ("label", "min_rating", "max_rating", "hike_pct", "incentive_pct")
+    for bid, old, new in changed:
+        old_vals = dict(zip(fields, (old[0],) + tuple(None if v is None else float(v) for v in old[1:])))
+        audit_changes("save_hike_config", "hike_config", bid, old_vals, dict(zip(fields, new)))
     flash("Hike band configuration saved.", "success")
     return redirect(tpath(f"/performance?tab=hike&quarter={q}&year={yr}"))
 
