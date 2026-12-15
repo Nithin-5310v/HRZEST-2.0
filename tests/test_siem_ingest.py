@@ -231,7 +231,6 @@ def _run_siem_rules(emit_box):
 
 
 def test_siem_bruteforce_fires_and_cooldowns(client, db_engine):
-    import psycopg2
     # a clean run finds nothing
     box: list = []
     findings = _run_siem_rules(box)

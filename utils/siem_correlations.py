@@ -29,8 +29,6 @@ import os
 
 from .detections import Rule, evaluate
 
-_TABLE = "att_master.siem_events"
-
 
 def _int(name, default):
     try:
@@ -61,7 +59,7 @@ def _rules():
             "ERROR",
             30,
             "global",
-            f"SELECT src_ip::text, hostname, COUNT(*) FROM {_TABLE} "
+            "SELECT src_ip::text, hostname, COUNT(*) FROM att_master.siem_events "
             "WHERE category='auth_failure' AND src_ip IS NOT NULL "
             "AND occurred_at > NOW() - INTERVAL '10 minutes' "
             "GROUP BY src_ip, hostname HAVING COUNT(*) >= %s",
@@ -78,7 +76,7 @@ def _rules():
             "ERROR",
             30,
             "global",
-            f"SELECT src_ip::text, COUNT(DISTINCT account), COUNT(*) FROM {_TABLE} "
+            "SELECT src_ip::text, COUNT(DISTINCT account), COUNT(*) FROM att_master.siem_events "
             "WHERE category='auth_failure' AND src_ip IS NOT NULL AND account IS NOT NULL "
             "AND occurred_at > NOW() - INTERVAL '15 minutes' "
             "GROUP BY src_ip HAVING COUNT(DISTINCT account) >= %s",
@@ -95,7 +93,7 @@ def _rules():
             "WARNING",
             60,
             "global",
-            f"SELECT hostname, COUNT(*) FROM {_TABLE} "
+            "SELECT hostname, COUNT(*) FROM att_master.siem_events "
             "WHERE rule='auth.sudo' AND occurred_at > NOW() - INTERVAL '10 minutes' "
             "AND hostname IS NOT NULL GROUP BY hostname HAVING COUNT(*) >= %s",
             lambda: (sudo_n,),
@@ -110,7 +108,7 @@ def _rules():
             "ERROR",
             30,
             "global",
-            f"SELECT src_ip::text, COUNT(DISTINCT account), COUNT(*) FROM {_TABLE} "
+            "SELECT src_ip::text, COUNT(DISTINCT account), COUNT(*) FROM att_master.siem_events "
             "WHERE rule='win.4625' AND src_ip IS NOT NULL AND account IS NOT NULL "
             "AND occurred_at > NOW() - INTERVAL '15 minutes' "
             "GROUP BY src_ip HAVING COUNT(DISTINCT account) >= %s",
@@ -127,7 +125,7 @@ def _rules():
             "WARNING",
             60,
             "global",
-            f"SELECT hostname, COUNT(*) FROM {_TABLE} "
+            "SELECT hostname, COUNT(*) FROM att_master.siem_events "
             "WHERE rule IN ('win.4672','win.4732','win.7045') "
             "AND occurred_at > NOW() - INTERVAL '30 minutes' AND hostname IS NOT NULL "
             "GROUP BY hostname HAVING COUNT(*) >= %s",
@@ -144,7 +142,7 @@ def _rules():
             "ERROR",
             30,
             "global",
-            f"SELECT src_ip::text, array_agg(DISTINCT rule), COUNT(*) FROM {_TABLE} "
+            "SELECT src_ip::text, array_agg(DISTINCT rule), COUNT(*) FROM att_master.siem_events "
             "WHERE severity IN ('high','medium') AND kind='web' AND src_ip IS NOT NULL "
             "AND occurred_at > NOW() - INTERVAL '15 minutes' "
             "GROUP BY src_ip HAVING COUNT(*) >= %s",
@@ -161,7 +159,7 @@ def _rules():
             "WARNING",
             _minutes("SIEM_DETECT_ACCOUNT_COOLDOWN", 240),
             "global",
-            f"SELECT hostname, array_agg(DISTINCT account), COUNT(*) FROM {_TABLE} "
+            "SELECT hostname, array_agg(DISTINCT account), COUNT(*) FROM att_master.siem_events "
             "WHERE rule IN ('win.4720','auth.user_added') "
             "AND occurred_at > NOW() - INTERVAL '30 minutes' AND hostname IS NOT NULL "
             "GROUP BY hostname HAVING COUNT(*) >= %s",
@@ -180,8 +178,8 @@ def _rules():
             "ERROR",
             60,
             "global",
-            f"SELECT f.src_ip::text, f.hostname, COUNT(DISTINCT f.account), MAX(s.occurred_at)::text "
-            f"FROM {_TABLE} f JOIN {_TABLE} s ON s.src_ip = f.src_ip AND s.category='auth_success' "
+            "SELECT f.src_ip::text, f.hostname, COUNT(DISTINCT f.account), MAX(s.occurred_at)::text "
+            "FROM att_master.siem_events f JOIN att_master.siem_events s ON s.src_ip = f.src_ip AND s.category='auth_success' "
             "AND s.occurred_at >= f.occurred_at "
             "WHERE f.category='auth_failure' AND f.src_ip IS NOT NULL "
             "AND f.occurred_at > NOW() - INTERVAL '30 minutes' "

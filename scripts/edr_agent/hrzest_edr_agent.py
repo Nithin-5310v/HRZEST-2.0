@@ -75,7 +75,9 @@ def _post(url_path, payload, base_url=None, secret=None):
                  "X-Ingest-Timestamp": ts,
                  "X-Ingest-Signature": "sha256=" + _sign(body, ts, key)})
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        # base comes from the operator's own env var (SIEM_INGEST_URL), and the
+        # agent only ever POSTs JSON to it: https is recommended in docs/SIEM.md.
+        with urllib.request.urlopen(req, timeout=15) as resp:  # nosec B310 -- operator-configured base URL
             return resp.status, json.loads(resp.read().decode() or "{}")
     except urllib.error.HTTPError as e:
         return e.code, None
