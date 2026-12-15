@@ -651,6 +651,18 @@ _POOL_WAIT_SECONDS = float(os.environ.get("DB_POOL_WAIT_SECONDS", "5"))
 #                           deletion, and the audit-chain verifier.
 # Unset (the default) keeps today's single-role behaviour exactly, so the
 # split is opt-in and reversible. See scripts/provision_db_roles.py.
+#
+# A third, narrower role is scaffolded below but NOT yet wired into the boot
+# or borrow paths (audit finding F01, scoped provisioner):
+#   * DB_PROVISION_USER  -- a would-be tenant provisioner: CREATE schema and
+#                           CREATE/own tables in its own schemas, full DML for
+#                           backfills, but -- once the audit tables are owned
+#                           by DB_OWNER_USER (migrations/audit_integrity.py,
+#                           installed SECURITY DEFINER) -- no way to DROP their
+#                           triggers or UPDATE/DELETE/TRUNCATE their rows.
+# The helpers here are dormant: provision_role_configured() stays False unless
+# DB_PROVISION_USER is set, and nothing calls provision_privileges() yet, so
+# this stage changes no behaviour. Runtime cutover is a later, separate stage.
 _OWNER_USER = os.environ.get("DB_OWNER_USER", "").strip()
 _OWNER_PASS = os.environ.get("DB_OWNER_PASS", "")
 _owner_pool = None
@@ -691,6 +703,51 @@ def _get_owner_pool():
     return _owner_pool
 
 
+# ── Optional scoped "provisioner" role (F01, dormant — see header above) ─────
+# Mirrors the owner machinery but stays off: no boot or borrow path consults it
+# yet. Added so the grant matrix (provision_grant_statements, below) and its
+# plumbing can be reviewed and unit-tested before any runtime cutover.
+_PROVISION_USER = os.environ.get("DB_PROVISION_USER", "").strip()
+_PROVISION_PASS = os.environ.get("DB_PROVISION_PASS", "")
+_provision_pool = None
+_provision_pool_lock = threading.Lock()
+_provision_ctx = threading.local()
+
+
+def provision_role_configured() -> bool:
+    return bool(_PROVISION_USER) and _PROVISION_USER != _DB_CONFIG["user"]
+
+
+@contextmanager
+def provision_privileges():
+    """Every connection this thread borrows inside the block would come from
+    the provisioner pool (when one is configured; otherwise a no-op).
+    Re-entrant. Reserved for tenant provisioning; NOT yet consulted by the
+    borrow path -- wiring it in is a later stage."""
+    depth = getattr(_provision_ctx, "depth", 0)
+    _provision_ctx.depth = depth + 1
+    try:
+        yield
+    finally:
+        _provision_ctx.depth = depth
+
+
+def _in_provision_context() -> bool:
+    return getattr(_provision_ctx, "depth", 0) > 0 and provision_role_configured()
+
+
+def _get_provision_pool():
+    global _provision_pool
+    if _provision_pool is None:
+        with _provision_pool_lock:
+            if _provision_pool is None:
+                cfg = dict(_DB_CONFIG, user=_PROVISION_USER, password=_PROVISION_PASS)
+                _provision_pool = psycopg2.pool.ThreadedConnectionPool(
+                    minconn=1, maxconn=int(os.environ.get("DB_PROVISION_POOL_MAX_CONN", "4")),
+                    connection_factory=_TrackedConnection, **cfg)
+    return _provision_pool
+
+
 _PG_IDENT_RE = re.compile(r"^[A-Za-z0-9_]+$")
 
 
@@ -713,6 +770,43 @@ def runtime_grant_statements(schema, app_role):
     # access at all to the hash-chain head pointer (the chain trigger is
     # SECURITY DEFINER, so it still works). soc_audit_log lives in att_master
     # only; to_regclass makes this a no-op in every other schema.
+    for tbl in ("audit_logs", "security_events", "soc_audit_log"):
+        stmts.append(
+            f"DO $$ BEGIN IF to_regclass('{schema}.{tbl}') IS NOT NULL THEN "
+            f"REVOKE UPDATE, DELETE, TRUNCATE ON {s}.{tbl} FROM {r}; END IF; END $$")
+    stmts.append(
+        f"DO $$ BEGIN IF to_regclass('{schema}.audit_chain_head') IS NOT NULL THEN "
+        f"REVOKE ALL ON {s}.audit_chain_head FROM {r}; END IF; END $$")
+    return stmts
+
+
+def provision_grant_statements(schema, provision_role):
+    """Pure: the GRANT/REVOKE statements for the scoped provisioner role in
+    `schema` (F01). Returns [] for an unsafe identifier.
+
+    A superset of the runtime grants: the provisioner may additionally CREATE
+    objects in the schema (that is its whole job -- standing up tenant
+    schemas), but it must never be able to weaken the audit trail. The audit
+    REVOKEs below only bite once audit_logs / security_events / soc_audit_log
+    are owned by the OWNER role and their triggers were installed SECURITY
+    DEFINER (migrations/audit_integrity.py): a table's owner bypasses GRANTs on
+    it, so if the provisioner still owned these the REVOKEs would be advisory.
+    That ownership hand-off is the later stage this helper is built for; here
+    it only pins down and tests the exact matrix."""
+    if not (schema and provision_role
+            and _PG_IDENT_RE.match(schema) and _PG_IDENT_RE.match(provision_role)):
+        return []
+    s, r = f'"{schema}"', f'"{provision_role}"'
+    stmts = [
+        f"GRANT USAGE, CREATE ON SCHEMA {s} TO {r}",
+        f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA {s} TO {r}",
+        f"GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA {s} TO {r}",
+        f"ALTER DEFAULT PRIVILEGES IN SCHEMA {s} GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {r}",
+        f"ALTER DEFAULT PRIVILEGES IN SCHEMA {s} GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO {r}",
+    ]
+    # Same audit guard as the runtime role: never rewrite or truncate the
+    # append-only tables, never touch the hash-chain head pointer. Effective
+    # once the OWNER role owns them (see docstring).
     for tbl in ("audit_logs", "security_events", "soc_audit_log"):
         stmts.append(
             f"DO $$ BEGIN IF to_regclass('{schema}.{tbl}') IS NOT NULL THEN "

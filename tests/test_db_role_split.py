@@ -159,3 +159,40 @@ def test_grant_statements_are_pure_and_reject_unsafe_identifiers():
     assert any("audit_chain_head" in s and "REVOKE ALL" in s for s in ok)
     assert database.runtime_grant_statements('x"; DROP SCHEMA public;--', "hrzest_app") == []
     assert database.runtime_grant_statements("public", "bad role") == []
+
+
+def test_provision_grant_statements_are_pure_and_reject_unsafe_identifiers():
+    ok = database.provision_grant_statements("tenant_acme", "hrzest_provision")
+    # The provisioner may CREATE in the schema (runtime role may not)...
+    assert any('GRANT USAGE, CREATE ON SCHEMA "tenant_acme"' in s for s in ok)
+    assert any("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES" in s for s in ok)
+    # ...but is still fenced off from the audit trail, exactly like runtime.
+    assert any("REVOKE UPDATE, DELETE, TRUNCATE" in s and "audit_logs" in s for s in ok)
+    assert any("REVOKE UPDATE, DELETE, TRUNCATE" in s and "security_events" in s for s in ok)
+    assert any("REVOKE UPDATE, DELETE, TRUNCATE" in s and "soc_audit_log" in s for s in ok)
+    assert any("audit_chain_head" in s and "REVOKE ALL" in s for s in ok)
+    # No statement ever grants it write access over the chain head.
+    assert not any("audit_chain_head" in s and "GRANT" in s for s in ok)
+    assert database.provision_grant_statements('x"; DROP SCHEMA public;--', "hrzest_provision") == []
+    assert database.provision_grant_statements("public", "bad role") == []
+
+
+def test_provision_role_is_dormant_by_default(monkeypatch):
+    # Unset (the default) => not configured, and the context manager is a
+    # re-entrant no-op that leaves no depth behind.
+    monkeypatch.setattr(database, "_PROVISION_USER", "")
+    assert database.provision_role_configured() is False
+    assert database._in_provision_context() is False
+    with database.provision_privileges():
+        with database.provision_privileges():
+            assert getattr(database._provision_ctx, "depth", 0) == 2
+            # still dormant: not configured => context reports False
+            assert database._in_provision_context() is False
+    assert getattr(database._provision_ctx, "depth", 0) == 0
+
+
+def test_provision_role_configured_requires_a_distinct_role(monkeypatch):
+    monkeypatch.setattr(database, "_PROVISION_USER", database._DB_CONFIG["user"])
+    assert database.provision_role_configured() is False
+    monkeypatch.setattr(database, "_PROVISION_USER", "hrzest_provision")
+    assert database.provision_role_configured() is True
