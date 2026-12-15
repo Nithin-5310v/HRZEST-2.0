@@ -212,8 +212,9 @@ class TestEngine:
     def test_every_rule_sql_executes(self, db_engine):
         """Catches a typo'd column/escape in any rule even when no fixture
         data exercises it."""
+        from utils.siem_correlations import SIEM_RULES
         cur = db_engine.cursor()
-        for rule in det.RULES:
+        for rule in det.RULES + SIEM_RULES:
             rule.rows(cur)
 
     def test_rules_have_unique_names_and_valid_levels(self):

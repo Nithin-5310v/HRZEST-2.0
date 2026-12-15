@@ -41,6 +41,9 @@ MITRE = {
     "T1213": "Data from Information Repositories",
     "T1567": "Exfiltration Over Web Service",
     "T1548": "Abuse Elevation Control Mechanism",
+    "T1548.003": "Abuse Elevation Control Mechanism: Sudo and Sudo Caching",
+    "T1136": "Create Account",
+    "T1543.003": "Create or Modify System Process: Windows Service",
     "T1499": "Endpoint Denial of Service",
     "T1485": "Data Destruction",
     "T1059": "Command and Scripting Interpreter",
@@ -126,6 +129,7 @@ _EXACT = {
     # Overview's "WAF blocks" counter (event_type LIKE 'waf.%') stays the app's own.
     "firewall.fail2ban_ban": ("waf", "fail2ban banned an address on the host", ["T1110", "T1190"]),
     "firewall.agent_signature_invalid": ("waf", "Firewall agent request with a bad signature", []),
+    "siem.ingest_signature_invalid": ("waf", "SIEM collector request with a bad signature", []),
     # Named secops.* rather than waf.* so soc_queries' "WAF blocks" counter
     # (event_type LIKE 'waf.%') doesn't count them as blocks.
     "secops.ban_review_raised": ("waf", "Address awaiting a SOC ban decision", ["T1190"]),

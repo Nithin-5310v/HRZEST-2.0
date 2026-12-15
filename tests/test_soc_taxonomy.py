@@ -54,8 +54,11 @@ def test_browser_telemetry_events_are_mapped():
 
 
 def test_detection_catalog_matches_the_real_rules():
+    """DETECTIONS covers both rule sets: the platform's own (utils/detections.py)
+    and the SIEM collectors' (utils/siem_correlations.py)."""
     from utils.detections import RULES
-    real = {r.name for r in RULES}
+    from utils.siem_correlations import SIEM_RULES
+    real = {r.name for r in RULES} | {r.name for r in SIEM_RULES}
     assert real == set(tax.DETECTIONS), (
         f"unmapped rules: {sorted(real - set(tax.DETECTIONS))}; stale mappings: {sorted(set(tax.DETECTIONS) - real)}")
 
