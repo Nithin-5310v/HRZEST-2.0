@@ -359,11 +359,26 @@ def confirm():
 
     conn = get_master_db()
     cur = conn.cursor()
+    # Only a set-up waiting for its authorization becomes active. A cancelled
+    # mandate keeps its subscription id, so sending that set-up's signed
+    # confirmation again used to switch it back on -- and take a locked or
+    # unpaid company back to "current" with no mandate behind it (security
+    # review 2026-12-15).
     cur.execute(
         "UPDATE auto_debit_mandates SET status='active', activated_at=NOW() "
-        "WHERE tenant_schema=%s AND razorpay_subscription_id=%s",
+        "WHERE tenant_schema=%s AND razorpay_subscription_id=%s AND status='pending'",
         (g.tenant_db, subscription_id)
     )
+    if cur.rowcount != 1:
+        conn.rollback()
+        cur.close()
+        conn.close()
+        if mandate["status"] == "active":
+            return jsonify({"ok": True, "already_active": True})   # the browser sent it twice
+        log_security_event("auto_debit.confirm_refused", "Auto-debit confirmation for a set-up that isn't pending",
+                           level="WARNING", subscription_id=subscription_id, mandate_status=mandate["status"])
+        return jsonify({"ok": False, "msg": "This Auto-Debit set-up has ended. Start it again from "
+                                            "Settings > Billing."}), 409
     # The company is paid for from here on. A trial that ended with no
     # payment method (trial_billing.py) comes back to normal, out of its
     # grace period or lock; a trial still running ends now rather than at

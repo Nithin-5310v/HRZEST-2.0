@@ -20,7 +20,8 @@ from utils.helpers import (
 )
 from utils.csv_export import spreadsheet_safe
 from utils.data_cache import data_cache
-from extensions import limiter, log_security_event
+from utils.xlsx_upload import WorkbookTooLarge, open_uploaded_xlsx, sheet_rows
+from extensions import app_log, limiter, log_security_event
 
 performance_bp = Blueprint("performance", __name__)
 
@@ -30,6 +31,8 @@ RATING_LABELS = {0: "Not Rated", 1: "Unsatisfactory", 2: "Needs Improvement",
 # Roles allowed to read or write company-wide performance reviews via
 # api_performance()/api_submit_performance_review() below.
 _PERFORMANCE_ROLES = ("admin", "hr")
+_PERF_IMPORT_MAX_BYTES = 5 * 1024 * 1024
+_PERF_IMPORT_MAX_ROWS = 20000
 
 
 def _admin_session_or_api_role_required(*allowed_roles):
@@ -889,9 +892,6 @@ def performance_export():
 @admin_required
 @require_access("performance", "edit")
 def performance_import():
-    import io
-    import openpyxl
-
     q_raw = request.form.get("quarter", "").strip()
     yr_raw = request.form.get("year", "").strip()
     if not q_raw.isdigit() or not yr_raw.isdigit():
@@ -900,16 +900,24 @@ def performance_import():
     q = int(q_raw)
     yr = int(yr_raw)
 
+    back = tpath(f"/performance?tab=performance&quarter={q}&year={yr}")
     f = request.files.get("excel_file")
-    if not f or not f.filename.endswith((".xlsx", ".xls")):
-        flash("Please upload a valid Excel file (.xlsx or .xls).", "error")
-        return redirect(tpath(f"/performance?tab=performance&quarter={q}&year={yr}"))
-
+    if not f or not f.filename.lower().endswith(".xlsx"):
+        flash("Please upload an Excel .xlsx file -- download the template to start from.", "error")
+        return redirect(back)
+    data = f.read(_PERF_IMPORT_MAX_BYTES + 1)
+    if len(data) > _PERF_IMPORT_MAX_BYTES:
+        flash("File too large: the sheet is over 5 MB. Split it into smaller sheets.", "error")
+        return redirect(back)
     try:
-        wb = openpyxl.load_workbook(io.BytesIO(f.read()), data_only=True)
+        wb = open_uploaded_xlsx(data)
+    except WorkbookTooLarge as exc:
+        app_log.info("performance import: workbook refused: %s", exc)
+        flash(WorkbookTooLarge.user_message, "error")
+        return redirect(back)
     except Exception:
         flash("Could not read the Excel file. Make sure it is a valid .xlsx file.", "error")
-        return redirect(tpath(f"/performance?tab=performance&quarter={q}&year={yr}"))
+        return redirect(back)
 
     # Find the data sheet -- use first sheet that isn't "Import Template"
     sheet = None
@@ -920,7 +928,12 @@ def performance_import():
     if sheet is None:
         sheet = wb.active
 
-    rows = list(sheet.iter_rows(values_only=True))
+    rows = list(sheet_rows(sheet, _PERF_IMPORT_MAX_ROWS))
+    wb.close()
+    if len(rows) > _PERF_IMPORT_MAX_ROWS and any(c not in (None, "") for c in rows[-1]):
+        flash(f"Too many rows: a sheet can have up to {_PERF_IMPORT_MAX_ROWS} rows. Split it.", "error")
+        return redirect(back)
+    rows = rows[:_PERF_IMPORT_MAX_ROWS]
     if len(rows) < 2:
         flash("The Excel file has no data rows.", "error")
         return redirect(tpath(f"/performance?tab=performance&quarter={q}&year={yr}"))

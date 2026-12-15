@@ -237,6 +237,9 @@ flask_app.config["MANDATORY_ORG_PROFILE"] = False
 # re-enable them locally via their own fixture/per-test overrides.
 flask_app.config["MANDATORY_PLATFORM_ADMIN_MFA"] = False
 flask_app.config["REQUIRE_EMAIL_2FA"] = False
+# Same for the Payout Settings step-up (tests/test_disbursement.py turns it on
+# for the tests of the gate itself).
+flask_app.config["REQUIRE_PAYOUT_2FA"] = False
 
 # Make utils/async_writer.py's background-thread write queue run
 # synchronously for the whole suite -- see set_synchronous_mode()'s

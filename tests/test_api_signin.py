@@ -115,3 +115,30 @@ class TestSigninFindsTheCompany:
         monkeypatch.setenv("LOGIN_ASKS_FOR_COMPANY", "true")
         resp = _signin(client, "nobody-here@example.test", "whatever-123")
         assert resp.status_code in (401, 403) and not resp.get_json()["ok"]
+
+
+class TestAdminLockout:
+    """/api/signin checks the lock /login and /api/login check, before any
+    password (security review 2026-12-15). A wrong admin password used to
+    count only as a failed employee sign-in, so the right one still got
+    through however many guesses had locked the account."""
+
+    def test_wrong_admin_passwords_here_lock_the_account(self, client, seed_admin):
+        for _ in range(4):
+            assert _signin(client, seed_admin["username"], "Wrong-Pass-1").status_code == 401
+        resp = _signin(client, seed_admin["username"], seed_admin["password"])
+        assert resp.status_code == 429
+        assert "token" not in resp.get_json()
+
+    def test_a_lock_from_the_website_holds_here(self, client, seed_admin):
+        for _ in range(4):
+            client.post("/login", data={"identifier": seed_admin["username"], "password": "Wrong-Pass-1"})
+        assert _signin(client, seed_admin["username"], seed_admin["password"]).status_code == 429
+
+    def test_an_employee_sign_in_clears_earlier_misses(self, client, seed_employee):
+        emp, pw = seed_employee["employee_id"], seed_employee["password"]
+        for _ in range(3):
+            assert _signin(client, emp, "Wrong-Pass-1").status_code == 401
+        assert _signin(client, emp, pw).status_code == 200
+        assert _signin(client, emp, "Wrong-Pass-1").status_code == 401
+        assert _signin(client, emp, pw).status_code == 200   # 1 miss on the books, not 4

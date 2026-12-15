@@ -281,11 +281,14 @@ def record_password_change(cursor, table: str, id_value) -> None:
     """Call in the SAME transaction as every password UPDATE (self-service
     change, reset link, forced PIN change, admin reset). Moves
     password_changed_at -- invalidating every older session -- and deletes
-    every API token and pending web-bridge link for the identity. Caller
-    commits. `table` must be a key of _PASSWORD_TABLES (call-site literal)."""
+    every API token and pending web-bridge link for the identity, and any
+    reset link still out: one sent to a mailbox the owner no longer trusts
+    used to stay good for its 3 hours after they changed the password.
+    Caller commits. `table` must be a key of _PASSWORD_TABLES (call-site
+    literal)."""
     id_column = _PASSWORD_TABLES[table]
-    cursor.execute(f"UPDATE {table} SET password_changed_at=NOW() WHERE {id_column}=%s",  # nosec B608 -- whitelisted literals
-                   (id_value,))
+    cursor.execute(f"UPDATE {table} SET password_changed_at=NOW(), reset_token=NULL, reset_token_expiry=NULL "  # nosec B608 -- whitelisted literals
+                   f"WHERE {id_column}=%s", (id_value,))
     cursor.execute("DELETE FROM api_tokens WHERE identity=%s", (id_value,))
     cursor.execute("DELETE FROM mobile_bridge_tokens WHERE admin_username=%s", (id_value,))
     log_security_event("auth.password_changed", "Password changed; older sessions and API tokens revoked",
@@ -1506,20 +1509,26 @@ def payout_settings_step_up_clear():
 def require_payout_2fa(f):
     """Gate for Payout Settings routes (company bank details, and approving
     a disbursement run -- i.e. authorizing real money movement) behind a
-    recent TOTP step-up. Off by default like require_email_2fa -- set
-    REQUIRE_PAYOUT_2FA=true in .env to turn this back on. Kept consistent
-    with the rest of the codebase's opt-in-security-flag convention rather
-    than defaulting differently, even though this gates a higher-stakes
-    action -- see require_email_2fa's own docstring for the same reasoning."""
+    recent TOTP step-up. On by default, like REQUIRE_EMAIL_2FA: set
+    REQUIRE_PAYOUT_2FA=false in .env only for a deliberate reason. The flag
+    used to be read here but never loaded from .env (app_setup/security.py),
+    so the gate was always off whatever .env said (security review
+    2026-12-15). The Approve & Send form is a plain form post: without a
+    step-up it goes back to Settings with a message instead of a JSON 403."""
     @wraps(f)
     def wrapper(*args, **kwargs):
-        if not current_app.config.get("REQUIRE_PAYOUT_2FA", False):
+        if not current_app.config.get("REQUIRE_PAYOUT_2FA", True):
             return f(*args, **kwargs)
         if not payout_settings_step_up_valid():
             log_security_event(
                 "access.denied", "Payout Settings accessed without a valid 2FA step-up",
                 level="WARNING", identifier=session.get("admin_username"),
             )
+            if "/api/" not in request.path:
+                from flask import flash
+                from utils.helpers import tpath
+                flash("Unlock Payout Settings with your authenticator code first, then approve the run.", "error")
+                return redirect(tpath("/settings?tab=payroll"))
             return jsonify({"ok": False, "msg": "2FA verification required"}), 403
         return f(*args, **kwargs)
     return wrapper

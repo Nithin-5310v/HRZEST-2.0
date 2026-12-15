@@ -18,7 +18,9 @@ from utils.attendance_utils import (
     record_attendance_failure,
 )
 from utils.auth import employee_api_required, session_or_bearer_required
-from utils.face_utils import _face_recognition_available, _get_known_face_encoding, face_recognition
+from utils.face_utils import (
+    _face_recognition_available, _get_known_face_encoding, face_photo_image, face_recognition,
+)
 from utils.helpers import (
     _audit,
     allowed_checkin_combos,
@@ -504,12 +506,11 @@ def api_employee_qr_face_checkin():
             db.close()
             return jsonify({"ok": False, "msg": "No registered face found. Please contact your admin."}), 400
         try:
-            from PIL import Image as _PILImage
             face_dir = face_logs_dir()
             os.makedirs(face_dir, exist_ok=True)
             ts = company_now().strftime("%Y%m%d_%H%M%S")
             face_path = os.path.join(face_dir, f"{employee_id}_{ts}.jpg")
-            img = _PILImage.open(face_photo.stream).convert("RGB")
+            img = face_photo_image(face_photo.stream)
             save_image(img, face_path, "JPEG", quality=80)
 
             known_enc = _get_known_face_encoding(employee_id, registered_face)
@@ -550,12 +551,11 @@ def api_employee_qr_face_checkin():
             return jsonify({"ok": False, "msg": "Face verification failed. Please retake the photo."}), 500
     elif face_photo:
         try:
-            from PIL import Image as _PILImage
             face_dir = face_logs_dir()
             os.makedirs(face_dir, exist_ok=True)
             ts = company_now().strftime("%Y%m%d_%H%M%S")
             face_path = os.path.join(face_dir, f"{employee_id}_{ts}.jpg")
-            img = _PILImage.open(face_photo.stream).convert("RGB")
+            img = face_photo_image(face_photo.stream)
             save_image(img, face_path, "JPEG", quality=80)
         except Exception as exc:
             # Best-effort audit-log attachment -- must not block attendance
