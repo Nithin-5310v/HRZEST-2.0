@@ -185,7 +185,11 @@ export const adminLogin = (username, password) =>
 export const verifyAdminLogin = (challenge_id, otp_code) =>
   client.post('/api/login/verify', { challenge_id, otp_code });
 
-export const adminLogout = () => client.post('/api/logout');
+// With the device's push token, the server also stops this account's
+// notifications to this device.
+export const adminLogout = (expoPushToken) => (expoPushToken
+  ? client.post('/api/logout', { expo_push_token: expoPushToken })
+  : client.post('/api/logout'));
 
 export const fetchDashboard = () => client.get('/api/dashboard');
 
@@ -347,7 +351,9 @@ export const attendanceCheckin = (formData) =>
 
 export const getPhotoUrl = (empId) => `${API_BASE_URL}${withCompany(`/dataset/${empId}.jpg`)}`;
 
-export const employeeLogout = () => client.post('/api/employee/logout');
+export const employeeLogout = (expoPushToken) => (expoPushToken
+  ? client.post('/api/employee/logout', { expo_push_token: expoPushToken })
+  : client.post('/api/employee/logout'));
 
 export const fetchEmployeePortal = () => client.get('/api/employee/portal');
 

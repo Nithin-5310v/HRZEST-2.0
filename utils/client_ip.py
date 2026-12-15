@@ -216,3 +216,19 @@ def rate_limit_key():
     if ident:
         return f"{ip}|{ident}"
     return ip
+
+
+def account_rate_key():
+    """Flask-Limiter key for limits that follow the signed-in account, not
+    its address: the paid AI endpoints (security review 2026-12-15). Per
+    address alone, one person on several networks got several allowances,
+    while everyone behind one office address shared one. The company is part
+    of the key because employee IDs repeat across companies. Use it in a
+    limit placed under the route's sign-in guard, which sets the identity;
+    with none, it falls back to rate_limit_key()."""
+    from flask import g, session
+    who = (getattr(g, "auth_identity", None) or getattr(g, "api_user", None) or getattr(g, "api_emp_id", None)
+           or session.get("employee_id") or session.get("admin_username"))
+    if not who:
+        return rate_limit_key()
+    return f"account|{getattr(g, 'tenant_db', None) or ''}|{who}"

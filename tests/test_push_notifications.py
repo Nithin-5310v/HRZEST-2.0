@@ -407,3 +407,51 @@ class TestPushTokenApiEndpoints:
     def test_employee_requires_auth(self, client):
         resp = client.post("/api/employee/push_token", json={"expo_push_token": "x"})
         assert resp.status_code == 401
+
+
+class TestSignOutUnregistersTheDevice:
+    """Security review 2026-12-15: signing out of the app ended the token but
+    left the device registered, so it kept getting the signed-out account's
+    notifications (payslips, leave decisions, HR alerts)."""
+
+    def _owner(self, db_engine, push_token):
+        cur = db_engine.cursor()
+        cur.execute("SELECT owner_type, owner_id FROM push_tokens WHERE expo_push_token=%s", (push_token,))
+        row = cur.fetchone()
+        cur.close()
+        return row
+
+    def test_employee_sign_out_with_the_device_token(self, client, db_engine, seed_employee):
+        headers = {"Authorization": f"Bearer {_emp_token(client, seed_employee)}"}
+        client.post("/api/employee/push_token", json={"expo_push_token": "ExponentPushToken[mine]"}, headers=headers)
+        assert self._owner(db_engine, "ExponentPushToken[mine]") == ("employee", seed_employee["employee_id"])
+        resp = client.post("/api/employee/logout", json={"expo_push_token": "ExponentPushToken[mine]"},
+                           headers=headers)
+        assert resp.get_json() == {"ok": True}
+        assert self._owner(db_engine, "ExponentPushToken[mine]") is None
+
+    def test_admin_sign_out_with_the_device_token(self, client, db_engine, seed_admin):
+        headers = {"Authorization": f"Bearer {_admin_token(client, seed_admin)}"}
+        client.post("/api/push_token", json={"expo_push_token": "ExponentPushToken[adm]"}, headers=headers)
+        client.post("/api/logout", json={"expo_push_token": "ExponentPushToken[adm]"}, headers=headers)
+        assert self._owner(db_engine, "ExponentPushToken[adm]") is None
+
+    def test_someone_elses_device_stays_registered(self, client, db_engine, seed_employee):
+        from utils.push_utils import register_push_token
+        register_push_token("employee", "SOMEONE_ELSE", "ExponentPushToken[theirs]", "ios")
+        headers = {"Authorization": f"Bearer {_emp_token(client, seed_employee)}"}
+        client.post("/api/employee/logout", json={"expo_push_token": "ExponentPushToken[theirs]"}, headers=headers)
+        assert self._owner(db_engine, "ExponentPushToken[theirs]") == ("employee", "SOMEONE_ELSE")
+
+    def test_without_a_valid_sign_in_nothing_is_removed(self, client, db_engine):
+        from utils.push_utils import register_push_token
+        register_push_token("employee", "TST001", "ExponentPushToken[kept]", "ios")
+        client.post("/api/employee/logout", json={"expo_push_token": "ExponentPushToken[kept]"},
+                    headers={"Authorization": "Bearer not-a-real-token"})
+        assert self._owner(db_engine, "ExponentPushToken[kept]") == ("employee", "TST001")
+
+    def test_sign_out_without_a_device_token_still_ends_the_sign_in(self, client, db_engine, seed_employee):
+        token = _emp_token(client, seed_employee)
+        headers = {"Authorization": f"Bearer {token}"}
+        assert client.post("/api/employee/logout", headers=headers).get_json() == {"ok": True}
+        assert client.get("/api/employee/notifications", headers=headers).status_code == 401

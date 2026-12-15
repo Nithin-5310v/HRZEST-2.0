@@ -33,7 +33,7 @@ from utils.helpers import (
     tpath, get_company_settings, _audit, _db, company_url, _safe_redirect, contact_lookup_keys,
     self_service_emp_id, self_service_return_path,
 )
-from utils.email_utils import get_email_config, send_email_smtp, send_email_async, notify_if_new_login_ip
+from utils.email_utils import get_email_config, send_email_async, notify_if_new_login_ip
 from utils.session_risk import end_session_server_side, ensure_session_id
 from utils.totp import TOTP_LOCKED_MSG, mark_totp_enabled, send_mfa_login_email, totp_locked, verify_totp_code
 from utils.face_utils import verify_uploaded_face
@@ -1268,8 +1268,11 @@ def _reset_accounts_here(login):
 
 
 def _send_reset_here(kind, key, to_email, name, cfg):
-    """Store a fresh reset token for this account and email its link.
-    True when sent (admins) or queued (employees)."""
+    """Store a fresh reset token for this account and queue its link (True).
+    Both kinds go through the email queue: an admin's used to be sent while
+    the request waited, so the answer took an SMTP round trip longer when an
+    admin account matched than when nothing did -- the uniform message hid
+    which logins exist, the response time didn't (security review 2026-12-15)."""
     token, token_hash, expiry = _new_reset_token()
     with _db() as (cursor, conn):
         if kind == "admin":
@@ -1280,16 +1283,17 @@ def _send_reset_here(kind, key, to_email, name, cfg):
                            (token_hash, expiry, key))
         conn.commit()
     if kind == "admin":
+        subject = "Admin Password Reset -- HRzest.com"
         html_body = _admin_reset_email_html(company_url("/admin_reset_password/" + token))
-        try:
-            send_email_smtp(to_email, "Admin Password Reset -- HRzest.com", html_body, cfg)
-        except Exception:
-            app_log.error("Failed to send admin password reset email", exc_info=True)
-            return False
-        return True
-    html_body = _employee_reset_email_html(company_url("/employee_reset_password/" + token),
-                                           _html.escape(name or key), _html.escape(key))
-    send_email_async(to_email, "Password Reset -- Employee Portal", html_body, cfg)
+    else:
+        subject = "Password Reset -- Employee Portal"
+        html_body = _employee_reset_email_html(company_url("/employee_reset_password/" + token),
+                                               _html.escape(name or key), _html.escape(key))
+    try:
+        send_email_async(to_email, subject, html_body, cfg)
+    except Exception:
+        app_log.error("Failed to queue a password reset email", exc_info=True)
+        return False
     return True
 
 

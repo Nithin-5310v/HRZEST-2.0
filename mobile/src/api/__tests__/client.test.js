@@ -236,6 +236,15 @@ describe('auth: admin + employee login/logout', () => {
     expect(mockAxiosInstance.post).toHaveBeenCalledWith('/api/employee/logout');
   });
 
+  it('sign-out sends the device push token when there is one', async () => {
+    mockAxiosInstance.post.mockResolvedValue({ data: {} });
+    await client.employeeLogout('ExponentPushToken[abc]');
+    expect(mockAxiosInstance.post).toHaveBeenCalledWith('/api/employee/logout',
+      { expo_push_token: 'ExponentPushToken[abc]' });
+    await client.adminLogout('ExponentPushToken[abc]');
+    expect(mockAxiosInstance.post).toHaveBeenCalledWith('/api/logout', { expo_push_token: 'ExponentPushToken[abc]' });
+  });
+
   it('propagates a rejected login (invalid credentials, 401) untouched', async () => {
     const apiError = { response: { status: 401, data: { error: 'Invalid credentials' } } };
     mockAxiosInstance.post.mockRejectedValueOnce(apiError);
