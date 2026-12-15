@@ -179,16 +179,6 @@ def request_leave():
     except ValueError:
         flash("Please choose valid leave dates.", "error")
         return redirect(self_service_return_path("#apply-leave"))
-    # Half-day is always a single date; ignore end date
-    if is_half_day or end_dt < start_dt:
-        end_dt = start_dt
-
-    num_days = (end_dt - start_dt).days + 1
-    # One row per day, so an unbounded range (e.g. 2026-2099) inserted tens
-    # of thousands of rows (QA BUG-06).
-    if num_days > _MAX_LEAVE_REQUEST_DAYS:
-        flash(f"A leave request can cover at most {_MAX_LEAVE_REQUEST_DAYS} days.", "error")
-        return redirect(self_service_return_path("#apply-leave"))
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
     # employee_name: cached in session for a plain employee login; a
@@ -198,27 +188,55 @@ def request_leave():
         cursor.execute("SELECT name FROM employees WHERE employee_id=%s", (emp_id,))
         _name_row = cursor.fetchone()
         emp_name = _name_row[0] if _name_row else emp_id
-    days, error, _status = _leave_working_days(cursor, emp_id, [start_dt + datetime.timedelta(days=i) for i in range(num_days)])
+    date_label, error, _status = _file_leave_request(cursor, emp_id, start_dt, end_dt, reason,
+                                                     leave_type_id, is_half_day, half_day_session)
     if error:
         cursor.close()
         db.close()
         flash(error, "error")
         return redirect(self_service_return_path("#apply-leave"))
+    db.commit()
+    invalidate_pending_counts_cache()   # refresh the sidebar badges now (QA UX-01)
+    cursor.close()
+    db.close()
+    _email_admins_leave_request(emp_id, emp_name, date_label, reason)
+    return redirect(self_service_return_path("?leave_sent=1#apply-leave"))
+
+
+def _file_leave_request(cursor, emp_id, start_dt, end_dt, reason, leave_type_id, is_half_day, half_day_session):
+    """(date_label, error, http_status): files one row per working day from
+    start_dt to end_dt -- the website's form and the app share this, so both
+    follow the same rules. A half day is always one date; a range is at most
+    _MAX_LEAVE_REQUEST_DAYS long (QA BUG-06); holidays, non-working days and
+    days already requested are left out or refused (_leave_working_days).
+    The caller commits."""
+    if is_half_day or end_dt < start_dt:
+        end_dt = start_dt
+    num_days = (end_dt - start_dt).days + 1
+    # One row per day, so an unbounded range (e.g. 2026-2099) inserted tens
+    # of thousands of rows (QA BUG-06).
+    if num_days > _MAX_LEAVE_REQUEST_DAYS:
+        return None, f"A leave request can cover at most {_MAX_LEAVE_REQUEST_DAYS} days.", 400
+    days, error, status = _leave_working_days(
+        cursor, emp_id, [start_dt + datetime.timedelta(days=i) for i in range(num_days)])
+    if error:
+        return None, error, status
     if is_half_day:
-        date_label = f"{leave_start} (Half Day – {half_day_session})"
+        date_label = f"{start_dt.isoformat()} (Half Day – {half_day_session})"
     else:
-        date_label = (leave_start if num_days == 1
-                      else f"{leave_start} – {leave_end} ({len(days)} working days)")
+        date_label = (start_dt.isoformat() if num_days == 1
+                      else f"{start_dt.isoformat()} – {end_dt.isoformat()} ({len(days)} working days)")
     cursor.executemany(
         "INSERT INTO leave_requests (employee_id, leave_date, reason, leave_type_id, is_half_day, half_day_session) "
         "VALUES (%s,%s,%s,%s,%s,%s)",
         [(emp_id, d, reason, leave_type_id, is_half_day, half_day_session) for d in days]
     )
-    db.commit()
-    invalidate_pending_counts_cache()   # refresh the sidebar badges now (QA UX-01)
-    cursor.close()
-    db.close()
+    return date_label, None, 200
 
+
+def _email_admins_leave_request(emp_id, emp_name, date_label, reason):
+    """The "Leave Request Received" email to the company's admins, for a
+    request made on the website or in the app."""
     config = get_email_config()
     if config:
         # reason is free text straight from the employee's own request form --
@@ -259,8 +277,6 @@ def request_leave():
                 )
         except Exception as e:
             app_log.error("Leave request notification email failed: %s", e)
-
-    return redirect(self_service_return_path("?leave_sent=1#apply-leave"))
 
 
 @leave_bp.route("/leave_balance")
@@ -1248,36 +1264,58 @@ def api_resignation_action(rid):
 @leave_bp.route("/api/employee/leave_request", methods=["POST"])
 @employee_api_required
 def api_employee_leave_request():
+    """The app's leave form, with the website's fields and rules
+    (_file_leave_request): leave_date_start / leave_date_end (or the older
+    app's single leave_date), leave_type_id, is_half_day + half_day_session
+    (Morning / Afternoon)."""
     emp_id = g.api_emp_id
-    data = request.get_json() or {}
-    leave_date = data.get("leave_date", "").strip()
-    reason = data.get("reason", "").strip()
-    if not leave_date or not reason:
-        return jsonify({"ok": False, "msg": "leave_date and reason required"}), 400
+    data = request.get_json(silent=True) or {}
+    leave_start = str(data.get("leave_date_start") or data.get("leave_date") or "").strip()
+    leave_end = str(data.get("leave_date_end") or "").strip() or leave_start
+    reason = str(data.get("reason") or "").strip()
+    if not leave_start or not reason:
+        return jsonify({"ok": False, "msg": "Validation error: choose a date and give a reason."}), 400
+    if len(reason) > 500:
+        return jsonify({"ok": False, "msg": "Validation error: keep the reason under 500 characters."}), 400
     try:
-        day = datetime.date.fromisoformat(leave_date)
+        start_dt = datetime.date.fromisoformat(leave_start)
+        end_dt = datetime.date.fromisoformat(leave_end)
     except ValueError:
-        return jsonify({"ok": False, "msg": "leave_date must be YYYY-MM-DD"}), 400
+        return jsonify({"ok": False, "msg": "Validation error: dates must be YYYY-MM-DD."}), 400
+    is_half_day = 1 if data.get("is_half_day") in (True, 1, "1", "true", "on") else 0
+    half_day_session = None
+    if is_half_day:
+        half_day_session = str(data.get("half_day_session") or "Morning")
+        if half_day_session not in ("Morning", "Afternoon"):
+            return jsonify({"ok": False, "msg": "Validation error: a half day is Morning or Afternoon."}), 400
+    raw_type = data.get("leave_type_id")
+    leave_type_id = None
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
-    _days, error, status = _leave_working_days(cursor, emp_id, [day])
-    if error:
+    try:
+        if raw_type not in (None, ""):
+            leave_type_id = int(raw_type) if str(raw_type).isdigit() else -1
+            cursor.execute("SELECT 1 FROM leave_types WHERE id=%s AND is_active=1", (leave_type_id,))
+            if not cursor.fetchone():
+                return jsonify({"ok": False, "msg": "Validation error: that leave type isn't available."}), 400
+        cursor.execute("SELECT name FROM employees WHERE employee_id=%s", (emp_id,))
+        name_row = cursor.fetchone()
+        emp_name = name_row[0] if name_row else emp_id
+        date_label, error, status = _file_leave_request(cursor, emp_id, start_dt, end_dt, reason,
+                                                        leave_type_id, is_half_day, half_day_session)
+        if error:
+            return jsonify({"ok": False, "msg": error}), status
+        db.commit()
+    finally:
         cursor.close()
         db.close()
-        return jsonify({"ok": False, "msg": error}), status
-    cursor.execute(
-        "INSERT INTO leave_requests (employee_id, leave_date, reason) VALUES (%s,%s,%s)",
-        (emp_id, day, reason)
-    )
-    db.commit()
     invalidate_pending_counts_cache()   # refresh the sidebar badges now (QA UX-01)
-    cursor.close()
-    db.close()
     _create_notification(
         'admin',
         "📋 New Leave Request",
-        f"Employee {emp_id} has submitted a leave request for {leave_date}. Reason: {reason}"
+        f"Employee {emp_id} has submitted a leave request for {date_label}. Reason: {reason}"
     )
+    _email_admins_leave_request(emp_id, emp_name, date_label, reason)
     return jsonify({"ok": True, "msg": "Leave request submitted."})
 
 
@@ -1349,9 +1387,11 @@ def api_employee_leaves():
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
     cursor.execute("""
-        SELECT id, leave_date, reason, status, created_at
-        FROM leave_requests WHERE employee_id=%s
-        ORDER BY created_at DESC LIMIT 50
+        SELECT lr.id, lr.leave_date, lr.reason, lr.status, lr.created_at,
+               lt.name, COALESCE(lr.is_half_day, 0), lr.half_day_session
+        FROM leave_requests lr LEFT JOIN leave_types lt ON lt.id = lr.leave_type_id
+        WHERE lr.employee_id=%s
+        ORDER BY lr.created_at DESC LIMIT 50
     """, (emp_id,))
     leaves = cursor.fetchall()
     approved = sum(1 for r in leaves if r[3] == "Approved")
@@ -1363,7 +1403,8 @@ def api_employee_leaves():
         "ok": True,
         "summary": {"approved": approved, "pending": pending, "rejected": rejected, "total": len(leaves)},
         "leaves": [
-            {"id": r[0], "leave_date": str(r[1]), "reason": r[2], "status": r[3], "created_at": str(r[4])}
+            {"id": r[0], "leave_date": str(r[1]), "reason": r[2], "status": r[3], "created_at": str(r[4]),
+             "leave_type": r[5], "is_half_day": bool(r[6]), "half_day_session": r[7] if r[6] else None}
             for r in leaves
         ],
     })

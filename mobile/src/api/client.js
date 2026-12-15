@@ -380,8 +380,10 @@ export const getAttendanceChallenge = (employeeId) =>
 export const syncOfflinePunches = (punches, device_id = null) =>
   client.post('/api/employee/sync_punches', { punches, device_id });
 
-export const submitLeaveRequest = (leave_date, reason) =>
-  client.post('/api/employee/leave_request', { leave_date, reason });
+// payload: utils/leaveForm.js buildLeavePayload() -- leave_date_start/_end,
+// leave_type_id, is_half_day + half_day_session, reason (the website's form).
+export const submitLeaveRequest = (payload) =>
+  client.post('/api/employee/leave_request', payload);
 
 export const submitResignation = (last_working_day, reason) =>
   client.post('/api/employee/resign', { last_working_day, reason });

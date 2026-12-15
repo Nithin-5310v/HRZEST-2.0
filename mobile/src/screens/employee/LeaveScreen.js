@@ -16,24 +16,14 @@ import ProfileHeader from "../../components/profile/ProfileHeader";
 import { useFocusEffect } from "@react-navigation/native";
 import { useAuth } from "../../store/AuthContext";
 import { useTheme } from "../../store/ThemeContext";
-import { submitLeaveRequest, fetchEmployeeLeaves, cancelLeaveRequest } from "../../api/client";
+import { submitLeaveRequest, fetchEmployeeLeaves, cancelLeaveRequest, fetchEmployeePortalSummary } from "../../api/client";
+import {
+  LEAVE_SLOTS, MAX_LEAVE_DAYS, balanceText, buildLeavePayload, leaveDateOptions, leaveKindLabel, rangeDays,
+} from "../../utils/leaveForm";
 import { localISODate, parseISODate } from "../../utils/dates";
 import { reportError } from "../../utils/crashReporting";
 
 import { errorMessage } from "../../api/errors";
-const LEAVE_TYPES = [
-  { label: "Casual Leave (CL)", value: "Casual Leave", icon: "briefcase-outline" },
-  { label: "Sick Leave (SL)", value: "Sick Leave", icon: "medical-outline" },
-  { label: "Earned Leave (EL)", value: "Earned Leave", icon: "star-outline" },
-  { label: "Comp-Off", value: "Comp-Off", icon: "time-outline" },
-];
-
-const LEAVE_SLOTS = [
-  { label: "Full Day", value: "Full Day", icon: "sunny-outline" },
-  { label: "First Half (Morning)", value: "First Half", icon: "partly-sunny-outline" },
-  { label: "Second Half (Afternoon)", value: "Second Half", icon: "moon-outline" },
-];
-
 const REASONS = [
   { label: "Health / Medical", value: "Health / Medical", icon: "medical-outline" },
   { label: "Personal Work", value: "Personal Work", icon: "person-outline" },
@@ -70,9 +60,14 @@ export default function LeaveScreen() {
   const { colors } = useTheme();
   const styles = React.useMemo(() => makeStyles(colors), [colors]);
   const [tab, setTab] = useState("request");
-  const [leaveType, setLeaveType] = useState("Casual Leave");
-  const [leaveSlot, setLeaveSlot] = useState("Full Day");
+  // The company's own leave types and this year's balances, as the
+  // website's Apply Leave form shows them (portal_summary's leave section).
+  const [leaveTypes, setLeaveTypes] = useState([]);
+  const [balances, setBalances] = useState([]);
+  const [leaveTypeId, setLeaveTypeId] = useState(null);
+  const [leaveSlot, setLeaveSlot] = useState("full");
   const [leaveDate, setDate] = useState(toISO(addDays(1)));
+  const [endDate, setEndDate] = useState(toISO(addDays(1)));
   const [reason, setReason] = useState("Health / Medical");
   const [custom, setCustom] = useState("");
   const [loading, setLoading] = useState(false);
@@ -86,8 +81,18 @@ export default function LeaveScreen() {
   const loadHistory = async () => {
     setHistLoading(true);
     try {
-      const res = await fetchEmployeeLeaves();
+      const [res, summary] = await Promise.all([
+        fetchEmployeeLeaves(),
+        fetchEmployeePortalSummary().catch(() => null),
+      ]);
       if (res?.data?.ok) setHistory(res.data);
+      const leave = summary?.data?.leave;
+      if (leave) {
+        const types = Array.isArray(leave.types) ? leave.types : [];
+        setLeaveTypes(types);
+        setBalances(Array.isArray(leave.by_type) ? leave.by_type : []);
+        setLeaveTypeId((cur) => (types.some((t) => t.id === cur) ? cur : (types[0]?.id ?? null)));
+      }
     } catch (e) { reportError(e, { where: "LeaveScreen" }); }
     setHistLoading(false);
   };
@@ -133,11 +138,22 @@ export default function LeaveScreen() {
       return;
     }
 
-    const finalReason = `[${leaveType} • ${leaveSlot}] ${reasonText}`;
+    const payload = buildLeavePayload({
+      startISO: leaveDate, endISO: endDate, slot: leaveSlot, typeId: leaveTypeId, reason: reasonText,
+    });
+    if (rangeDays(payload.leave_date_start, payload.leave_date_end) > MAX_LEAVE_DAYS) {
+      Alert.alert("Too many days", `Validation error: a leave request can cover at most ${MAX_LEAVE_DAYS} days.`);
+      return;
+    }
+    const typeName = leaveTypes.find((t) => t.id === leaveTypeId)?.name;
+    const slotLabel = LEAVE_SLOTS.find((x) => x.value === leaveSlot)?.label || "Full day";
+    const dates = payload.leave_date_end !== payload.leave_date_start
+      ? `${fmtDate(payload.leave_date_start)} to ${fmtDate(payload.leave_date_end)}`
+      : fmtDate(payload.leave_date_start);
 
     Alert.alert(
       "Confirm Leave Request",
-      `Type: ${leaveType}\nSlot: ${leaveSlot}\nDate: ${fmtDate(leaveDate)}\nReason: ${reasonText}\n\nSubmit this leave application?`,
+      `${typeName ? `Type: ${typeName}\n` : ""}Duration: ${slotLabel}\nDate: ${dates}\nReason: ${reasonText}\n\nSubmit this leave application?`,
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -145,7 +161,7 @@ export default function LeaveScreen() {
           onPress: async () => {
             setLoading(true);
             try {
-              const res = await submitLeaveRequest(leaveDate, finalReason);
+              const res = await submitLeaveRequest(payload);
               if (res?.data?.ok) {
                 setSuccess(true);
                 setCustom("");
@@ -176,15 +192,13 @@ export default function LeaveScreen() {
     );
   };
 
-  const dateOptions = Array.from({ length: 30 }, (_, i) => {
-    const d = addDays(i + 1);
-    return {
-      iso: toISO(d),
-      num: d.getDate(),
-      mon: d.toLocaleString("default", { month: "short" }),
-      day: d.toLocaleString("default", { weekday: "short" }),
-    };
-  });
+  const dateOptions = leaveDateOptions();
+  const isFullDay = leaveSlot === "full";
+  const endOptions = dateOptions.filter((o) => o.iso >= leaveDate);
+  const pickStart = (iso) => {
+    setDate(iso);
+    if (endDate < iso) setEndDate(iso);
+  };
 
   const filteredLeaves = (history?.leaves || []).filter((l) => {
     if (statusFilter === "All") return true;
@@ -233,10 +247,22 @@ export default function LeaveScreen() {
             </View>
           )}
 
-          {/* Leave summary for this year -- real counts from the server.
-              Per-type quota balances (e.g. "8 of 12 Casual Leave left")
-              aren't exposed by any employee-facing API yet, so we show
-              request-status counts instead of inventing numbers. */}
+          {balances.length > 0 && (
+            <>
+              <Text style={styles.sectionLabel}>LEAVE BALANCE</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 14 }}>
+                {balances.map((b) => (
+                  <View key={b.id} style={styles.typeBalCard} testID={`leave-balance-${b.id}`}>
+                    <Text style={styles.typeBalName} numberOfLines={1}>{b.name}</Text>
+                    <Text style={styles.typeBalNum}>{balanceText(b)}</Text>
+                    {b.is_paid === 0 ? <Text style={styles.typeBalSub}>Unpaid</Text> : null}
+                  </View>
+                ))}
+              </ScrollView>
+            </>
+          )}
+
+          {/* This year's requests by status. */}
           <Text style={styles.sectionLabel}>THIS YEAR</Text>
           <View style={styles.balanceRow}>
             <View style={[styles.balCard, { backgroundColor: colors.greenBg, borderColor: colors.greenBg }]}>
@@ -258,53 +284,60 @@ export default function LeaveScreen() {
             </View>
           </View>
 
-          {/* Select Leave Type */}
+          {/* Select Leave Type: the company's own types (Settings on the website) */}
+          {leaveTypes.length > 0 && (
+            <View style={styles.card}>
+              <Text style={styles.cardTitle}>LEAVE TYPE</Text>
+              <View style={styles.typeGrid}>
+                {leaveTypes.map((t) => {
+                  const active = leaveTypeId === t.id;
+                  const bal = balances.find((b) => b.id === t.id);
+                  return (
+                    <TouchableOpacity accessibilityRole="button"
+                      key={t.id}
+                      style={[styles.typeChip, active && styles.typeChipActive]}
+                      onPress={() => setLeaveTypeId(t.id)}
+                    >
+                      <Ionicons name="briefcase-outline" size={16} color={active ? colors.onPrimary : colors.primaryText} />
+                      <Text style={[styles.typeChipText, active && styles.typeChipTextActive]}>
+                        {t.name}{bal ? ` (${balanceText(bal)})` : ""}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+          )}
+
+          {/* Full day, or a half day (one date) in the morning or afternoon */}
           <View style={styles.card}>
-            <Text style={styles.cardTitle}>LEAVE TYPE</Text>
+            <Text style={styles.cardTitle}>DURATION</Text>
             <View style={styles.typeGrid}>
-              {LEAVE_TYPES.map((t) => (
+              {LEAVE_SLOTS.map((x) => (
                 <TouchableOpacity accessibilityRole="button"
-                  key={t.value}
-                  style={[styles.typeChip, leaveType === t.value && styles.typeChipActive]}
-                  onPress={() => setLeaveType(t.value)}
+                  key={x.value}
+                  style={[styles.slotChip, leaveSlot === x.value && styles.slotChipActive]}
+                  onPress={() => setLeaveSlot(x.value)}
                 >
-                  <Ionicons name={t.icon} size={16} color={leaveType === t.value ? colors.onPrimary : colors.primaryText} />
-                  <Text style={[styles.typeChipText, leaveType === t.value && styles.typeChipTextActive]}>
-                    {t.label}
+                  <Ionicons name={x.icon} size={15} color={leaveSlot === x.value ? colors.onPrimary : colors.textSecondary} />
+                  <Text style={[styles.slotChipText, leaveSlot === x.value && styles.slotChipTextActive]}>
+                    {x.label}
                   </Text>
                 </TouchableOpacity>
               ))}
             </View>
           </View>
 
-          {/* Select Duration / Slot */}
+          {/* From (and To, for full days) */}
           <View style={styles.card}>
-            <Text style={styles.cardTitle}>DURATION / SLOT</Text>
-            <View style={styles.typeGrid}>
-              {LEAVE_SLOTS.map((s) => (
-                <TouchableOpacity accessibilityRole="button"
-                  key={s.value}
-                  style={[styles.slotChip, leaveSlot === s.value && styles.slotChipActive]}
-                  onPress={() => setLeaveSlot(s.value)}
-                >
-                  <Ionicons name={s.icon} size={15} color={leaveSlot === s.value ? colors.onPrimary : colors.textSecondary} />
-                  <Text style={[styles.slotChipText, leaveSlot === s.value && styles.slotChipTextActive]}>
-                    {s.label}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </View>
-
-          {/* Select Date */}
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>SELECT LEAVE DATE</Text>
+            <Text style={styles.cardTitle}>{isFullDay ? "FROM" : "DATE"}</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
               {dateOptions.map((opt) => (
                 <TouchableOpacity accessibilityRole="button"
                   key={opt.iso}
+                  testID={`leave-from-${opt.iso}`}
                   style={[styles.dateChip, leaveDate === opt.iso && styles.dateChipActive]}
-                  onPress={() => setDate(opt.iso)}
+                  onPress={() => pickStart(opt.iso)}
                 >
                   <Text style={[styles.dateDay, leaveDate === opt.iso && styles.dateDayActive]}>{opt.day}</Text>
                   <Text style={[styles.dateNum, leaveDate === opt.iso && styles.dateNumActive]}>{opt.num}</Text>
@@ -313,9 +346,33 @@ export default function LeaveScreen() {
               ))}
             </ScrollView>
 
+            {isFullDay && (
+              <>
+                <Text style={[styles.cardTitle, { marginTop: 14 }]}>TO</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                  {endOptions.map((opt) => (
+                    <TouchableOpacity accessibilityRole="button"
+                      key={opt.iso}
+                      testID={`leave-to-${opt.iso}`}
+                      style={[styles.dateChip, endDate === opt.iso && styles.dateChipActive]}
+                      onPress={() => setEndDate(opt.iso)}
+                    >
+                      <Text style={[styles.dateDay, endDate === opt.iso && styles.dateDayActive]}>{opt.day}</Text>
+                      <Text style={[styles.dateNum, endDate === opt.iso && styles.dateNumActive]}>{opt.num}</Text>
+                      <Text style={[styles.dateMon, endDate === opt.iso && styles.dateMonActive]}>{opt.mon}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              </>
+            )}
+
             <View style={styles.selectedDateBadge}>
               <Ionicons name="calendar-sharp" size={14} color={colors.primaryText} />
-              <Text style={styles.selectedDateText}>Selected: {fmtDate(leaveDate)}</Text>
+              <Text style={styles.selectedDateText}>
+                {isFullDay && endDate > leaveDate
+                  ? `${fmtDate(leaveDate)} to ${fmtDate(endDate)} (${rangeDays(leaveDate, endDate)} days; holidays and days off are left out)`
+                  : `Selected: ${fmtDate(leaveDate)}`}
+              </Text>
             </View>
           </View>
 
@@ -415,6 +472,7 @@ export default function LeaveScreen() {
 
                   <View style={styles.leaveInfo}>
                     <Text style={styles.leaveReason}>{l.reason}</Text>
+                    {leaveKindLabel(l) ? <Text style={styles.leaveKind}>{leaveKindLabel(l)}</Text> : null}
                     <Text style={styles.leaveSubmitted}>Applied on {fmtDate(l.created_at)}</Text>
                   </View>
 
@@ -448,6 +506,14 @@ export default function LeaveScreen() {
 }
 
 const makeStyles = (colors) => StyleSheet.create({
+  typeBalCard: {
+    backgroundColor: colors.card, borderRadius: 14, borderWidth: 1, borderColor: colors.border,
+    paddingVertical: 10, paddingHorizontal: 14, marginRight: 10, minWidth: 130,
+  },
+  typeBalName: { fontSize: 12, fontWeight: "700", color: colors.textSecondary },
+  typeBalNum: { fontSize: 15, fontWeight: "800", color: colors.text, marginTop: 4 },
+  typeBalSub: { fontSize: 11, color: colors.textLight, marginTop: 2 },
+  leaveKind: { fontSize: 12, fontWeight: "600", color: colors.primaryText, marginTop: 2 },
   bg: { flex: 1 },
   tabBar: {
     flexDirection: "row",
