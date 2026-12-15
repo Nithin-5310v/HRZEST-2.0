@@ -920,17 +920,28 @@ def api_signin():
                         "msg": "This account is in more than one company. Enter your company's name."}), 409
     with _db() as (cursor, _conn):
         identifier = _sign_in_name(cursor, identifier, password)
+    # The lock /login and /api/login check before any password, on the name as
+    # typed. Without it a wrong admin password here only counted as an
+    # employee failure, and a right one still got through however many
+    # guesses had locked the account (security review 2026-12-15).
+    locked, _until = _check_login_lockout(identifier)
+    if locked:
+        return jsonify({"ok": False, "msg": "Too many failed attempts. Try again later."}), 429
     if _admin_password_matches(identifier, password):
         account, result = "admin", _api_admin_login(identifier, password)
     else:
         emp_id = identifier.upper()
         row, refusal = _employee_password_check(emp_id, password)
         if refusal is not None:
+            if isinstance(refusal, tuple) and refusal[1] == 401:   # a wrong password, not a lock or ended job
+                _record_login_failure(identifier)
             account, result = "employee", refusal
-        elif _signs_in_to_hr_panel(emp_id):
-            account, result = "admin", _admin_token_or_challenge(emp_id, HR_ROLE, row[1])
         else:
-            account, result = "employee", _employee_token_or_challenge(emp_id, row[0], row[1])
+            _clear_login_failures(identifier)   # as /login does when the employee password is right
+            if _signs_in_to_hr_panel(emp_id):
+                account, result = "admin", _admin_token_or_challenge(emp_id, HR_ROLE, row[1])
+            else:
+                account, result = "employee", _employee_token_or_challenge(emp_id, row[0], row[1])
     resp, status = result if isinstance(result, tuple) else (result, 200)
     body = resp.get_json(silent=True)
     if isinstance(body, dict) and body.get("ok"):

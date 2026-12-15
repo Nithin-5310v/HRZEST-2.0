@@ -121,6 +121,21 @@ def end_for(identifier, kind, current_sid, ref=None, all_others=False):
     return ended, None
 
 
+def end_app_tokens(identifier):
+    """End every mobile-app sign-in and pending app-to-web link the account
+    holds. -> how many app sign-ins ended. App sign-ins are Bearer tokens,
+    not web sessions, so they never show in the list above, and "end all
+    others" used to leave them working: a phone someone else signed in on
+    kept going for up to a day (security review 2026-12-15)."""
+    from utils.helpers.db import _db
+    with _db() as (cur, conn):
+        cur.execute("DELETE FROM api_tokens WHERE identity=%s", (identifier,))
+        ended = cur.rowcount or 0
+        cur.execute("DELETE FROM mobile_bridge_tokens WHERE admin_username=%s", (identifier,))
+        conn.commit()
+    return ended
+
+
 def count_signed_in():
     """How many company sessions are signed in right now, across companies (the
     SOC console's live strip). One short query per company, cached for

@@ -281,11 +281,14 @@ def record_password_change(cursor, table: str, id_value) -> None:
     """Call in the SAME transaction as every password UPDATE (self-service
     change, reset link, forced PIN change, admin reset). Moves
     password_changed_at -- invalidating every older session -- and deletes
-    every API token and pending web-bridge link for the identity. Caller
-    commits. `table` must be a key of _PASSWORD_TABLES (call-site literal)."""
+    every API token and pending web-bridge link for the identity, and any
+    reset link still out: one sent to a mailbox the owner no longer trusts
+    used to stay good for its 3 hours after they changed the password.
+    Caller commits. `table` must be a key of _PASSWORD_TABLES (call-site
+    literal)."""
     id_column = _PASSWORD_TABLES[table]
-    cursor.execute(f"UPDATE {table} SET password_changed_at=NOW() WHERE {id_column}=%s",  # nosec B608 -- whitelisted literals
-                   (id_value,))
+    cursor.execute(f"UPDATE {table} SET password_changed_at=NOW(), reset_token=NULL, reset_token_expiry=NULL "  # nosec B608 -- whitelisted literals
+                   f"WHERE {id_column}=%s", (id_value,))
     cursor.execute("DELETE FROM api_tokens WHERE identity=%s", (id_value,))
     cursor.execute("DELETE FROM mobile_bridge_tokens WHERE admin_username=%s", (id_value,))
     log_security_event("auth.password_changed", "Password changed; older sessions and API tokens revoked",

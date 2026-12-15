@@ -153,6 +153,7 @@ def _resolve_tenant():
             _g.tenant_db = session["tenant_db"]
             _g.billing_locked = session.get("_billing_locked", False)
             return
+        looked_up = False
         try:
             conn = get_master_db()
             cur = conn.cursor()
@@ -161,6 +162,7 @@ def _resolve_tenant():
             row = cur.fetchone()
             cur.close()
             conn.close()
+            looked_up = True
         except Exception:
             row = None  # master DB unreachable -- don't punish the session for it, just skip the recheck this time
             app_log.warning(
@@ -169,7 +171,12 @@ def _resolve_tenant():
         if row is not None and row[0] == "active" and row[2]:
             # Not re-stamped, so every request rechecks until it's repaired (QA SEC-07).
             return _tenant_schema_incomplete(session["tenant_db"])
-        if row is None or row[0] == "active":
+        # Every binding comes from an active tenants row, so a lookup that
+        # worked and found none means the company was deleted. Its sessions
+        # end like a suspended one's: its schema is gone, and search_path
+        # would have sent every query on to the default company's tables
+        # (security review 2026-12-15).
+        if (row is None and not looked_up) or (row is not None and row[0] == "active"):
             session["_tenant_status_checked_at"] = time.time()
             # billing_state='locked' does NOT block resolution/login here --
             # only the admin-side guards (utils/auth.py) act on it: employees
