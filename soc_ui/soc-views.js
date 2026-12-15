@@ -88,7 +88,7 @@
     const dur = select(DURATIONS, '1440', { id: 'banDur' });
     const form = h('form', { class: 'stack', onsubmit: async (e) => {
       e.preventDefault();
-      if (!(await SOC.confirm('Ban ' + ip + '? Every visitor from this address will be refused.', { okText: 'Ban' }))) return;
+      if (!(await SOC.confirm('Ban ' + ip + '? Visitors from this address will be refused, except devices that have signed in here before.', { okText: 'Ban' }))) return;
       act(api.post('/socperson/api/bans', { ip, reason: reason.value, minutes: Number(dur.value) }), ip + ' banned')
         .then(() => { SOC.drawer.close(); SOC.refreshPulse(); if (done) done(); }).catch(() => {});
     } },
@@ -97,6 +97,28 @@
       h('button', { class: 'btn danger', type: 'submit' }, 'Ban address'));
     return form;
   };
+
+  // One device (browser or app install) by the device id the app gave it: blocks
+  // that person without touching anyone else behind the same office address.
+  SOC.deviceBanForm = function (dev, done) {
+    const reason = h('input', { class: 'input', id: 'dbReason', maxlength: '240', placeholder: 'Why? (shown in the ban list and audit trail)', required: true });
+    const dur = select(DURATIONS, '1440', { id: 'dbDur' });
+    return h('form', { class: 'stack', onsubmit: async (e) => {
+      e.preventDefault();
+      if (!(await SOC.confirm('Block device ' + dev.device.slice(0, 8) + '? Only this device is refused; others at the same address keep working.', { okText: 'Block' }))) return;
+      act(api.post('/socperson/api/bans/device', { device: dev.device, reason: reason.value, minutes: Number(dur.value) }), 'Device blocked')
+        .then(() => { SOC.drawer.close(); SOC.refreshPulse(); if (done) done(); }).catch(() => {});
+    } },
+      h('p', null, 'Block device ', h('strong', { class: 'mono', title: dev.device }, dev.device.slice(0, 8)),
+        dev.account ? [' (', dev.account, ')'] : null, dev.browser ? [', ', dev.browser] : null,
+        '. The app refuses it on every address; the network address itself stays open.'),
+      field('Reason', reason, 'dbReason'), field('Duration', dur, 'dbDur'),
+      h('button', { class: 'btn danger', type: 'submit' }, 'Block device'));
+  };
+
+  function deviceCell(id) {
+    return id ? h('span', { class: 'mono', title: id }, id.slice(0, 8)) : '–';
+  }
 
   SOC.caseForm = function (seed, done) {
     const title = h('input', { class: 'input', id: 'cTitle', maxlength: '200', value: seed.title || '', required: true });
@@ -522,6 +544,15 @@
         SOC.kpi('Events', fmt.n(d.events), 'last ' + d.days + ' days', 'info'), SOC.kpi('High severity', fmt.n(d.high_severity), '', d.high_severity ? 'high' : 'ok'),
         SOC.kpi('Kinds of event', fmt.n(d.event_types), '', 'info'), SOC.kpi('First seen', d.first_seen ? fmt.time(d.first_seen).slice(5, 16) : '–', fmt.ago(d.first_seen), 'info'),
         SOC.kpi('Last seen', d.last_seen ? fmt.time(d.last_seen).slice(5, 16) : '–', fmt.ago(d.last_seen), 'info')));
+      if (kind === 'ip') {
+        const devices = d.devices || [];
+        out.appendChild(SOC.card('Devices at this address (signed in)', devices.length ? SOC.table({
+          rows: devices,
+          columns: [{ label: 'Device', render: (r) => deviceCell(r.device) }, { label: 'Account', cls: 'clip', key: 'account' },
+            { label: 'Browser', key: 'browser' }, { label: 'First seen', render: (r) => when(r.first_seen) }, { label: 'Last seen', render: (r) => when(r.last_seen) },
+            { label: '', render: (r) => r.banned ? SOC.chip('blocked', 'bad') : needs('analyst') ? h('button', { class: 'btn danger small', type: 'button', onclick: () => SOC.drawer.open('Block device', SOC.deviceBanForm(r, () => SOC.reload())) }, 'Block device') : null }]
+        }) : SOC.empty('No signed-in device recorded at this address in the window. Everyone in an office shares its public address; each device that signs in is listed here separately.')));
+      }
       if (!d.events) { out.appendChild(SOC.empty('The platform has recorded nothing for this value in the window.')); root.appendChild(out); return; }
       out.appendChild(h('div', { class: 'grid cols-2' },
         SOC.card('What it did', SOC.bars(d.types.map((t) => ({ label: t.label, value: t.count, href: '#/events?event_type=' + encodeURIComponent(t.event_type) + '&' + (kind === 'ip' ? 'ip=' : 'identifier=') + encodeURIComponent(d.value) })))),
@@ -760,6 +791,19 @@
             SOC.confirm('Lift the ban on ' + b.ip + where + '?', { danger: false }).then((ok) => ok && act(api.post('/socperson/api/bans/remove', { ip: b.ip, tenant_id: b.tenant_id }), 'Ban lifted').then(() => SOC.reload()).catch(() => {}));
           } }, 'Lift') : null }]
       }));
+      root.appendChild(h('p', { class: 'note' }, 'An IP ban does not refuse devices that have signed in from that address before, so the rest of an office behind one public IP keeps working. Addresses several signed-in accounts share are never sent to the host firewall or Cloudflare, which see addresses only.'));
+      const devices = d.devices || [];
+      root.appendChild(SOC.card('Blocked devices', devices.length ? SOC.table({
+        rows: devices,
+        columns: [{ label: 'Device', render: (b) => deviceCell(b.device) }, { label: 'Network IP', render: (b) => b.ip ? SOC.ipLink(b.ip) : '–' },
+          { label: 'Account', cls: 'clip', render: (b) => b.account || '–' }, { label: 'Browser', render: (b) => b.browser || '–' },
+          { label: 'Status', render: (b) => SOC.chip(b.active ? 'active' : 'expired', b.active ? 'bad' : 'plain') },
+          { label: 'Reason', cls: 'clip', key: 'reason' }, { label: 'By', key: 'by' }, { label: 'Since', render: (b) => when(b.at) },
+          { label: 'Until', render: (b) => b.expires ? fmt.time(b.expires) : 'until lifted' },
+          { label: '', render: (b) => needs('analyst') && b.active ? h('button', { class: 'btn ghost small', type: 'button', onclick: () => {
+            SOC.confirm('Lift the ban on device ' + b.device.slice(0, 8) + '?', { danger: false }).then((ok) => ok && act(api.post('/socperson/api/bans/device/remove', { device: b.device }), 'Ban lifted').then(() => SOC.reload()).catch(() => {}));
+          } }, 'Lift') : null }]
+      }) : SOC.empty('No device bans. A device that keeps tripping the firewall or the rate limits after signing in is blocked on its own, without its address.')));
       if (d.errors && d.errors.length) root.appendChild(h('p', { class: 'note' }, d.errors.length + ' tenant(s) could not be read.'));
     }
   });

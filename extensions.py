@@ -162,6 +162,14 @@ def log_security_event(event_type: str, message: str, level: str = "WARNING", **
     request_id = current_request_id()
     if request_id and "request_id" not in extra:
         extra["request_id"] = request_id
+    if "device" not in extra:
+        # The device next to the network address (utils/device_id.py), so the
+        # SOC can tell apart the people behind one office IP.
+        from utils.device_id import current as _current_device
+        _dev = _current_device()
+        if _dev is not None:
+            extra["device"] = _dev.id
+            extra["device_signed_in"] = _dev.known
     enqueue_write(_persist_security_event, event_type, level.upper(), message,
                   fields.get("identifier"), ip, path, method, extra, tenant)
 

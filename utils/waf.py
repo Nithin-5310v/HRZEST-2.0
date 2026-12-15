@@ -295,12 +295,19 @@ _breach_lock = threading.Lock()
 _breach_log = defaultdict(deque)  # ip -> deque[timestamp]
 
 
-def record_breach_and_maybe_ban(ip, reason):
+def record_breach_and_maybe_ban(ip, reason, device=None):
     """Call on every WAF block or rate-limit breach. Once an IP crosses
     _BREACH_THRESHOLD breaches inside _BREACH_WINDOW_SECONDS, raises it for
     an analyst's ban decision in the SOC console (_auto_ban ->
     utils/soc_ban_review.py) rather than banning it outright; with
     SOC_AUTO_BAN=true it is also banned at once, as this function used to.
+
+    device: the request's utils.device_id.Device. A device that has signed in
+    ("known") is counted on its own instead: crossing the threshold bans that
+    device, not the address, so the rest of an office behind the same IP keeps
+    working (ban_device_and_its_address). An unknown device is counted by its
+    address as before: anyone can mint a new one by clearing cookies, so a
+    count per unknown device would never reach the threshold.
 
     Uses Redis (shared across gunicorn workers) when extensions.redis_client
     is configured, falling back to the in-memory per-worker counter
@@ -308,6 +315,10 @@ def record_breach_and_maybe_ban(ip, reason):
     mid-request, so a transient Redis blip degrades the counter rather than
     breaking request handling.
     """
+    if device is not None and getattr(device, "known", False):
+        if _count_breach(f"dev:{device.id}", ip):
+            ban_device_and_its_address(device, ip, reason)
+        return
     if not ip:
         return
     if is_protected_ip(ip):
@@ -317,40 +328,45 @@ def record_breach_and_maybe_ban(ip, reason):
         # The request itself was already rejected by whoever called us.
         _note_ban_skipped(ip, reason)
         return
+    if _count_breach(ip, ip):
+        _auto_ban(ip, reason)
+
+
+def _count_breach(key, ip):
+    """Count one breach for `key` (an address, or "dev:<device id>"); True
+    when that crosses the threshold (the counter then starts again)."""
     if redis_client is not None:
         try:
-            _record_breach_redis(ip, reason)
-            return
+            return _record_breach_redis(key)
         except Exception as e:
             log_security_event(
                 "waf.redis_error", f"Redis breach-counter call failed, using in-memory fallback: {e}",
                 level="WARNING", identifier=ip,
             )
-    if _record_breach_memory(ip):
-        _auto_ban(ip, reason)
+    return _record_breach_memory(key)
 
 
-def _record_breach_redis(ip, reason):
+def _record_breach_redis(key):
     """Fixed-window counter (INCR + EXPIRE-if-new) rather than the
     in-memory version's exact rolling window -- a reasonable approximation
     for an anti-abuse threshold, and the same fixed-window approach
     Flask-Limiter's own Redis storage uses."""
-    key = f"waf:breach:{ip}"
+    key = f"waf:breach:{key}"
     count = redis_client.incr(key)
     if count == 1:
         redis_client.expire(key, _BREACH_WINDOW_SECONDS)
     if count < _BREACH_THRESHOLD:
-        return
+        return False
     redis_client.delete(key)
-    _auto_ban(ip, reason)
+    return True
 
 
-def _record_breach_memory(ip):
-    """Returns True once the in-memory rolling-window counter for this IP
+def _record_breach_memory(key):
+    """Returns True once the in-memory rolling-window counter for this key
     crosses _BREACH_THRESHOLD (and resets it), False otherwise."""
     now = time.time()
     with _breach_lock:
-        dq = _breach_log[ip]
+        dq = _breach_log[key]
         dq.append(now)
         while dq and now - dq[0] > _BREACH_WINDOW_SECONDS:
             dq.popleft()
@@ -496,6 +512,101 @@ def ban_cidr(cidr, reason, banned_by="system:auto", minutes=None):
             level="ERROR", identifier=str(net),
         )
         return False
+
+
+# ── Device bans (utils/device_id.py) ──────────────────────────────────────
+# Written by this banner as `system:device` alongside a device ban: refuses the
+# devices at that address that have NOT signed in, so clearing cookies doesn't
+# shake the ban off. Never copied to the host firewall or Cloudflare
+# (utils/firewall_events.blocklist): there every device behind the address
+# would be dropped, the very thing device bans avoid.
+DEVICE_ADDRESS_BANNER = "system:device"
+
+
+def ban_device(device_id, reason, banned_by="system:auto", minutes=None, ip=None, user_agent=None, account=None):
+    """Insert/extend a device ban in public.banned_devices, with ban_ip's
+    rules: minutes=None bans until lifted, and an existing longer or
+    permanent ban is never shortened. Returns True when a row was written."""
+    from utils import device_id as _dev
+    if not _dev.valid_id(device_id):
+        return False
+    expires_at = (datetime.datetime.now() + datetime.timedelta(minutes=minutes)) if minutes else None
+    from database import get_db_connection
+    try:
+        db = get_db_connection()
+        cursor = db.cursor()
+        try:
+            cursor.execute(
+                "INSERT INTO public.banned_devices (device_id, reason, banned_by, expires_at, last_ip, user_agent, account) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s) "
+                "ON CONFLICT (device_id) DO UPDATE SET reason=EXCLUDED.reason, banned_by=EXCLUDED.banned_by, "
+                "banned_at=CURRENT_TIMESTAMP, "
+                "last_ip=COALESCE(EXCLUDED.last_ip, banned_devices.last_ip), "
+                "user_agent=COALESCE(EXCLUDED.user_agent, banned_devices.user_agent), "
+                "account=COALESCE(EXCLUDED.account, banned_devices.account), "
+                "expires_at=CASE WHEN banned_devices.expires_at IS NULL THEN NULL "
+                "WHEN EXCLUDED.expires_at IS NULL THEN NULL "
+                "ELSE GREATEST(banned_devices.expires_at, EXCLUDED.expires_at) END",
+                (device_id, (reason or "")[:300], (banned_by or "")[:150], expires_at,
+                 (ip or None) and ip[:45], (user_agent or None) and user_agent[:200], (account or None) and account[:150]),
+            )
+            db.commit()
+        finally:
+            cursor.close()
+            db.close()
+        return True
+    except Exception as e:
+        log_security_event(
+            "waf.ban_write_failed", f"Failed to write device ban: {e}",
+            level="ERROR", device=device_id,
+        )
+        return False
+
+
+def _active_platform_ban(ip):
+    from database import get_db_connection
+    try:
+        db = get_db_connection()
+        cursor = db.cursor()
+        try:
+            cursor.execute("SELECT 1 FROM public.banned_ips WHERE ip=%s "
+                           "AND (expires_at IS NULL OR expires_at > NOW())", (ip,))
+            return cursor.fetchone() is not None
+        finally:
+            cursor.close()
+            db.close()
+    except Exception:
+        return False
+
+
+def ban_device_and_its_address(device, ip, reason):
+    """A signed-in device crossed the breach threshold: ban that device for
+    _BAN_MINUTES, and its address for the same time for devices that have not
+    signed in there (an IP ban never stops a device that has signed in from
+    that address: see app_setup/security.py). Automatic, unlike an address ban
+    (_auto_ban): it stops one device, and only visitors who have not signed in
+    from that address wait out the 15 minutes, never the people who work there."""
+    from utils import device_id as _dev
+    user_agent = account = None
+    try:
+        from flask import request
+        user_agent = request.headers.get("User-Agent")
+        account = _dev.signed_in_account()
+    except Exception:
+        pass
+    if not ban_device(device.id, reason, banned_by="system:auto", minutes=_BAN_MINUTES,
+                      ip=ip, user_agent=user_agent, account=account):
+        return False
+    # Never over an existing ban: an analyst's ban keeps its author, and so
+    # stays at the host firewall and Cloudflare.
+    if ip and not is_protected_ip(ip) and not _active_platform_ban(ip):
+        ban_ip(ip, f"{reason}; device {device.short} banned (signed-in devices here are not blocked)",
+               banned_by=DEVICE_ADDRESS_BANNER, minutes=_BAN_MINUTES)
+    log_security_event(
+        "waf.device_banned", "Device banned after repeated blocked requests",
+        level="ERROR", identifier=account, device=device.id, reason=reason, minutes=_BAN_MINUTES,
+    )
+    return True
 
 
 def _auto_ban(ip, reason):

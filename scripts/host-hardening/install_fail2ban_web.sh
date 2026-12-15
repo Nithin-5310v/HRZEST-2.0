@@ -19,6 +19,11 @@
 # installed, `fail2ban-client -t` must accept the result, and on failure the
 # previous files are put back. The SSH and recidive jails
 # (install_ssh_hardening.sh) are not touched.
+#
+# The jails never ban an address listed in /run/hrzest-fw/shared.txt (offices
+# several signed-in accounts share, and addresses an analyst trusted). The
+# firewall agent writes that file; update the agent too
+# (install_firewall_agent.sh), or the list stays empty and nothing changes.
 set -euo pipefail
 
 SRC="$(cd "$(dirname "$0")" && pwd)/fail2ban"
@@ -109,6 +114,9 @@ put "$SRC/filter-hrzest-modsec.conf"      /etc/fail2ban/filter.d/hrzest-modsec.c
 put "$SRC/filter-hrzest-nginx-limit.conf" /etc/fail2ban/filter.d/hrzest-nginx-limit.conf
 put "$SRC/filter-hrzest-nginx-auth.conf"  /etc/fail2ban/filter.d/hrzest-nginx-auth.conf
 put "$TMP/jail"                           /etc/fail2ban/jail.d/hrzest-web.local
+# The jails' ignorecommand: addresses signed-in accounts share are never banned.
+put "$SRC/hrzest-shared-ip"               /usr/local/sbin/hrzest-shared-ip
+[ "$DRY" = 1 ] || chmod 0755 /usr/local/sbin/hrzest-shared-ip
 CF_JAIL=/etc/fail2ban/jail.d/hrzest-web-cloudflare.local
 if [ "$CLOUDFLARE" = 1 ]; then
   if [ "$DRY" = 1 ]; then echo "[dry-run] write $CF_JAIL (root-only: it holds the API token)"

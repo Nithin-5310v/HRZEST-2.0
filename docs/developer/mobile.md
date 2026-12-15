@@ -33,6 +33,11 @@ project owner `knithin47`. It talks only to the server's JSON API.
 
 - axios with a 10-second timeout.
 - **Token:** read from secure storage and sent as `Authorization: Bearer <token>`.
+- **Device id:** the server hands out a signed device id in the `X-HZ-Device`
+  response header; `api/client.js` keeps it in secure storage
+  (`hrz_device_token`, kept across sign-out) and sends it back on every call, so
+  a ban can hit one phone instead of everyone on the same office Wi-Fi
+  (the server's `utils/device_id.py`).
 - **Company:** after sign-in the server answers which company (`company_slug`),
   and every later call is prefixed `/<company>/...` (`withCompany()`). A few
   calls must not be prefixed, because they work across companies:

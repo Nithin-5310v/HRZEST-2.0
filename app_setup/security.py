@@ -12,7 +12,7 @@ import utils.waf as waf
 from database import get_db_connection
 from extensions import app, app_log, log_security_event
 from flask import abort, current_app, flash, jsonify, redirect, request, session, url_for
-from utils import firewall_events, session_cutoff
+from utils import device_id, firewall_events, session_cutoff
 from utils.client_ip import is_protected_ip, warn_if_client_ip_collapsed
 from utils.helpers import get_company_settings, tpath as _tpath
 from app_setup.config import _SESSION_MAX_AGE
@@ -52,61 +52,98 @@ def _enforce_ip_ban():
     source is refused, and the only one that sees company-level bans. Static
     assets stay reachable -- banning is about stopping active app usage
     (login attempts, API calls), not making the banned party's browser look
-    broken in a way that itself signals "you got blocked, try harder.\""""
+    broken in a way that itself signals "you got blocked, try harder.\"
+
+    Devices (utils/device_id.py): a banned device is refused whatever its
+    address, and an address ban does not refuse a device that has signed in
+    from that address before (device_id.signed_in_here), so one attacker's
+    ban leaves the rest of an office behind the same address working.
+    Devices that have not signed in there, and clients without a device
+    token (scripts), are refused by an address ban as before."""
     if request.path.startswith("/static/") or request.path == "/healthz":
         return
     ip = request.remote_addr
-    if not ip:
-        return
-    if is_protected_ip(ip):
+    dev = device_id.current()
+    check_ip = bool(ip) and not is_protected_ip(ip)
+    if ip and not check_ip and not request.path.startswith("/webhooks/"):
         # A non-routable/shared source address (container gateway, LAN,
         # allow-listed probe) can't identify one client, so a ban row for
         # it -- including one written before this guard existed -- would
-        # lock out every visitor behind it. See utils/client_ip.py.
+        # lock out every visitor behind it. See utils/client_ip.py. Device
+        # bans still apply: they don't depend on the address.
         # Server-to-server channels (the honeypot, the firewall agent) post
         # from loopback or a container address by design: not a sign that
         # visitors' addresses are being hidden, so not worth that warning.
-        if not request.path.startswith("/webhooks/"):
-            warn_if_client_ip_collapsed(ip)
+        warn_if_client_ip_collapsed(ip)
+    if dev is None and not check_ip:
         return
+    device_row = row = None
+    seen_here = False
     db = get_db_connection()
     cursor = db.cursor()
     try:
-        # banned_ips exists once per tenant schema AND in public, and the
-        # search_path puts the tenant's copy first -- so a plain
-        # `FROM banned_ips` only ever sees that tenant's own bans. Automated
-        # bans (utils/waf.ban_ip) are written to public.banned_ips so an
-        # attacker can't hop to another tenant's URL to shake them off;
-        # check both. With no tenant active the two names are one table.
-        # Range bans (public.banned_cidrs, typed CIDR) are platform-wide.
-        try:
-            cursor.execute(
-                "SELECT 'ip_ban', reason FROM banned_ips "
-                "WHERE ip=%s AND (expires_at IS NULL OR expires_at > NOW()) "
-                "UNION ALL "
-                "SELECT 'ip_ban', reason FROM public.banned_ips "
-                "WHERE ip=%s AND (expires_at IS NULL OR expires_at > NOW()) "
-                "UNION ALL "
-                "SELECT 'cidr_ban', reason FROM public.banned_cidrs "
-                "WHERE cidr >>= %s::inet AND (expires_at IS NULL OR expires_at > NOW()) "
-                "LIMIT 1",
-                (ip, ip, ip),
-            )
-        except Exception:
-            # SQLite dev fallback (no schemas, no inet), or a database that
-            # predates public.banned_cidrs. The connection is autocommit, so
-            # the failed statement leaves nothing half-done behind it.
-            cursor.execute(
-                "SELECT 'ip_ban', reason FROM banned_ips WHERE ip=%s AND (expires_at IS NULL OR expires_at > NOW())",
-                (ip,),
-            )
-        row = cursor.fetchone()
+        if dev is not None:
+            try:
+                cursor.execute("SELECT reason FROM public.banned_devices "
+                               "WHERE device_id=%s AND (expires_at IS NULL OR expires_at > NOW())", (dev.id,))
+                device_row = cursor.fetchone()
+            except Exception:
+                pass            # SQLite dev fallback, or a database that predates the table (autocommit)
+        if device_row is None and check_ip:
+            row = _address_ban(cursor, ip)
+            if row and dev is not None and dev.known:
+                seen_here = device_id.signed_in_here(cursor, dev.id, ip)
     finally:
         cursor.close()
         db.close()
+    if device_row is not None:
+        _note_block("device_ban", detail=f"device {dev.short}: {(device_row[0] or '')[:180]}")
+        return jsonify({"ok": False, "msg": "Access denied: this device is blocked."}), 403
     if row:
+        if seen_here:
+            return              # signed in from here before: an address ban isn't about this device
         _note_block(row[0], detail=(row[1] or "")[:200])
         return jsonify({"ok": False, "msg": "Access denied."}), 403
+
+
+def _address_ban(cursor, ip):
+    """-> (kind, reason) of an active ban covering this address, or None."""
+    # banned_ips exists once per tenant schema AND in public, and the
+    # search_path puts the tenant's copy first -- so a plain
+    # `FROM banned_ips` only ever sees that tenant's own bans. Automated
+    # bans (utils/waf.ban_ip) are written to public.banned_ips so an
+    # attacker can't hop to another tenant's URL to shake them off;
+    # check both. With no tenant active the two names are one table.
+    # Range bans (public.banned_cidrs, typed CIDR) are platform-wide.
+    try:
+        cursor.execute(
+            "SELECT 'ip_ban', reason FROM banned_ips "
+            "WHERE ip=%s AND (expires_at IS NULL OR expires_at > NOW()) "
+            "UNION ALL "
+            "SELECT 'ip_ban', reason FROM public.banned_ips "
+            "WHERE ip=%s AND (expires_at IS NULL OR expires_at > NOW()) "
+            "UNION ALL "
+            "SELECT 'cidr_ban', reason FROM public.banned_cidrs "
+            "WHERE cidr >>= %s::inet AND (expires_at IS NULL OR expires_at > NOW()) "
+            "LIMIT 1",
+            (ip, ip, ip),
+        )
+    except Exception:
+        # SQLite dev fallback (no schemas, no inet), or a database that
+        # predates public.banned_cidrs. The connection is autocommit, so
+        # the failed statement leaves nothing half-done behind it.
+        cursor.execute(
+            "SELECT 'ip_ban', reason FROM banned_ips WHERE ip=%s AND (expires_at IS NULL OR expires_at > NOW())",
+            (ip,),
+        )
+    return cursor.fetchone()
+
+
+@app.after_request
+def _hand_out_device_token(response):
+    """Give each browser / app install its signed device id, and mark it
+    signed in once a request on it is authenticated (utils/device_id.py)."""
+    return device_id.apply(response)
 
 
 # Credential-check endpoints are deliberately exempt from the blanket WAF
@@ -170,7 +207,7 @@ def _waf_inspect_request():
             level="ERROR", field=field, matched=matched[:100],
         )
         _note_block(event_type, detail=f"{field}: {matched[:100]}")
-        waf.record_breach_and_maybe_ban(ip, f"Repeated WAF blocks ({event_type})")
+        waf.record_breach_and_maybe_ban(ip, f"Repeated WAF blocks ({event_type})", device=device_id.current())
         return jsonify({"ok": False, "msg": "Request blocked by security policy."}), 403
 
 

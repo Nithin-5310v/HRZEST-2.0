@@ -179,7 +179,19 @@ Every request passes these before it reaches a route (order and details in
 [architecture.md](architecture.md#request-pipeline)):
 
 - **IP bans:** `banned_ips` table. Repeated firewall or rate-limit breaches give
-  a 15-minute ban; the honeypot gives 7 days.
+  a 15-minute ban; the honeypot gives 7 days. An IP ban does not refuse a device
+  that has signed in from that address before (below).
+- **Device bans:** `utils/device_id.py` gives every browser (`hz_dev` cookie) and
+  app install (`X-HZ-Device` header) a signed device id, marked *signed in* once
+  a request on it is authenticated. A signed-in device has its own rate-limit
+  bucket and strike counter, except on sign-in, password and MFA paths
+  (`device_id.is_credential_path`; a new route of that kind needs a matching
+  word in its path, or it gets per-device limits); 5 strikes in 10 minutes ban that device
+  (`public.banned_devices`) and, for devices that have not signed in, its
+  address. So one attacker on an office's shared IP is blocked without the rest
+  of the office. Where signed-in devices were seen is in
+  `public.device_sightings` (90 days). See
+  [FIREWALL.md](../FIREWALL.md#shared-addresses-banning-a-device-not-an-office).
 - **Firewall (WAF):** `utils/waf.py` checks query strings, form fields, JSON
   bodies and path segments for SQL-injection, XSS and path-traversal shapes,
   and answers 403 "Request blocked by security policy". Server-generated values

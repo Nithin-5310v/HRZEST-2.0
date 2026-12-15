@@ -605,6 +605,22 @@ def api_unban():
     return _ok(message=msg) if ok else _err(msg)
 
 
+@soc_bp.route("/socperson/api/bans/device", methods=["POST"])
+@soc_required("analyst")
+def api_ban_device():
+    d = _body()
+    ok, msg = soc_actions.ban_device(d.get("device"), d.get("reason"), d.get("minutes"), _actor(), _ip())
+    return _ok(message=msg) if ok else _err(msg)
+
+
+@soc_bp.route("/socperson/api/bans/device/remove", methods=["POST"])
+@soc_required("analyst")
+def api_unban_device():
+    d = _body()
+    ok, msg = soc_actions.unban_device(d.get("device"), _actor(), _ip())
+    return _ok(message=msg) if ok else _err(msg)
+
+
 @soc_bp.route("/socperson/api/bans/bulk", methods=["POST"])
 @soc_required("analyst")
 def api_ban_bulk():

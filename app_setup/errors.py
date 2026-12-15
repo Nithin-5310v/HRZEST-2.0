@@ -97,7 +97,14 @@ def rate_limit_exceeded(e):
     # analyst's address in Ban review -- or, with SOC_AUTO_BAN, banned it and shut
     # them out of the console. Same exemption as the WAF's (app_setup/security.py).
     if not (request.path.startswith("/socperson/api/") and session.get("soc_uid")):
-        waf.record_breach_and_maybe_ban(request.remote_addr, "Repeated rate-limit breaches")
+        # The strike follows the bucket that overflowed: a device's own bucket
+        # counts against that device; a shared address bucket (sign-in pages,
+        # devices that never signed in) against the address, so a colleague
+        # throttled by an attacker's flood of the office's sign-in limit
+        # doesn't get their own device banned for it.
+        from utils import device_id
+        waf.record_breach_and_maybe_ban(request.remote_addr, "Repeated rate-limit breaches",
+                                        device=device_id.rate_limit_device())
     log_security_event("ratelimit.exceeded", f"Rate limit exceeded: {getattr(e, 'description', '')}",
                        level="WARNING")
     from utils.firewall_events import record_app_block
