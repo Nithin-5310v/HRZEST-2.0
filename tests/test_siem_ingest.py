@@ -207,8 +207,11 @@ def test_csv_export_is_analyst_only(db_engine, soc):
 
 
 # ── correlation rules (utils/siem_correlations.py) ───────────────────
-def _run_siem_rules(emit_box):
-    """Evaluate the SIEM rules on the test database; findings into emit_box."""
+def _run_siem_rules(emit_box, record=False):
+    """Evaluate the SIEM rules on the test database; findings into emit_box.
+    record=True also hands each finding to the real log_security_event, as
+    the detection scheduler does (utils/detections.evaluate's default emit),
+    so it lands in public.security_events."""
     import json as _json
     from database import get_db_connection
     from utils.siem_correlations import run_siem_rules
@@ -216,6 +219,9 @@ def _run_siem_rules(emit_box):
 
     def emit(event_type, message, **extra):
         emit_box.append({"event_type": event_type, "message": message, **extra})
+        if record:
+            from extensions import log_security_event
+            log_security_event(event_type, message, **extra)
 
     db = get_db_connection()
     cur = db.cursor()
@@ -286,7 +292,7 @@ def test_siem_rules_open_cases_like_platform_rules(client, db_engine):
     db_engine.commit()
     cur.close()
     box: list = []
-    findings = _run_siem_rules(box)
+    findings = _run_siem_rules(box, record=True)
     assert "siem_bruteforce" in [f["rule"] for f in findings], findings
     assert any(e["event_type"] == "detection.siem_bruteforce" for e in box)
     # the emit went through the real logger; drain the queue, then the row is
