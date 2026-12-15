@@ -147,9 +147,13 @@ def _sign_in_name(cursor, identifier, password):
     records still count against a real account. An employee ID or username
     still works as typed (a quiet fallback, e.g. for an employee with no
     email on file), and so does an email no account has on file, since a
-    sign-up admin's username is their email."""
+    sign-up admin's username is their email. An employee ID is matched
+    ignoring case (_stored_employee_id)."""
     if "@" not in identifier:
-        return identifier
+        cursor.execute("SELECT 1 FROM admin_users WHERE username=%s", (identifier,))
+        if cursor.fetchone():
+            return identifier
+        return _stored_employee_id(cursor, identifier) or identifier
     names = _email_sign_in_names(cursor, identifier)
     for name in names:
         if _accounts_matching_name(cursor, name, password)[1]:
@@ -174,9 +178,31 @@ def _accounts_matching_name(cursor, identifier, password):
     names = [identifier] + ([identifier.lower()] if identifier != identifier.lower() else [])
     cursor.execute("SELECT password FROM admin_users WHERE username = ANY(%s)", (names,))
     hashes = [r[0] for r in cursor.fetchall()]
-    cursor.execute("SELECT password FROM employees WHERE employee_id=%s", (identifier.upper(),))
-    hashes += [r[0] for r in cursor.fetchall()]
+    emp_id = _stored_employee_id(cursor, identifier)
+    if emp_id:
+        cursor.execute("SELECT password FROM employees WHERE employee_id=%s", (emp_id,))
+        hashes += [r[0] for r in cursor.fetchall()]
     return bool(hashes), any(h and check_password_hash(h, password) for h in hashes)
+
+
+def _stored_employee_id(cursor, typed):
+    """The employee ID as it is stored for one typed at sign-in, or None.
+
+    IDs are saved exactly as the admin typed them (EMP001, Emp001, mz-01)
+    and people type them in any case. The exact ID wins; otherwise the one
+    ID that matches ignoring case. Two IDs that differ only in case (rare)
+    then need the exact spelling. The landing page's company search used to
+    look only for the UPPERCASE form, so an ID with a lowercase letter could
+    only sign in on its company's own /<company>/login."""
+    typed = (typed or "").strip()
+    if not typed:
+        return None
+    cursor.execute("SELECT employee_id FROM employees WHERE employee_id=%s", (typed,))
+    if cursor.fetchone():
+        return typed
+    cursor.execute("SELECT employee_id FROM employees WHERE UPPER(employee_id)=UPPER(%s) LIMIT 2", (typed,))
+    rows = cursor.fetchall()
+    return rows[0][0] if len(rows) == 1 else None
 
 
 def _company_for_credentials(identifier, password):
@@ -353,7 +379,7 @@ def _start_login_mfa(co, login_template, kind, identifier, email, role_label):
             level="ERROR", identifier=identifier,
         )
         _record_login_failure(identifier)
-        return render_template(login_template, co=co, error="Invalid credentials. Check your email and password.")
+        return render_template(login_template, co=co, error="Invalid credentials. Check your email or employee ID and password.")
 
     # Only the opaque challenge id goes into the (client-readable) session
     # cookie -- the code itself is kept server-side as an HMAC.
@@ -725,7 +751,7 @@ def admin_login():
                 )
                 return render_template(
                     "admin_login.html", co=co,
-                    error="Invalid credentials. Check your email and password.",
+                    error="Invalid credentials. Check your email or employee ID and password.",
                     show_captcha=will_need_captcha, turnstile_site_key=_TURNSTILE_SITE_KEY,
                 )
             _clear_login_failures(identifier)
@@ -771,7 +797,7 @@ def admin_login():
             stored_pwd = emp_row[3]
             if not stored_pwd or not check_password_hash(stored_pwd, password):
                 _record_login_failure(identifier)
-                return render_template("admin_login.html", co=co, error="Invalid credentials. Check your email and password.",
+                return render_template("admin_login.html", co=co, error="Invalid credentials. Check your email or employee ID and password.",
                                        show_captcha=will_need_captcha, turnstile_site_key=_TURNSTILE_SITE_KEY)
             _clear_login_failures(identifier)
             # Past the last working day of an accepted resignation: the right
@@ -795,7 +821,7 @@ def admin_login():
             # whether the account exists.
             dummy_password_check(password)
         _record_login_failure(identifier)
-        return render_template("admin_login.html", error="Invalid credentials. Check your email and password.",
+        return render_template("admin_login.html", error="Invalid credentials. Check your email or employee ID and password.",
                                show_captcha=will_need_captcha, turnstile_site_key=_TURNSTILE_SITE_KEY)
     return render_template("admin_login.html", co=co)
 
