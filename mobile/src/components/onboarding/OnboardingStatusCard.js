@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -7,6 +7,7 @@ import {
 
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
+import { useTheme } from "../../store/ThemeContext";
 
 export default function OnboardingStatusCard({
   employeeName,
@@ -16,16 +17,18 @@ export default function OnboardingStatusCard({
   department = "—",
   joinedDate = "—",
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const statusColor =
     status === "Completed"
-      ? "#22C55E"
+      ? colors.success
       : status === "In Progress"
-      ? "#F59E0B"
-      : "#EF4444";
+      ? colors.warning
+      : colors.danger;
 
   return (
     <LinearGradient
-      colors={["#2563EB", "#2955C8"]}
+      colors={colors.brandGradient}
       start={{ x: 0, y: 0 }}
       end={{ x: 1, y: 1 }}
       style={styles.container}
@@ -35,7 +38,7 @@ export default function OnboardingStatusCard({
           <Ionicons
             name="person"
             size={44}
-            color="#2563EB"
+            color={colors.primaryText}
           />
         </View>
 
@@ -63,7 +66,7 @@ export default function OnboardingStatusCard({
                   : "time"
               }
               size={14}
-              color="#FFF"
+              color={colors.onPrimary}
             />
 
             <Text style={styles.statusText}>
@@ -90,7 +93,7 @@ export default function OnboardingStatusCard({
           <Ionicons
             name="business-outline"
             size={18}
-            color="#BFD6FF"
+            color={colors.onBrandMuted}
           />
 
           <Text style={styles.itemTitle}>
@@ -106,7 +109,7 @@ export default function OnboardingStatusCard({
           <Ionicons
             name="calendar-outline"
             size={18}
-            color="#BFD6FF"
+            color={colors.onBrandMuted}
           />
 
           <Text style={styles.itemTitle}>
@@ -122,13 +125,13 @@ export default function OnboardingStatusCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     borderRadius: 28,
     padding: 22,
     marginBottom: 24,
     elevation: 6,
-    shadowColor: "#2563EB",
+    shadowColor: colors.primary,
     shadowOpacity: 0.25,
     shadowRadius: 18,
     shadowOffset: {
@@ -146,7 +149,7 @@ const styles = StyleSheet.create({
     width: 72,
     height: 72,
     borderRadius: 36,
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
     justifyContent: "center",
     alignItems: "center",
   },
@@ -157,13 +160,13 @@ const styles = StyleSheet.create({
   },
 
   name: {
-    color: "#FFFFFF",
+    color: colors.onBrand,
     fontSize: 22,
     fontWeight: "800",
   },
 
   id: {
-    color: "rgba(255,255,255,0.8)",
+    color: colors.onBrandMuted,
     marginTop: 4,
     fontSize: 14,
     fontWeight: "600",
@@ -180,7 +183,7 @@ const styles = StyleSheet.create({
   },
 
   statusText: {
-    color: "#FFF",
+    color: colors.onPrimary,
     marginLeft: 6,
     fontWeight: "700",
     fontSize: 12,
@@ -199,13 +202,13 @@ const styles = StyleSheet.create({
   },
 
   progressValue: {
-    color: "#FFF",
+    color: colors.onBrand,
     fontSize: 22,
     fontWeight: "800",
   },
 
   progressLabel: {
-    color: "#E4E7EC",
+    color: colors.onBrandMuted,
     fontSize: 11,
     marginTop: 2,
   },
@@ -227,13 +230,13 @@ const styles = StyleSheet.create({
   },
 
   itemTitle: {
-    color: "#BFD6FF",
+    color: colors.onBrandMuted,
     fontSize: 12,
     marginTop: 6,
   },
 
   itemValue: {
-    color: "#FFF",
+    color: colors.onBrand,
     fontSize: 13,
     fontWeight: "700",
     marginTop: 4,

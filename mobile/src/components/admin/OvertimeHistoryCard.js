@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 
 import {
   View,
@@ -9,13 +9,15 @@ import {
 
 import { Ionicons } from "@expo/vector-icons";
 
-import COMPOFF_THEME from "../../constants/compOffTheme";
+import { useTheme } from "../../store/ThemeContext";
 import CompOffStatusChip from "./CompOffStatusChip";
 
 export default function OvertimeHistoryCard({
   item,
   onPress,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <TouchableOpacity accessibilityRole="button"
       activeOpacity={0.9}
@@ -33,7 +35,7 @@ export default function OvertimeHistoryCard({
             <Ionicons
               name="person"
               size={22}
-              color={COMPOFF_THEME.colors.primary}
+              color={colors.primaryText}
             />
 
           </View>
@@ -67,7 +69,7 @@ export default function OvertimeHistoryCard({
           <Ionicons
             name="calendar-outline"
             size={18}
-            color={COMPOFF_THEME.colors.textMuted}
+            color={colors.textLight}
           />
 
           <Text style={styles.infoText}>
@@ -81,7 +83,7 @@ export default function OvertimeHistoryCard({
           <Ionicons
             name="time-outline"
             size={18}
-            color={COMPOFF_THEME.colors.textMuted}
+            color={colors.textLight}
           />
 
           <Text style={styles.infoText}>
@@ -133,7 +135,7 @@ export default function OvertimeHistoryCard({
               styles.statValue,
               {
                 color:
-                  COMPOFF_THEME.colors.success,
+                  colors.successText,
               },
             ]}
           >
@@ -152,10 +154,10 @@ export default function OvertimeHistoryCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
 
   card: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 24,
 
@@ -166,9 +168,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
 
     borderColor:
-      COMPOFF_THEME.colors.border,
-
-    ...COMPOFF_THEME.shadow,
+      colors.border,
   },
 
   header: {
@@ -195,7 +195,7 @@ const styles = StyleSheet.create({
     borderRadius: 18,
 
     backgroundColor:
-      COMPOFF_THEME.colors.primaryLight,
+      colors.primaryLight,
 
     justifyContent: "center",
 
@@ -214,7 +214,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
 
     color:
-      COMPOFF_THEME.colors.textPrimary,
+      colors.text,
   },
 
   department: {
@@ -223,7 +223,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
 
     color:
-      COMPOFF_THEME.colors.textMuted,
+      colors.textSecondary,
   },
 
   infoContainer: {
@@ -244,13 +244,13 @@ const styles = StyleSheet.create({
     fontSize: 13,
 
     color:
-      COMPOFF_THEME.colors.textSecondary,
+      colors.textSecondary,
   },
 
   reasonCard: {
     marginTop: 8,
 
-    backgroundColor: "#F4F6F9",
+    backgroundColor: colors.surfaceAlt,
 
     borderRadius: 16,
 
@@ -263,7 +263,7 @@ const styles = StyleSheet.create({
     fontWeight: "700",
 
     color:
-      COMPOFF_THEME.colors.textMuted,
+      colors.textSecondary,
   },
 
   reason: {
@@ -274,7 +274,7 @@ const styles = StyleSheet.create({
     lineHeight: 22,
 
     color:
-      COMPOFF_THEME.colors.textPrimary,
+      colors.text,
   },
 
   footer: {
@@ -291,7 +291,7 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
 
     borderTopColor:
-      COMPOFF_THEME.colors.divider,
+      colors.divider,
   },
 
   stat: {
@@ -306,7 +306,7 @@ const styles = StyleSheet.create({
     height: 42,
 
     backgroundColor:
-      COMPOFF_THEME.colors.divider,
+      colors.divider,
   },
 
   statValue: {
@@ -315,7 +315,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
 
     color:
-      COMPOFF_THEME.colors.primary,
+      colors.primaryText,
     letterSpacing: -0.3,
   },
 
@@ -327,7 +327,7 @@ const styles = StyleSheet.create({
     fontWeight: "600",
 
     color:
-      COMPOFF_THEME.colors.textMuted,
+      colors.textSecondary,
   },
 
 });

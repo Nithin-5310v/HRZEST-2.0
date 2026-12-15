@@ -2,6 +2,7 @@ import React from "react";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { materialTabOptions, MaterialTabIcon, TabRoots } from "./materialTabs";
+import { useTheme } from "../store/ThemeContext";
 
 import ManagerDashboard from "../screens/manager/ManagerDashboard";
 // Reused directly from the admin screen set -- same data/API
@@ -29,6 +30,7 @@ const TAB_ICONS = {
 
 export default function ManagerBottomNavigator() {
   const insets = useSafeAreaInsets();
+  const { colors } = useTheme();
   const bottomInset = Math.max(insets.bottom, 16);
 
   return (
@@ -36,7 +38,7 @@ export default function ManagerBottomNavigator() {
       <Tab.Navigator
         backBehavior="history"
         screenOptions={({ route }) => ({
-          ...materialTabOptions(bottomInset),
+          ...materialTabOptions(bottomInset, colors),
           tabBarIcon: ({ focused, color }) => (
             <MaterialTabIcon name={TAB_ICONS[route.name] || "ellipse"} focused={focused} color={color} />
           ),

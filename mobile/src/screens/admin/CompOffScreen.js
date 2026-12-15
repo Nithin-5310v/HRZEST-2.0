@@ -27,7 +27,7 @@ import CompOffFilterSheet from "../../components/admin/CompOffFilterSheet";
 import CompOffBottomSheet from "../../components/admin/CompOffBottomSheet";
 import CompOffEmptyState from "../../components/admin/CompOffEmptyState";
 
-import COMPOFF_THEME from "../../constants/compOffTheme";
+import { useTheme } from "../../store/ThemeContext";
 import { fetchOvertime, fetchCompOff, overtimeAction } from "../../api/client";
 
 const MONTH_NAMES = [
@@ -50,6 +50,7 @@ const compOffPolicies = [
 export default function CompOffScreen({
   navigation,
 }) {
+  const { colors } = useTheme();
   const now = new Date();
   const [selectedMonth, setSelectedMonth] = useState(MONTH_NAMES[now.getMonth()]);
   const [selectedYear, setSelectedYear] = useState(String(now.getFullYear()));
@@ -181,7 +182,7 @@ export default function CompOffScreen({
 
   return (
 
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
 
       <AdminHeader
         title="OT & Comp-off"
@@ -414,8 +415,6 @@ const styles = StyleSheet.create({
 
     flex: 1,
 
-    backgroundColor:
-      COMPOFF_THEME.colors.background,
   },
 
   content: {

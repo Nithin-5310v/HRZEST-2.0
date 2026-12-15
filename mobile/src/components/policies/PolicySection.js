@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -7,12 +7,15 @@ import {
 
 import { Ionicons } from "@expo/vector-icons";
 import PolicyBullet from "./PolicyBullet";
+import { useTheme } from "../../store/ThemeContext";
 
 export default function PolicySection({
   title,
   bullets = [],
   icon = "document-text-outline",
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.container}>
       {/* Section Header */}
@@ -22,7 +25,7 @@ export default function PolicySection({
           <Ionicons
             name={icon}
             size={20}
-            color="#2563EB"
+            color={colors.primaryText}
           />
         </View>
 
@@ -61,9 +64,9 @@ export default function PolicySection({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 22,
 
@@ -72,9 +75,9 @@ const styles = StyleSheet.create({
     marginBottom: 22,
 
     borderWidth: 1,
-    borderColor: "#E6E9EF",
+    borderColor: colors.border,
 
-    shadowColor: "#101828",
+    shadowColor: colors.shadow,
     shadowOpacity: 0.05,
     shadowRadius: 10,
     shadowOffset: {
@@ -99,7 +102,7 @@ const styles = StyleSheet.create({
 
     borderRadius: 14,
 
-    backgroundColor: "#EEF4FF",
+    backgroundColor: colors.primaryLight,
 
     justifyContent: "center",
     alignItems: "center",
@@ -114,7 +117,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#101828",
+    color: colors.text,
 
     letterSpacing: -0.3,
   },
@@ -122,7 +125,7 @@ const styles = StyleSheet.create({
   divider: {
     height: 1,
 
-    backgroundColor: "#EEF1F5",
+    backgroundColor: colors.divider,
 
     marginBottom: 18,
   },

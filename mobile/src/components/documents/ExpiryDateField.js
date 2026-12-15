@@ -25,7 +25,7 @@ export default function ExpiryDateField({ value, onChange, colors }) {
           onPress={() => setOpen(true)}
           style={{
             flex: 1, flexDirection: "row", alignItems: "center", gap: 8,
-            backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border,
+            backgroundColor: colors.inputBg || colors.background, borderWidth: 1, borderColor: colors.borderStrong || colors.border,
             borderRadius: 10, padding: 10,
           }}
         >

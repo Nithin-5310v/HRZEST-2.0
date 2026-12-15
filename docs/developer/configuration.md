@@ -62,7 +62,7 @@ Either SMTP or Microsoft Graph. **Production uses Microsoft Graph.**
 | `EMAIL_CONSOLE` | Print emails to the console instead of sending (development) |
 | `SUPPORT_EMAIL` | Inbox the website's forms send enquiries to (default `noreply@hrzest.com`); never shown on a page |
 | `CONTACT_EMAIL` | Address the public pages show (default `contact@hrzest.com`) |
-| `CONTACT_MAILTO` | Where those pages' "email us" links actually send mail (default `noreply@hrzest.com`); the shown address stays `CONTACT_EMAIL` |
+| `CONTACT_MAILTO` | Where those pages' "email us" links actually send mail (default `noreply@hrzest.com`); the shown address stays `CONTACT_EMAIL`. Also the `Contact:` of `/.well-known/security.txt` |
 
 A company can also save its own SMTP settings in the app (Settings → Email),
 which override `.env` for that company.
@@ -106,7 +106,8 @@ The office location for the GPS fence is set per company in Settings, not in `.e
 
 | Variable | Purpose |
 | --- | --- |
-| `WAF_BREACH_WINDOW_SECONDS`, `WAF_BREACH_THRESHOLD`, `WAF_BAN_MINUTES`, `WAF_NEVER_BAN_CIDRS`, `WAF_BLOCK_SCANNER_UA` | Firewall auto-ban: 5 breaches in 10 minutes → 15-minute ban |
+| `WAF_BREACH_WINDOW_SECONDS`, `WAF_BREACH_THRESHOLD`, `WAF_BAN_MINUTES`, `WAF_NEVER_BAN_CIDRS`, `WAF_BLOCK_SCANNER_UA` | Firewall auto-ban: 5 breaches in 10 minutes → 15-minute ban (of the device, when it has signed in) |
+| `SHARED_IP_MIN_ACCOUNTS`, `SHARED_IP_DAYS` | An address used by at least 2 signed-in accounts in 30 days is an office: its bans stay in the app, never at the host firewall, Cloudflare or fail2ban ([FIREWALL.md](../FIREWALL.md#shared-addresses-banning-a-device-not-an-office)) |
 | `HONEYPOT_REPORT_SECRET`, `HONEYPOT_BAN_MINUTES`, `HONEYPOT_TCP_BAN_MINUTES` | Decoy routes (7-day ban by default) |
 | `SOC_LOGIN_EMAILS`, `SOC_ALLOWED_CIDRS`, `SOC_IDLE_MINUTES`, `SOC_SESSION_HOURS`, `SOC_AUTO_BAN`, `SOC_DIGEST`, `SOC_DIGEST_HOUR` | SOC console access and behaviour ([docs/SOC.md](../SOC.md)) |
 | `DETECTIONS_INTERVAL_MINUTES`, `AUDIT_ANCHOR_INTERVAL_MINUTES`, `DETECT_*` | Detection job tuning |

@@ -35,7 +35,8 @@ the Terraform is ready but has not been applied (see [The AWS edge](#1-the-aws-e
    review**), or, with `SOC_AUTO_BAN=true`, a detection.
 2. It is written to `public.banned_ips` (one address) or `public.banned_cidrs` (a range, at most a
    /16 or IPv6 /32, never covering a private or never-ban range or the analyst's own address).
-3. **The app** refuses that source on its next request (`_enforce_ip_ban`).
+3. **The app** refuses that source on its next request (`_enforce_ip_ban`), except devices that have
+   signed in from it before (see [Shared addresses](#shared-addresses-banning-a-device-not-an-office)).
 4. **The firewall agent** fetches the list every 15 s (`GET /webhooks/firewall/blocklist`, signed) and
    - drops the source at **the host firewall** (nftables sets `inet hrzest_fw block4/block6`), and
    - at the edge, so it is refused before it reaches the server: with Cloudflare in front, as a
@@ -52,6 +53,57 @@ Detections in the other direction: fail2ban bans (layer 3) are reported to the c
 **Ban review** as source *fail2ban (host)*, where an analyst can make a short host-level ban
 platform-wide, or trust the address. Nothing becomes a platform-wide ban without a person, unless
 `SOC_AUTO_BAN=true`.
+
+## Shared addresses: banning a device, not an office
+
+Everyone in an office reaches HRZEST from one public address: the router translates every PC and
+phone behind it to the same IP. Banning that IP for one person's attack locks out the whole office.
+A website can never see a device's hardware (MAC) address or its local Wi-Fi address
+(192.168.x.x): routers drop both before a request leaves the building, and browsers and phones hide
+them on purpose. So the app gives every device its own id (`utils/device_id.py`):
+
+* **The device id.** On its first request a browser gets the cookie `hz_dev` and the mobile app gets
+  the `X-HZ-Device` header (it stores it and sends it back). The value is signed with the app's
+  `SECRET_KEY`, so it can't be forged, and it is hex and dots only, so it never looks like an
+  attack to the WAF or ModSecurity.
+* **Signed in.** Anyone can get a fresh id by clearing cookies, so an id alone proves nothing. Once
+  a request on that device is authenticated (a website session or a mobile API token) the id is
+  re-issued marked *signed in*. Each such device, the address it used, the account and the browser
+  go into `public.device_sightings` (kept 90 days).
+* **An IP ban no longer refuses devices that signed in from that address.** A device passes an
+  address ban only if it has signed in from that very address before (under a range ban: from an
+  address inside the range), per `public.device_sightings`. Devices that have not signed in there,
+  including a signed-in id carried off to another address, and clients with no id at all (scripts),
+  are refused as before. So the people who work from an office keep working while an address ban
+  stops a scanner or a script. A device that has never signed in at the office (a new laptop) has
+  to wait out the ban like any visitor.
+* **A signed-in device that attacks is banned on its own.** Strikes (WAF blocks, rate-limit
+  breaches) from a signed-in device count against that device, and its rate limits are its own
+  bucket. Sign-in, sign-up, password and MFA pages are the exception: there every device keeps
+  sharing its address's limits, as before, because each new sign-in mints a new signed-in id (a
+  bucket per id would multiply password guesses), and a 429 there counts against the address, so a
+  colleague throttled by someone else's flood of the sign-in form is never banned for it. Five
+  strikes in 10 minutes ban **that device** for 15 minutes (`public.banned_devices`),
+  wherever it goes, plus the address for the same 15 minutes *for devices that have not signed in*
+  (banned by `system:device`), so clearing cookies doesn't shake the ban off. Unknown devices are
+  still counted by address and go to Ban review, as before.
+* **Offices stay off the edge.** The host firewall and Cloudflare see addresses only, where a ban
+  would drop everyone in the office. An address that at least `SHARED_IP_MIN_ACCOUNTS` (2) different
+  signed-in accounts used in the last `SHARED_IP_DAYS` (30) days is never put in the agent's
+  blocklist, and neither is a `system:device` address ban; the app keeps enforcing both. The
+  blocklist's `shared` list carries those addresses, and the agent writes them (with the trusted
+  ones) to `/run/hrzest-fw/shared.txt`, which the fail2ban jails' `ignorecommand`
+  (`/usr/local/sbin/hrzest-shared-ip`) reads, so fail2ban doesn't ban an office either.
+  ModSecurity still refuses every attack request on its own.
+
+The SOC console shows both sides: **Response → IP bans** lists blocked devices with the network
+address each was last seen at, and **Lookup** on an address lists the signed-in devices seen there,
+each with a *Block device* button. Security events carry the device id (`device`,
+`device_signed_in`) next to the address.
+
+Limits: a device that never signs in can't be told apart from others at its address (that is what
+"signed in" protects against: ids anyone can mint), and nginx's own per-IP rate limits (`hzwaf_*`)
+still count an office as one client; they only slow a flood, they don't ban.
 
 ## The SOC console's Firewall view
 
@@ -184,7 +236,8 @@ does, and rolls back if it fails).
 fail2ban jails: `hrzest-modsec` (5 ModSecurity refusals in 10 min → 1 h, growing for repeat
 offenders), `hrzest-nginx-limit` (120 rate-limit refusals in 10 min → 15 min), `hrzest-nginx-auth`
 (30 failed API sign-ins in 10 min → 1 h). Thresholds are high because customers share office and
-mobile-network addresses. Behind the AWS edge a host-level ban does not stop web traffic (it arrives
+mobile-network addresses, and no jail bans an address listed in `/run/hrzest-fw/shared.txt`
+(offices several signed-in accounts share, and trusted addresses; written by the agent). Behind the AWS edge a host-level ban does not stop web traffic (it arrives
 from the load balancer), so there the Ban review step is what makes it effective.
 
 ### 4. The app
@@ -211,6 +264,8 @@ App (`.env`):
 | `FIREWALL_REPORTER_STALE_MINUTES` | 10 | When a silent reporter is shown as not reporting. |
 | `FIREWALL_FAIL2BAN_REVIEW_MINUTES` | 60 | Suggested ban length when a fail2ban ban is raised for review. |
 | `WAF_BLOCK_SCANNER_UA` | true | Refuse requests from tools that name themselves in User-Agent. |
+| `SHARED_IP_MIN_ACCOUNTS` | 2 | Different signed-in accounts that make an address "shared" (an office): kept off the host firewall, Cloudflare and fail2ban. |
+| `SHARED_IP_DAYS` | 30 | How far back a signed-in device's sighting counts for that. |
 
 Agent (`/etc/hrzest/firewall-agent.env`): see
 [firewall-agent.env.example](../scripts/firewall_agent/firewall-agent.env.example).

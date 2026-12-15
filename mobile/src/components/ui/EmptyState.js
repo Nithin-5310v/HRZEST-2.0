@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   View,
   Text,
@@ -7,6 +7,7 @@ import {
 
 import { Ionicons } from '@expo/vector-icons';
 import AppButton from './AppButton';
+import { useTheme } from '../../store/ThemeContext';
 
 export default function EmptyState({
 
@@ -22,6 +23,9 @@ export default function EmptyState({
 
 }) {
 
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+
   return (
 
     <View style={styles.container}>
@@ -31,7 +35,7 @@ export default function EmptyState({
         <Ionicons
           name={icon}
           size={54}
-          color="#2563EB"
+          color={colors.primaryText}
         />
 
       </View>
@@ -65,11 +69,11 @@ export default function EmptyState({
 
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
 
   container: {
 
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.card,
 
     borderRadius: 24,
 
@@ -83,7 +87,7 @@ const styles = StyleSheet.create({
 
     borderWidth: 1,
 
-    borderColor: '#E7EDF6',
+    borderColor: colors.border,
 
     shadowColor: '#000',
 
@@ -108,7 +112,7 @@ const styles = StyleSheet.create({
 
     borderRadius: 46,
 
-    backgroundColor: '#EEF4FF',
+    backgroundColor: colors.primaryLight,
 
     justifyContent: 'center',
 
@@ -124,7 +128,7 @@ const styles = StyleSheet.create({
 
     fontWeight: '700',
 
-    color: '#111827',
+    color: colors.text,
 
     textAlign: 'center',
 
@@ -136,7 +140,7 @@ const styles = StyleSheet.create({
 
     fontSize: 14,
 
-    color: '#475467',
+    color: colors.textSecondary,
 
     lineHeight: 22,
 

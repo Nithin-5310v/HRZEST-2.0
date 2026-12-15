@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -8,16 +8,20 @@ import {
 
 import { Ionicons } from "@expo/vector-icons";
 
+import { useTheme } from "../../store/ThemeContext";
+
 export default function EmptyTickets({
   onCreateTicket = () => {},
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.container}>
       <View style={styles.iconContainer}>
         <Ionicons
           name="ticket-outline"
           size={70}
-          color="#2563EB"
+          color={colors.primaryText}
         />
       </View>
 
@@ -39,7 +43,7 @@ export default function EmptyTickets({
         <Ionicons
           name="add-circle-outline"
           size={22}
-          color="#FFFFFF"
+          color={colors.onPrimary}
         />
 
         <Text style={styles.buttonText}>
@@ -50,9 +54,9 @@ export default function EmptyTickets({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 24,
 
@@ -62,7 +66,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
 
     borderWidth: 1,
-    borderColor: "#E6E9EF",
+    borderColor: colors.border,
 
     shadowColor: "#000",
     shadowOpacity: 0.05,
@@ -83,7 +87,7 @@ const styles = StyleSheet.create({
 
     borderRadius: 55,
 
-    backgroundColor: "#EEF4FF",
+    backgroundColor: colors.primaryLight,
 
     justifyContent: "center",
     alignItems: "center",
@@ -96,7 +100,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#101828",
+    color: colors.text,
 
     marginBottom: 10,
   },
@@ -106,7 +110,7 @@ const styles = StyleSheet.create({
 
     lineHeight: 24,
 
-    color: "#475467",
+    color: colors.textSecondary,
 
     textAlign: "center",
 
@@ -120,7 +124,7 @@ const styles = StyleSheet.create({
 
     justifyContent: "center",
 
-    backgroundColor: "#2563EB",
+    backgroundColor: colors.primary,
 
     borderRadius: 16,
 
@@ -141,7 +145,7 @@ const styles = StyleSheet.create({
   buttonText: {
     marginLeft: 10,
 
-    color: "#FFFFFF",
+    color: colors.onPrimary,
 
     fontSize: 16,
 

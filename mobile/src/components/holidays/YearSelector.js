@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -7,11 +7,15 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
+import { useTheme } from "../../store/ThemeContext";
+
 export default function YearSelector({
   year = 2026,
   onPrevious = () => {},
   onNext = () => {},
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.container}>
       <TouchableOpacity accessibilityRole="button"
@@ -22,7 +26,7 @@ export default function YearSelector({
         <Ionicons
           name="chevron-back"
           size={18}
-          color="#2563EB"
+          color={colors.primaryText}
         />
 
         <Text style={styles.buttonText}>
@@ -34,7 +38,7 @@ export default function YearSelector({
         <Ionicons
           name="calendar-outline"
           size={20}
-          color="#FFFFFF"
+          color={colors.onPrimary}
         />
 
         <Text style={styles.activeYearText}>
@@ -54,14 +58,14 @@ export default function YearSelector({
         <Ionicons
           name="chevron-forward"
           size={18}
-          color="#2563EB"
+          color={colors.primaryText}
         />
       </TouchableOpacity>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     marginTop: 22,
 
@@ -78,12 +82,12 @@ const styles = StyleSheet.create({
     width: "30%",
     height: 52,
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 16,
 
     borderWidth: 1,
-    borderColor: "#D9E4F2",
+    borderColor: colors.border,
 
     shadowColor: "#000",
     shadowOpacity: 0.04,
@@ -99,14 +103,14 @@ const styles = StyleSheet.create({
   buttonText: {
     fontSize: 16,
     fontWeight: "700",
-    color: "#2563EB",
+    color: colors.primaryText,
   },
 
   activeYear: {
     width: "32%",
     height: 58,
 
-    backgroundColor: "#2563EB",
+    backgroundColor: colors.primary,
 
     borderRadius: 18,
 
@@ -127,7 +131,7 @@ const styles = StyleSheet.create({
   activeYearText: {
     marginTop: 2,
 
-    color: "#FFFFFF",
+    color: colors.onPrimary,
 
     fontSize: 22,
 

@@ -102,6 +102,11 @@ class Config:
         self.nft = _env("HRZEST_FW_NFT", "/usr/sbin/nft")
         self.nft_file = _env("HRZEST_FW_NFT_FILE", "/etc/hrzest-fw/blocklist.nft")
         self.never_block = _env("HRZEST_FW_NEVER_BLOCK")
+        # Addresses fail2ban must not ban: ones several signed-in accounts share
+        # (an office) and ones an analyst trusted. Read by the jails'
+        # ignorecommand (scripts/host-hardening/fail2ban/hrzest-shared-ip).
+        # Set to an empty value to stop writing it.
+        self.shared_file = _env("HRZEST_FW_SHARED_FILE", "/run/hrzest-fw/shared.txt")
         # AWS edge (infra/terraform/edge outputs); each part is off while unset.
         self.aws_region = _env("HRZEST_FW_AWS_REGION")
         self.waf_scope = _env("HRZEST_FW_WAF_SCOPE", "REGIONAL")
@@ -549,6 +554,38 @@ def plan_blocks(blocklist, never_block, peers):
             continue
         (v4 if net.version == 4 else v6).append(str(net))
     return sorted(set(v4)), sorted(set(v6)), skipped
+
+
+def shared_lines(blocklist):
+    """-> sorted CIDRs fail2ban must not ban: the addresses signed-in accounts
+    share (an office, utils/device_id.py) and the ones an analyst trusted.
+    Anything that doesn't parse is dropped."""
+    out = set()
+    for item in list(blocklist.get("shared") or []) + list(blocklist.get("trusted") or []):
+        try:
+            out.add(str(ipaddress.ip_network(str(item).strip(), strict=False)))
+        except ValueError:
+            continue
+    return sorted(out)
+
+
+def write_shared_file(path, lines):
+    """Replace the file atomically (readers never see half a list). Returns
+    True when its content changed."""
+    text = "".join(line + "\n" for line in lines)
+    try:
+        with open(path, encoding="utf-8") as f:
+            if f.read() == text:
+                return False
+    except OSError:
+        pass
+    os.makedirs(os.path.dirname(path) or ".", mode=0o755, exist_ok=True)
+    tmp = f"{path}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+    return True
 
 
 def nft_script(v4, v6):
@@ -1076,6 +1113,14 @@ class Agent:
                 self._ok("host_blocklist")
             except Exception as exc:
                 self._fail("host_blocklist", exc)
+        if self.cfg.shared_file:
+            try:
+                lines = shared_lines(bl)
+                status["shared"] = len(lines)
+                status["shared_changed"] = write_shared_file(self.cfg.shared_file, lines)
+                self._ok("shared_list")
+            except Exception as exc:
+                self._fail("shared_list", exc)
         if self.edge:
             try:
                 trusted = [str(ipaddress.ip_network(c, strict=False)) for c in bl.get("trusted") or []

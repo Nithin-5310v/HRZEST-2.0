@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   TextInput,
@@ -7,6 +7,7 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import SALARY_THEME from "../../../constants/salaryTheme";
+import { useTheme } from "../../../store/ThemeContext";
 
 export default function SalarySearchBar({
   value,
@@ -16,20 +17,22 @@ export default function SalarySearchBar({
   onFilterPress,
   hasActiveFilter = false,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.container}>
       <View style={styles.searchContainer}>
         <Ionicons
           name="search-outline"
           size={20}
-          color={SALARY_THEME.colors.textLight}
+          color={colors.textLight}
         />
 
         <TextInput
           value={value}
           onChangeText={onChangeText}
           placeholder={placeholder}
-          placeholderTextColor={SALARY_THEME.colors.textLight}
+          placeholderTextColor={colors.placeholder}
           style={styles.input}
           autoCapitalize="none"
           autoCorrect={false}
@@ -45,7 +48,7 @@ export default function SalarySearchBar({
             <Ionicons
               name="close-circle"
               size={20}
-              color={SALARY_THEME.colors.textMuted}
+              color={colors.textLight}
             />
           </TouchableOpacity>
         )}
@@ -60,7 +63,7 @@ export default function SalarySearchBar({
           <Ionicons
             name="options-outline"
             size={22}
-            color={hasActiveFilter ? "#FFFFFF" : SALARY_THEME.colors.primary}
+            color={hasActiveFilter ? colors.onPrimary : colors.primaryText}
           />
           {hasActiveFilter && <View style={styles.activeDot} />}
         </TouchableOpacity>
@@ -69,7 +72,7 @@ export default function SalarySearchBar({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     flexDirection: "row",
     alignItems: "center",
@@ -81,11 +84,11 @@ const styles = StyleSheet.create({
     height: 54,
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: SALARY_THEME.colors.surface,
+    backgroundColor: colors.inputBg,
     borderRadius: SALARY_THEME.radius.lg,
     paddingHorizontal: 16,
     borderWidth: 1,
-    borderColor: SALARY_THEME.colors.border,
+    borderColor: colors.borderStrong,
     ...SALARY_THEME.shadow,
   },
 
@@ -93,7 +96,7 @@ const styles = StyleSheet.create({
     flex: 1,
     marginLeft: 10,
     fontSize: 15,
-    color: SALARY_THEME.colors.textPrimary,
+    color: colors.text,
   },
 
   clearButton: {
@@ -106,9 +109,9 @@ const styles = StyleSheet.create({
     height: 54,
     marginLeft: 12,
     borderRadius: SALARY_THEME.radius.lg,
-    backgroundColor: SALARY_THEME.colors.surface,
+    backgroundColor: colors.card,
     borderWidth: 1,
-    borderColor: SALARY_THEME.colors.border,
+    borderColor: colors.border,
     justifyContent: "center",
     alignItems: "center",
     position: "relative",
@@ -116,8 +119,8 @@ const styles = StyleSheet.create({
   },
 
   filterButtonActive: {
-    backgroundColor: SALARY_THEME.colors.primary,
-    borderColor: SALARY_THEME.colors.primary,
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
   },
 
   activeDot: {
@@ -127,8 +130,8 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: "#22C55E",
+    backgroundColor: colors.success,
     borderWidth: 1.5,
-    borderColor: "#FFFFFF",
+    borderColor: colors.onPrimary,
   },
 });

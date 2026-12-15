@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -7,38 +7,43 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
-const ACTIONS = [
+import { useTheme } from "../../store/ThemeContext";
+
+const actions = (colors) => [
   {
     title: "Staff Directory",
     icon: "people",
-    color: "#1D4ED8",
-    background: "#EFF6FF",
+    color: colors.primaryText,
+    background: colors.blueBg,
     screen: "Employees",
   },
   {
     title: "Attendance Logs",
     icon: "calendar",
-    color: "#16A34A",
-    background: "#DCFCE7",
+    color: colors.successText,
+    background: colors.greenBg,
     screen: "Attendance",
   },
   {
     title: "Payroll & Payslips",
     icon: "wallet",
-    color: "#7C3AED",
-    background: "#EDE9FE",
+    color: colors.purple,
+    background: colors.purpleBg,
     screen: "Payroll",
   },
   {
     title: "Leave Approvals",
     icon: "document-text",
-    color: "#F59E0B",
-    background: "#FEF3C7",
+    color: colors.warningText,
+    background: colors.yellowBg,
     screen: "LeaveRequests",
   },
 ];
 
 export default function QuickActionGrid({ navigation }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const ACTIONS = useMemo(() => actions(colors), [colors]);
   return (
     <View style={styles.container}>
       <Text style={styles.heading}>Quick Actions</Text>
@@ -74,14 +79,14 @@ export default function QuickActionGrid({ navigation }) {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     marginBottom: 26,
   },
   heading: {
     fontSize: 20,
     fontWeight: "800",
-    color: "#101828",
+    color: colors.text,
     marginBottom: 16,
   },
   grid: {
@@ -91,13 +96,13 @@ const styles = StyleSheet.create({
   },
   card: {
     width: "48.5%",
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
     borderRadius: 20,
     paddingVertical: 18,
     alignItems: "center",
     marginBottom: 14,
     borderWidth: 1,
-    borderColor: "#E4E7EC",
+    borderColor: colors.border,
     shadowColor: "#101828",
     shadowOpacity: 0.04,
     shadowRadius: 10,
@@ -115,7 +120,7 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 14,
     fontWeight: "700",
-    color: "#101828",
+    color: colors.text,
     textAlign: "center",
     paddingHorizontal: 6,
   },

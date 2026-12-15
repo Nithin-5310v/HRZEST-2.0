@@ -30,11 +30,11 @@ function MonthPicker({ year, month, onChange }) {
   return (
     <View style={mp.row}>
       <TouchableOpacity accessibilityRole="button" accessibilityLabel="Back" onPress={prev} style={mp.btn}>
-        <Ionicons name="chevron-back" size={20} color={colors.primary} />
+        <Ionicons name="chevron-back" size={20} color={colors.primaryText} />
       </TouchableOpacity>
       <Text style={mp.label}>{MONTHS[month - 1]} {year}</Text>
       <TouchableOpacity accessibilityRole="button" onPress={next} style={mp.btn}>
-        <Ionicons name="chevron-forward" size={20} color={colors.primary} />
+        <Ionicons name="chevron-forward" size={20} color={colors.primaryText} />
       </TouchableOpacity>
     </View>
   );
@@ -63,7 +63,7 @@ const makeRow = (colors) => StyleSheet.create({
   label:       { fontSize: 14, color: colors.textSecondary },
   bold:        { fontWeight: "700", color: colors.text },
   value:       { fontSize: 14, color: colors.text },
-  highlightVal:{ color: colors.primary, fontSize: 16 },
+  highlightVal:{ color: colors.primaryText, fontSize: 16 },
 });
 
 export default function PayslipsScreen({ navigation }) {
@@ -128,7 +128,7 @@ export default function PayslipsScreen({ navigation }) {
         <MonthPicker year={year} month={month} onChange={(y, m) => { setYear(y); setMonth(m); }} />
 
         {loading ? (
-          <View style={styles.center}><ActivityIndicator size="large" color={colors.primary} /></View>
+          <View style={styles.center}><ActivityIndicator size="large" color={colors.primaryText} /></View>
         ) : !s ? (
           <View style={{ backgroundColor: colors.card, borderRadius: 20, padding: 30, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: colors.border, marginTop: 20 }}>
             <Ionicons name="document-text-outline" size={48} color={colors.textLight} />
@@ -140,7 +140,7 @@ export default function PayslipsScreen({ navigation }) {
         ) : (
           <>
             {/* Net Pay Hero */}
-            <LinearGradient colors={["#1D4ED8", "#2563EB"]} style={styles.hero} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
+            <LinearGradient colors={colors.brandGradient} style={styles.hero} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
               <Text style={styles.heroLabel}>Net Pay — {data.month_name}</Text>
               <Text style={styles.heroAmount}>{fmt(s.net)}</Text>
               <Text style={styles.heroSub}>{s.name} · {s.emp_id}</Text>
@@ -155,8 +155,8 @@ export default function PayslipsScreen({ navigation }) {
               style={[styles.pdfBtn, downloading && styles.pdfBtnBusy]}
             >
               {downloading
-                ? <ActivityIndicator size="small" color="#FFFFFF" />
-                : <Ionicons name="download-outline" size={18} color="#FFFFFF" />}
+                ? <ActivityIndicator size="small" color={colors.onPrimary} />
+                : <Ionicons name="download-outline" size={18} color={colors.onPrimary} />}
               <Text style={styles.pdfBtnText}>{downloading ? "Preparing PDF…" : "Download PDF"}</Text>
             </TouchableOpacity>
 
@@ -193,7 +193,7 @@ const makeStyles = (colors) => StyleSheet.create({
     flexDirection: "row", alignItems: "center", justifyContent: "space-between",
     paddingTop: 55, paddingHorizontal: 20, paddingBottom: 16,
     backgroundColor: colors.card,
-    shadowColor: "#000", shadowOpacity: 0.04, shadowRadius: 8, shadowOffset: { width: 0, height: 2 },
+    shadowColor: colors.shadow, shadowOpacity: 0.04, shadowRadius: 8, shadowOffset: { width: 0, height: 2 },
     elevation: 3,
   },
   backBtn:     { width: 40, height: 40, borderRadius: 12, backgroundColor: colors.primaryLight, justifyContent: "center", alignItems: "center" },
@@ -203,12 +203,12 @@ const makeStyles = (colors) => StyleSheet.create({
   hero: {
     borderRadius: 20, padding: 24, marginBottom: 16, alignItems: "center",
   },
-  heroLabel:  { color: "rgba(255,255,255,0.8)", fontSize: 12, fontWeight: "600" },
-  heroAmount: { color: "#FFFFFF", fontSize: 24, fontWeight: "800", marginTop: 4 },
-  heroSub:    { color: "rgba(255,255,255,0.7)", fontSize: 12, marginTop: 4 },
+  heroLabel:  { color: colors.onBrandMuted, fontSize: 12, fontWeight: "600" },
+  heroAmount: { color: colors.onBrand, fontSize: 24, fontWeight: "800", marginTop: 4 },
+  heroSub:    { color: colors.onBrandMuted, fontSize: 12, marginTop: 4 },
   card: {
     backgroundColor: colors.card, borderRadius: 18, padding: 18, marginBottom: 14,
-    shadowColor: "#000", shadowOpacity: 0.04, shadowRadius: 8, shadowOffset: { width: 0, height: 2 },
+    shadowColor: colors.shadow, shadowOpacity: 0.04, shadowRadius: 8, shadowOffset: { width: 0, height: 2 },
     elevation: 2,
   },
   cardTitle: { fontSize: 13, fontWeight: "700", color: colors.text, marginBottom: 8 },
@@ -217,5 +217,5 @@ const makeStyles = (colors) => StyleSheet.create({
     backgroundColor: colors.primary, borderRadius: 14, paddingVertical: 13, marginBottom: 16,
   },
   pdfBtnBusy: { opacity: 0.7 },
-  pdfBtnText: { color: "#FFFFFF", fontSize: 15, fontWeight: "700" },
+  pdfBtnText: { color: colors.onPrimary, fontSize: 15, fontWeight: "700" },
 });

@@ -2,7 +2,14 @@
 redirect and the disclosure policy page (blueprints/security_txt.py)."""
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from blueprints.security_txt import EXPIRES
+
+
+@pytest.fixture(autouse=True)
+def _default_mailto(monkeypatch):
+    monkeypatch.delenv("CONTACT_MAILTO", raising=False)
 
 
 def test_well_known_security_txt(client):
@@ -10,7 +17,7 @@ def test_well_known_security_txt(client):
     assert resp.status_code == 200
     assert resp.headers["Content-Type"] == "text/plain; charset=utf-8"
     body = resp.get_data(as_text=True)
-    assert "Contact: mailto:security@hrzest.com\n" in body
+    assert "Contact: mailto:noreply@hrzest.com\n" in body   # owner's choice, 14 Dec 2026
     assert f"Expires: {EXPIRES}\n" in body
     assert "Preferred-Languages: en\n" in body
     assert "Canonical: https://hrzest.com/.well-known/security.txt\n" in body

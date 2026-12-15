@@ -24,10 +24,14 @@ for the security policy see [SECURITY.md](../../SECURITY.md).
    `_bare_login_company()` searches every active company for these credentials
    and switches the request to the one that matches. If the password matches in
    more than one, the page asks for the company. `/<company>/login` skips this.
-2. **Which account.** People sign in with their **email**. `_sign_in_name()`
-   maps it to an account: `admin_users` by email or email-username, then
-   employees by encrypted-email blind index. An employee ID or username still
-   works as typed, as a quiet fallback.
+2. **Which account.** People sign in with their **email or employee ID**
+   (the form says "Email or Employee ID"). `_sign_in_name()` maps it to an
+   account: `admin_users` by email or email-username, then employees by
+   encrypted-email blind index. A username works as typed. An employee ID is
+   matched ignoring case (`_stored_employee_id()`): IDs keep the case the
+   admin typed (the website's Add Employee doesn't uppercase them), the exact
+   ID wins, and two IDs that differ only in case need the exact spelling. The
+   app's `/api/signin` (`blueprints/core.py`) uses the same lookup.
 3. **Lockout.** 4 failures lock the identifier for 15 minutes
    (`_LOGIN_MAX_ATTEMPTS`, `utils/auth.py`).
 4. **CAPTCHA.** After 2 failures, Cloudflare Turnstile is required, but only
@@ -175,7 +179,19 @@ Every request passes these before it reaches a route (order and details in
 [architecture.md](architecture.md#request-pipeline)):
 
 - **IP bans:** `banned_ips` table. Repeated firewall or rate-limit breaches give
-  a 15-minute ban; the honeypot gives 7 days.
+  a 15-minute ban; the honeypot gives 7 days. An IP ban does not refuse a device
+  that has signed in from that address before (below).
+- **Device bans:** `utils/device_id.py` gives every browser (`hz_dev` cookie) and
+  app install (`X-HZ-Device` header) a signed device id, marked *signed in* once
+  a request on it is authenticated. A signed-in device has its own rate-limit
+  bucket and strike counter, except on sign-in, password and MFA paths
+  (`device_id.is_credential_path`; a new route of that kind needs a matching
+  word in its path, or it gets per-device limits); 5 strikes in 10 minutes ban that device
+  (`public.banned_devices`) and, for devices that have not signed in, its
+  address. So one attacker on an office's shared IP is blocked without the rest
+  of the office. Where signed-in devices were seen is in
+  `public.device_sightings` (90 days). See
+  [FIREWALL.md](../FIREWALL.md#shared-addresses-banning-a-device-not-an-office).
 - **Firewall (WAF):** `utils/waf.py` checks query strings, form fields, JSON
   bodies and path segments for SQL-injection, XSS and path-traversal shapes,
   and answers 403 "Request blocked by security policy". Server-generated values

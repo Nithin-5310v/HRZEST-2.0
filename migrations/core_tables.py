@@ -621,6 +621,38 @@ def _init_core_tables(cursor, db):
         )
     """)
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_banned_cidrs_gist ON public.banned_cidrs USING gist (cidr inet_ops)")
+    # Device bans (utils/device_id.py): one browser or app install, by the
+    # signed device id the app gave it, so a ban stops one person instead of
+    # everyone who shares their office's address. Platform-wide, hence public.
+    # last_ip / user_agent / account describe the device for the SOC console.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS public.banned_devices (
+            device_id  VARCHAR(32) PRIMARY KEY,
+            reason     VARCHAR(300),
+            banned_by  VARCHAR(150),
+            banned_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            expires_at TIMESTAMP DEFAULT NULL,
+            last_ip    VARCHAR(45),
+            user_agent VARCHAR(200),
+            account    VARCHAR(150)
+        )
+    """)
+    # Where each signed-in device was seen: the network address next to the
+    # device, for the SOC console, and to tell an address several accounts
+    # share (an office) from one attacker's. Pruned after 90 days
+    # (utils/event_retention.py).
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS public.device_sightings (
+            device_id  VARCHAR(32) NOT NULL,
+            ip         VARCHAR(45) NOT NULL,
+            account    VARCHAR(150),
+            user_agent VARCHAR(200),
+            first_seen TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            last_seen  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (device_id, ip)
+        )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_device_sightings_ip ON public.device_sightings (ip, last_seen)")
     # "Sign out everyone" (utils/session_cutoff.py): sessions and API tokens
     # issued before valid_after are refused. One row, platform-wide, hence
     # always `public`. TIMESTAMPTZ: it is compared both with epoch seconds

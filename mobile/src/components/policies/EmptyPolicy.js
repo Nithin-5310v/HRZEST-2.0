@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -7,6 +7,7 @@ import {
 } from "react-native";
 
 import { Ionicons } from "@expo/vector-icons";
+import { useTheme } from "../../store/ThemeContext";
 
 export default function EmptyPolicy({
   title = "No Policy Available",
@@ -14,13 +15,15 @@ export default function EmptyPolicy({
   buttonText = "Contact HR",
   onPress = () => {},
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.container}>
       <View style={styles.iconWrapper}>
         <Ionicons
           name="document-text-outline"
           size={70}
-          color="#2563EB"
+          color={colors.primaryText}
         />
       </View>
 
@@ -40,7 +43,7 @@ export default function EmptyPolicy({
         <Ionicons
           name="mail-outline"
           size={20}
-          color="#FFFFFF"
+          color={colors.onPrimary}
         />
 
         <Text style={styles.buttonText}>
@@ -51,9 +54,9 @@ export default function EmptyPolicy({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 22,
 
@@ -63,9 +66,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
 
     borderWidth: 1,
-    borderColor: "#E6E9EF",
+    borderColor: colors.border,
 
-    shadowColor: "#101828",
+    shadowColor: colors.shadow,
     shadowOpacity: 0.05,
     shadowRadius: 10,
     shadowOffset: {
@@ -84,7 +87,7 @@ const styles = StyleSheet.create({
 
     borderRadius: 55,
 
-    backgroundColor: "#EEF4FF",
+    backgroundColor: colors.primaryLight,
 
     justifyContent: "center",
     alignItems: "center",
@@ -97,7 +100,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#101828",
+    color: colors.text,
 
     textAlign: "center",
 
@@ -109,7 +112,7 @@ const styles = StyleSheet.create({
 
     lineHeight: 24,
 
-    color: "#475467",
+    color: colors.textSecondary,
 
     textAlign: "center",
 
@@ -123,14 +126,14 @@ const styles = StyleSheet.create({
 
     justifyContent: "center",
 
-    backgroundColor: "#2563EB",
+    backgroundColor: colors.primary,
 
     paddingHorizontal: 26,
     paddingVertical: 14,
 
     borderRadius: 16,
 
-    shadowColor: "#2563EB",
+    shadowColor: colors.primary,
     shadowOpacity: 0.25,
     shadowRadius: 12,
     shadowOffset: {
@@ -144,7 +147,7 @@ const styles = StyleSheet.create({
   buttonText: {
     marginLeft: 8,
 
-    color: "#FFFFFF",
+    color: colors.onPrimary,
 
     fontSize: 16,
 

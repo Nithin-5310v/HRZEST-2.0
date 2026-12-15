@@ -103,7 +103,6 @@ def test_tokens_are_stored_only_as_hashes(client, db_engine, seed_admin, monkeyp
     from blueprints import auth as auth_module
     sent = []
     monkeypatch.setattr(auth_module, "get_email_config", lambda: {"host": "smtp.test"})
-    monkeypatch.setattr(auth_module, "send_email_smtp", lambda to, subject, html, cfg, **_: sent.append(html))
     monkeypatch.setattr(auth_module, "send_email_async", lambda to, subject, html, cfg, **_: sent.append(html))
     client.post("/forgot_password", data={"email": "admin@test.local"})
     if not sent:
@@ -138,3 +137,31 @@ def test_reset_page_cannot_leak_its_token(client, route):
     assert "no-store" in cc
     # The token is in the URL: no full URL may go to another site in a Referer.
     assert resp.headers.get("Referrer-Policy") in ("no-referrer", "strict-origin-when-cross-origin", "same-origin")
+
+
+def test_an_admin_reset_email_is_queued_not_sent_while_the_request_waits(client, db_engine, seed_admin,
+                                                                         monkeypatch):
+    """Security review 2026-12-15: sending it inside the request made the
+    answer an SMTP round trip slower when an admin account matched, so the
+    response time said which logins exist despite the uniform message."""
+    from blueprints import auth as auth_module
+    import utils.email_utils as email_utils
+
+    def _no_smtp_in_the_request(*a, **k):
+        raise AssertionError("an email was sent while the request waited")
+    queued = []
+    monkeypatch.setattr(email_utils, "send_email_smtp", _no_smtp_in_the_request)
+    monkeypatch.setattr(auth_module, "get_email_config", lambda: {"host": "smtp.test"})
+    monkeypatch.setattr(auth_module, "send_email_async", lambda to, subject, html, cfg, **_: queued.append(html))
+    cur = db_engine.cursor()
+    cur.execute("SELECT email FROM admin_users WHERE username=%s", (seed_admin["username"],))
+    before = cur.fetchone()[0]
+    cur.execute("UPDATE admin_users SET email='queued-reset@acme.test' WHERE username=%s", (seed_admin["username"],))
+    try:
+        resp = client.post("/forgot_password", data={"email": "queued-reset@acme.test"})
+        assert resp.status_code == 200
+        assert len(queued) == 1 and "/admin_reset_password/" in queued[0]
+    finally:
+        cur.execute("UPDATE admin_users SET email=%s, reset_token=NULL, reset_token_expiry=NULL WHERE username=%s",
+                    (before, seed_admin["username"]))
+        cur.close()

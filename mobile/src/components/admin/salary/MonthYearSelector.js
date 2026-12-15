@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 
 import {
   View,
@@ -10,6 +10,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 
 import SALARY_THEME from "../../../constants/salaryTheme";
+import { useTheme } from "../../../store/ThemeContext";
 
 export default function MonthYearSelector({
   selectedMonth,
@@ -18,6 +19,8 @@ export default function MonthYearSelector({
   onYearPress,
   onGeneratePress,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.container}>
 
@@ -44,7 +47,7 @@ export default function MonthYearSelector({
             <Ionicons
               name="chevron-down"
               size={18}
-              color={SALARY_THEME.colors.textMuted}
+              color={colors.textSecondary}
             />
 
           </View>
@@ -72,7 +75,7 @@ export default function MonthYearSelector({
             <Ionicons
               name="chevron-down"
               size={18}
-              color={SALARY_THEME.colors.textMuted}
+              color={colors.textSecondary}
             />
 
           </View>
@@ -90,7 +93,7 @@ export default function MonthYearSelector({
         <Ionicons
           name="document-text-outline"
           size={20}
-          color="#FFFFFF"
+          color={colors.onPrimary}
         />
 
         <Text style={styles.generateText}>
@@ -103,7 +106,7 @@ export default function MonthYearSelector({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     marginBottom: 20,
   },
@@ -118,7 +121,7 @@ const styles = StyleSheet.create({
     width: "48.5%",
 
     backgroundColor:
-      SALARY_THEME.colors.surface,
+      colors.card,
 
     borderRadius:
       SALARY_THEME.radius.lg,
@@ -128,7 +131,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
 
     borderColor:
-      SALARY_THEME.colors.border,
+      colors.border,
 
     ...SALARY_THEME.shadow,
   },
@@ -137,7 +140,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
 
     color:
-      SALARY_THEME.colors.textMuted,
+      colors.textSecondary,
 
     marginBottom: 10,
 
@@ -158,7 +161,7 @@ const styles = StyleSheet.create({
     fontWeight: "700",
 
     color:
-      SALARY_THEME.colors.textPrimary,
+      colors.text,
   },
 
   generateButton: {
@@ -168,7 +171,7 @@ const styles = StyleSheet.create({
       SALARY_THEME.radius.md,
 
     backgroundColor:
-      SALARY_THEME.colors.primary,
+      colors.primary,
 
     flexDirection: "row",
 
@@ -182,7 +185,7 @@ const styles = StyleSheet.create({
   generateText: {
     marginLeft: 10,
 
-    color: "#FFFFFF",
+    color: colors.onPrimary,
 
     fontSize: 15,
 

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 
 import {
   View,
@@ -8,7 +8,7 @@ import {
 
 import { Ionicons } from "@expo/vector-icons";
 
-import COMPOFF_THEME from "../../constants/compOffTheme";
+import { useTheme } from "../../store/ThemeContext";
 
 export default function CompOffBalanceCard({
   employeeName,
@@ -17,6 +17,8 @@ export default function CompOffBalanceCard({
   usedDays,
   remainingDays,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const total =
     availableDays + usedDays;
 
@@ -48,7 +50,7 @@ export default function CompOffBalanceCard({
           <Ionicons
             name="calendar-clear"
             size={24}
-            color={COMPOFF_THEME.colors.success}
+            color={colors.successText}
           />
         </View>
 
@@ -124,7 +126,7 @@ export default function CompOffBalanceCard({
               styles.statValue,
               {
                 color:
-                  COMPOFF_THEME.colors.warning,
+                  colors.warningText,
               },
             ]}
           >
@@ -146,7 +148,7 @@ export default function CompOffBalanceCard({
               styles.statValue,
               {
                 color:
-                  COMPOFF_THEME.colors.success,
+                  colors.successText,
               },
             ]}
           >
@@ -165,10 +167,10 @@ export default function CompOffBalanceCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
 
   card: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 24,
 
@@ -179,9 +181,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
 
     borderColor:
-      COMPOFF_THEME.colors.border,
-
-    ...COMPOFF_THEME.shadow,
+      colors.border,
   },
 
   header: {
@@ -198,7 +198,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
 
     color:
-      COMPOFF_THEME.colors.textPrimary,
+      colors.text,
   },
 
   subtitle: {
@@ -207,7 +207,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
 
     color:
-      COMPOFF_THEME.colors.textMuted,
+      colors.textSecondary,
   },
 
   iconBox: {
@@ -218,7 +218,7 @@ const styles = StyleSheet.create({
     borderRadius: 18,
 
     backgroundColor:
-      COMPOFF_THEME.colors.successLight,
+      colors.greenBg,
 
     justifyContent: "center",
 
@@ -237,7 +237,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
 
     color:
-      COMPOFF_THEME.colors.success,
+      colors.successText,
 
     letterSpacing: -0.6,
   },
@@ -250,7 +250,7 @@ const styles = StyleSheet.create({
     fontWeight: "600",
 
     color:
-      COMPOFF_THEME.colors.textMuted,
+      colors.textSecondary,
   },
 
   progressSection: {
@@ -263,7 +263,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
 
     backgroundColor:
-      COMPOFF_THEME.colors.divider,
+      colors.divider,
 
     overflow: "hidden",
   },
@@ -272,7 +272,7 @@ const styles = StyleSheet.create({
     height: "100%",
 
     backgroundColor:
-      COMPOFF_THEME.colors.success,
+      colors.success,
 
     borderRadius: 12,
   },
@@ -291,7 +291,7 @@ const styles = StyleSheet.create({
     fontWeight: "700",
 
     color:
-      COMPOFF_THEME.colors.textMuted,
+      colors.textSecondary,
   },
 
   statsContainer: {
@@ -314,7 +314,7 @@ const styles = StyleSheet.create({
     height: 42,
 
     backgroundColor:
-      COMPOFF_THEME.colors.divider,
+      colors.divider,
   },
 
   statValue: {
@@ -323,7 +323,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
 
     color:
-      COMPOFF_THEME.colors.textPrimary,
+      colors.text,
 
     letterSpacing: -0.3,
   },
@@ -336,7 +336,7 @@ const styles = StyleSheet.create({
     fontWeight: "700",
 
     color:
-      COMPOFF_THEME.colors.textMuted,
+      colors.textSecondary,
   },
 
   footer: {
@@ -351,7 +351,7 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
 
     borderTopColor:
-      COMPOFF_THEME.colors.divider,
+      colors.divider,
   },
 
   footerText: {
@@ -362,7 +362,7 @@ const styles = StyleSheet.create({
     fontWeight: "600",
 
     color:
-      COMPOFF_THEME.colors.textMuted,
+      colors.textSecondary,
   },
 
 });

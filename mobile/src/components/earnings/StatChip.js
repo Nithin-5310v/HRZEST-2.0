@@ -5,17 +5,23 @@ import {
   StyleSheet,
 } from "react-native";
 
+import { useTheme } from "../../store/ThemeContext";
+
+// `color` is the dot and the label (a TEXT colour, e.g. colors.successText);
+// `background` the tint behind them (e.g. colors.greenBg).
 export default function StatChip({
   label,
-  color = "#2563EB",
-  background = "#EEF4FF",
+  color,
+  background,
 }) {
+  const { colors } = useTheme();
+  const ink = color || colors.primaryText;
   return (
     <View
       style={[
         styles.container,
         {
-          backgroundColor: background,
+          backgroundColor: background || colors.primaryLight,
         },
       ]}
     >
@@ -23,7 +29,7 @@ export default function StatChip({
         style={[
           styles.dot,
           {
-            backgroundColor: color,
+            backgroundColor: ink,
           },
         ]}
       />
@@ -32,7 +38,7 @@ export default function StatChip({
         style={[
           styles.text,
           {
-            color,
+            color: ink,
           },
         ]}
       >

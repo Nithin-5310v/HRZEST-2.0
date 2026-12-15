@@ -188,15 +188,27 @@ def _reset_warning_for_tests():
 def rate_limit_key():
     """Flask-Limiter key function.
 
+    A device that has signed in before (utils/device_id.py: a server-signed
+    token the sign-in marked) -> its own bucket, "dev:<id>", whatever its
+    address, so the people sharing an office address don't share one bucket
+    with each other or with someone flooding from the same office. Not on
+    sign-in, password and MFA checks (device_id.rate_limit_device): each new
+    sign-in mints a new signed-in token, so there every device keeps sharing
+    its address's bucket, as below.
     Routable client address -> the address itself (unchanged behaviour).
     Shared/non-routable address -> the address PLUS the signed-session
     identity when there is one, so an authenticated user doesn't share a
     bucket with every other visitor (and with whoever is attacking the
     login form). Anonymous traffic stays in the single shared bucket on
     purpose: any client-controlled discriminator (User-Agent, unvalidated
-    bearer token) would let an attacker mint unlimited buckets.
+    bearer token, a device token anyone can get by clearing cookies) would
+    let an attacker mint unlimited buckets.
     """
     from flask import request, session
+    from utils import device_id
+    dev = device_id.rate_limit_device()
+    if dev is not None:
+        return f"dev:{dev.id}"
     ip = request.remote_addr or "unknown"
     if not is_protected_ip(ip):
         return ip
@@ -204,3 +216,19 @@ def rate_limit_key():
     if ident:
         return f"{ip}|{ident}"
     return ip
+
+
+def account_rate_key():
+    """Flask-Limiter key for limits that follow the signed-in account, not
+    its address: the paid AI endpoints (security review 2026-12-15). Per
+    address alone, one person on several networks got several allowances,
+    while everyone behind one office address shared one. The company is part
+    of the key because employee IDs repeat across companies. Use it in a
+    limit placed under the route's sign-in guard, which sets the identity;
+    with none, it falls back to rate_limit_key()."""
+    from flask import g, session
+    who = (getattr(g, "auth_identity", None) or getattr(g, "api_user", None) or getattr(g, "api_emp_id", None)
+           or session.get("employee_id") or session.get("admin_username"))
+    if not who:
+        return rate_limit_key()
+    return f"account|{getattr(g, 'tenant_db', None) or ''}|{who}"

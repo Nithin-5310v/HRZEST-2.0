@@ -1,7 +1,7 @@
 import axios from 'axios';
 import { Alert } from 'react-native';
 import { API_BASE_URL } from '../config';
-import { secureGetItem } from '../utils/secureStorage';
+import { secureGetItem, secureSetItem } from '../utils/secureStorage';
 import { normalizeApiError } from './errors';
 
 const client = axios.create({ baseURL: API_BASE_URL, timeout: 10000 });
@@ -40,6 +40,47 @@ export const parseCompanySlug = (input) => {
   return (parts[0] || '').replace(/[^a-z0-9-]/g, '');
 };
 
+// ── Device token ─────────────────────────────────────────────────────
+// The server gives each app install a signed device id (X-HZ-Device; the
+// server's utils/device_id.py) and the app sends it back on every call. When
+// one person on a shared office Wi-Fi is blocked, only their device is: the
+// others on the same network address keep working. It is not a credential and
+// survives sign-out on purpose (it identifies the phone, not the person).
+const DEVICE_TOKEN_KEY = 'hrz_device_token';
+const DEVICE_HEADER = 'X-HZ-Device';
+const DEVICE_TOKEN_RE = /^1\.[0-9a-f]{32}\.\d{1,12}\.[01]\.[0-9a-f]{32}$/;
+let deviceToken = null;
+let deviceTokenLoaded = false;
+
+const loadDeviceToken = async () => {
+  if (!deviceTokenLoaded) {
+    deviceTokenLoaded = true;
+    try {
+      const stored = await secureGetItem(DEVICE_TOKEN_KEY);
+      deviceToken = DEVICE_TOKEN_RE.test(stored || '') ? stored : null;
+    } catch (_) {
+      deviceToken = null;
+    }
+  }
+  return deviceToken;
+};
+
+// Keep the token a response hands out (a new install, or one the server just
+// marked signed in).
+export const rememberDeviceToken = (response) => {
+  const value = response?.headers?.[DEVICE_HEADER.toLowerCase()];
+  if (typeof value === 'string' && DEVICE_TOKEN_RE.test(value) && value !== deviceToken) {
+    deviceToken = value;
+    deviceTokenLoaded = true;
+    try {
+      Promise.resolve(secureSetItem(DEVICE_TOKEN_KEY, value)).catch(() => {});
+    } catch (_) {
+      // storage unavailable: the token is still sent for this run of the app
+    }
+  }
+  return response;
+};
+
 client.interceptors.request.use(async (config) => {
   config.url = withCompany(config.url);
   // A release build whose API URL is not https (EXPO_PUBLIC_API_BASE_URL
@@ -51,6 +92,8 @@ client.interceptors.request.use(async (config) => {
   }
   const token = await secureGetItem('token');
   if (token) config.headers.Authorization = `Bearer ${token}`;
+  const device = await loadDeviceToken();
+  if (device) config.headers[DEVICE_HEADER] = device;
   return config;
 });
 
@@ -92,8 +135,9 @@ An admin can renew it at hrzest.com (sign in, then pay the outstanding bill).`,
 };
 
 client.interceptors.response.use(
-  (response) => response,
+  (response) => rememberDeviceToken(response),
   async (error) => {
+    if (error?.response) rememberDeviceToken(error.response);
     // Every failure gets a readable reason (api/errors.js): an HTML error
     // page or empty body becomes { ok: false, msg: "Server unreachable: ..." },
     // a dropped connection "Network error: ...".
@@ -141,7 +185,11 @@ export const adminLogin = (username, password) =>
 export const verifyAdminLogin = (challenge_id, otp_code) =>
   client.post('/api/login/verify', { challenge_id, otp_code });
 
-export const adminLogout = () => client.post('/api/logout');
+// With the device's push token, the server also stops this account's
+// notifications to this device.
+export const adminLogout = (expoPushToken) => (expoPushToken
+  ? client.post('/api/logout', { expo_push_token: expoPushToken })
+  : client.post('/api/logout'));
 
 export const fetchDashboard = () => client.get('/api/dashboard');
 
@@ -303,7 +351,9 @@ export const attendanceCheckin = (formData) =>
 
 export const getPhotoUrl = (empId) => `${API_BASE_URL}${withCompany(`/dataset/${empId}.jpg`)}`;
 
-export const employeeLogout = () => client.post('/api/employee/logout');
+export const employeeLogout = (expoPushToken) => (expoPushToken
+  ? client.post('/api/employee/logout', { expo_push_token: expoPushToken })
+  : client.post('/api/employee/logout'));
 
 export const fetchEmployeePortal = () => client.get('/api/employee/portal');
 

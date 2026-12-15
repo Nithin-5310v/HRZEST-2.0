@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -7,6 +7,8 @@ import {
 } from "react-native";
 
 import { Ionicons } from "@expo/vector-icons";
+
+import { useTheme } from "../../store/ThemeContext";
 
 import TicketStatusBadge from "./TicketStatusBadge";
 
@@ -19,19 +21,22 @@ export default function TicketCard({
   status,
   onPress = () => {},
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+
   const priorityColor = () => {
     switch (priority) {
       case "Critical":
-        return "#DC2626";
+        return colors.dangerText;
 
       case "High":
-        return "#EA580C";
+        return colors.analytics;
 
       case "Medium":
-        return "#F59E0B";
+        return colors.warningText;
 
       default:
-        return "#22C55E";
+        return colors.successText;
     }
   };
 
@@ -71,7 +76,7 @@ export default function TicketCard({
         <Ionicons
           name="folder-open-outline"
           size={18}
-          color="#2563EB"
+          color={colors.primaryText}
         />
 
         <Text style={styles.infoText}>
@@ -107,7 +112,7 @@ export default function TicketCard({
           <Ionicons
             name="time-outline"
             size={16}
-            color="#667085"
+            color={colors.textLight}
           />
 
           <Text style={styles.footerText}>
@@ -118,16 +123,16 @@ export default function TicketCard({
         <Ionicons
           name="chevron-forward"
           size={20}
-          color="#667085"
+          color={colors.textLight}
         />
       </View>
     </TouchableOpacity>
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 22,
 
@@ -136,7 +141,7 @@ const styles = StyleSheet.create({
     marginBottom: 18,
 
     borderWidth: 1,
-    borderColor: "#E6E9EF",
+    borderColor: colors.border,
 
     shadowColor: "#000",
     shadowOpacity: 0.05,
@@ -164,7 +169,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#2563EB",
+    color: colors.primaryText,
   },
 
   date: {
@@ -172,7 +177,7 @@ const styles = StyleSheet.create({
 
     fontSize: 13,
 
-    color: "#667085",
+    color: colors.textLight,
   },
 
   subject: {
@@ -180,7 +185,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#101828",
+    color: colors.text,
 
     marginBottom: 18,
 
@@ -202,7 +207,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "600",
 
-    color: "#475467",
+    color: colors.textSecondary,
   },
 
   priority: {
@@ -220,7 +225,7 @@ const styles = StyleSheet.create({
 
     borderTopWidth: 1,
 
-    borderTopColor: "#EEF1F5",
+    borderTopColor: colors.divider,
 
     flexDirection: "row",
 
@@ -237,7 +242,7 @@ const styles = StyleSheet.create({
   footerText: {
     marginLeft: 6,
 
-    color: "#475467",
+    color: colors.textSecondary,
 
     fontWeight: "600",
 

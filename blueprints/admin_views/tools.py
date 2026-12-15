@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """admin_views: instant SMTP test, internal chat with the platform operator"""
 
-from extensions import app_log
+from extensions import app_log, limiter
 from flask import g, jsonify, request, session
 from utils import chat_utils
 from utils.auth import HR_ROLE, admin_required, role_required
@@ -14,6 +14,8 @@ from . import admin_views_bp
 # ── Instant SMTP Connection Test Endpoint ─────────────────────────────────────
 @admin_views_bp.route("/api/admin/test_email", methods=["POST"])
 @role_required("admin")
+@limiter.limit("5 per minute")
+@limiter.limit("20 per hour")
 def api_test_email():
     """Send a diagnostic test email using current SMTP configuration."""
     data = request.get_json() or {}

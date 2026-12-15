@@ -1,23 +1,20 @@
-import React, { createContext, useContext } from "react";
+import React, { createContext, useContext, useMemo } from "react";
 import { View, StyleSheet } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { NavigationContext, NavigationRouteContext } from "@react-navigation/native";
 
-// The bottom bar shared by the admin, employee and manager tab navigators:
-// white with a hairline on top (like the top bar, components/AppTopBar.js),
-// a pill behind the active icon, navy labels -- the logo's palette (see
-// theme/webAuthStyle.js's WEB).
-export const NAV = {
-  bar: "#FFFFFF",
-  line: "#E6E9EF",
-  pill: "#DBEAFE",
-  active: "#1D4ED8",
-  inactive: "#475467",
-  accent: "#2563EB",
-};
+import { useTheme } from "../store/ThemeContext";
 
-/** Screen options for a Tab.Navigator; spread them in, then add tabBarIcon. */
-export function materialTabOptions(bottomInset) {
+// The bottom bar shared by the admin, employee and manager tab navigators:
+// the surface colour with a hairline on top (like the top bar,
+// components/AppTopBar.js), a soft blue pill behind the active icon, blue
+// active labels -- all theme tokens, so it follows light and dark mode.
+
+/** Screen options for a Tab.Navigator; spread them in, then add tabBarIcon.
+ *  Pass `colors` from useTheme(). Without it the bar's background, hairline
+ *  and active tint come from the navigation theme App.js sets (the same
+ *  surface / border / primaryText tokens). */
+export function materialTabOptions(bottomInset, colors) {
   return {
     headerShown: false,
     tabBarHideOnKeyboard: true,
@@ -27,17 +24,15 @@ export function materialTabOptions(bottomInset) {
       right: 0,
       bottom: 0,
       height: 68 + bottomInset,
-      backgroundColor: NAV.bar,
+      ...(colors ? { backgroundColor: colors.surface, borderTopColor: colors.border } : null),
       borderTopWidth: 1,
-      borderTopColor: NAV.line,
       elevation: 0,
       shadowOpacity: 0,
       paddingTop: 8,
       paddingBottom: bottomInset,
     },
     tabBarItemStyle: { justifyContent: "center", alignItems: "center", height: 60 },
-    tabBarActiveTintColor: NAV.active,
-    tabBarInactiveTintColor: NAV.inactive,
+    ...(colors ? { tabBarActiveTintColor: colors.primaryText, tabBarInactiveTintColor: colors.textLight } : null),
     tabBarLabelStyle: { fontSize: 12, fontWeight: "600", marginTop: 4 },
   };
 }
@@ -45,6 +40,8 @@ export function materialTabOptions(bottomInset) {
 /** A tab icon in its pill: filled and on the pill when focused, outlined
  *  otherwise. `name` is the Ionicons base name ("home", not "home-outline"). */
 export function MaterialTabIcon({ name, focused, color }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={[styles.pill, focused && styles.pillOn]}>
       <Ionicons name={focused ? name : `${name}-outline`} size={22} color={color} />
@@ -74,28 +71,30 @@ export function useInnerPageBack() {
 
 /** The raised centre action (the employee bar's Scan button). */
 export function MaterialCenterAction({ icon }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.center}>
-      <Ionicons name={icon} size={28} color="#FFFFFF" />
+      <Ionicons name={icon} size={28} color={colors.onPrimary} />
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   pill: { width: 60, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
-  pillOn: { backgroundColor: NAV.pill },
+  pillOn: { backgroundColor: colors.primaryLight },
   center: {
     width: 58,
     height: 58,
     borderRadius: 18,
     borderWidth: 3,
-    borderColor: "#FFFFFF",
-    backgroundColor: NAV.accent,
+    borderColor: colors.surface,
+    backgroundColor: colors.primary,
     alignItems: "center",
     justifyContent: "center",
     top: -12,
     elevation: 6,
-    shadowColor: NAV.accent,
+    shadowColor: colors.primary,
     shadowOpacity: 0.35,
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 4 },

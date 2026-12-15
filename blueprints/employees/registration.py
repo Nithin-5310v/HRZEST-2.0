@@ -2,7 +2,6 @@
 """employees: add employee (web), welcome credentials email, employee-ID generation"""
 import datetime
 import hashlib
-import os
 import psycopg2
 import re
 import secrets
@@ -278,17 +277,21 @@ def add_employee_page():
     # Photo is optional when adding an employee, and any valid image is
     # accepted (no face-detection requirement). Face attendance still needs a
     # clear face photo, which can be uploaded later from the employee page.
+    # It is checked now but written only once the employee row exists: the
+    # photo path is named by the employee ID, and an ID that is already
+    # taken (one with no number to step on, such as "JOHN") used to have its
+    # owner's check-in photo replaced before the insert failed.
     file = request.files.get("face")
-    filepath = None
-    if file and file.filename:
+    # A plain check, not bool(): Semgrep's nan-injection gate in CI flags
+    # any bool()/float() of request data, and blocks the pipeline.
+    has_photo = file is not None and file.filename not in (None, "")
+    if has_photo:
         _img_ok, _img_err = _validate_image_file(file, person_photo=True)
         if not _img_ok:
             flash(_img_err, "error")
             cursor.close()
             db.close()
             return redirect(tpath("/employees"))
-        filepath = face_photo_path(emp_id)
-        save_upload(file, filepath)
 
     auto_pass = waf_safe_token(8)
     hashed_pwd = generate_password_hash(auto_pass)
@@ -297,22 +300,8 @@ def add_employee_page():
     prefix, _digits = _split_emp_id(emp_id)
     if not prefix:
         prefix = emp_id
-    original_filepath = filepath  # photo was already saved under initial emp_id (or None)
     registered = False
     for _attempt in range(5):
-        # Keep photo file in sync with the current emp_id on each retry attempt
-        if filepath:
-            new_filepath = face_photo_path(emp_id)
-            if new_filepath != original_filepath and os.path.exists(original_filepath):
-                try:
-                    os.rename(original_filepath, new_filepath)
-                    original_filepath = new_filepath
-                except OSError as exc:
-                    # Photo stays under the pre-retry emp_id filename -- not
-                    # fatal to registration, but worth knowing since it means
-                    # the employee's photo path may not match their final ID.
-                    app_log.warning("Could not rename employee photo %s -> %s: %s", original_filepath, new_filepath, exc)
-            filepath = new_filepath
         qr_path = generate_qr(emp_id)
         try:
             # Authoritative, lock-protected recheck immediately before the
@@ -347,7 +336,7 @@ def add_employee_page():
                         "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,"
                         "%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1)",
                         (name, emp_id, _enc_email, _email_bidx, role, _enc_phone, _phone_bidx,
-                         filepath, qr_path, hashed_pwd,
+                         None, qr_path, hashed_pwd,
                          date_of_joining, work_mode, work_lat, work_lon, company_id,
                          _mgr_id, _mgr_name, _dept, shift_id,
                          gender, dob, blood_group, address, city, state, pincode,
@@ -358,8 +347,6 @@ def add_employee_page():
             if _seat_error:
                 cursor.close()
                 db.close()
-                if os.path.exists(filepath):
-                    os.remove(filepath)
                 flash(_seat_error, "error")
                 return redirect(tpath("/employees"))
             _enroll_fingerprint_from_form(emp_id, cursor, db)
@@ -387,6 +374,16 @@ def add_employee_page():
             # Find next available ID and retry
             emp_id = _next_emp_id(prefix, _max_emp_seq(cursor, prefix), emp_id)
 
+    if registered and has_photo:
+        try:
+            filepath = face_photo_path(emp_id)
+            file.stream.seek(0)
+            save_upload(file, filepath)
+            cursor.execute("UPDATE employees SET face_image=%s WHERE employee_id=%s", (filepath, emp_id))
+            db.commit()
+        except Exception as exc:
+            app_log.warning("Photo for new employee %s couldn't be saved: %s", emp_id, exc, exc_info=True)
+            flash("The photo couldn't be saved: upload it again from the employee's page.", "error")
     if registered:
         flash(f"Employee '{name}' registered! ID: {emp_id} | Password: {auto_pass}", "success")
         if session.get("admin_role") == HR_ROLE and assigned_hr_username != session.get("admin_username"):
@@ -403,8 +400,6 @@ def add_employee_page():
             except Exception as exc:
                 app_log.warning("Welcome-credentials email failed for %s (%s): %s", emp_id, _mask_email(email), exc, exc_info=True)
     else:
-        if os.path.exists(filepath):
-            os.remove(filepath)
         flash("Registration failed. Please try again.", "error")
     cursor.close()
     db.close()

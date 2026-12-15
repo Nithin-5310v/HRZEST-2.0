@@ -121,14 +121,14 @@ export default function ExperienceScreen() {
         showBack
         rightAction={
           <TouchableOpacity accessibilityRole="button" onPress={() => setModalVisible(true)}>
-            <Ionicons name="add-circle-outline" size={26} color={colors.primary} />
+            <Ionicons name="add-circle-outline" size={26} color={colors.primaryText} />
           </TouchableOpacity>
         }
       />
 
       {loading ? (
         <View style={styles.centerFill}>
-          <ActivityIndicator size="large" color={colors.primary} />
+          <ActivityIndicator size="large" color={colors.primaryText} />
         </View>
       ) : (
         <ScrollView
@@ -148,7 +148,7 @@ export default function ExperienceScreen() {
             entries.map((entry) => (
               <View key={entry.id} style={styles.card}>
                 <View style={styles.cardIcon}>
-                  <Ionicons name="briefcase" size={20} color={colors.primary} />
+                  <Ionicons name="briefcase" size={20} color={colors.primaryText} />
                 </View>
                 <View style={styles.cardBody}>
                   <Text style={styles.cardTitle}>{entry.designation}</Text>
@@ -166,7 +166,7 @@ export default function ExperienceScreen() {
                   {!!entry.description && <Text style={styles.cardDesc}>{entry.description}</Text>}
                 </View>
                 <TouchableOpacity accessibilityRole="button" accessibilityLabel="Delete" style={styles.deleteBtn} onPress={() => handleDelete(entry)}>
-                  <Ionicons name="trash-outline" size={18} color={colors.danger} />
+                  <Ionicons name="trash-outline" size={18} color={colors.dangerText} />
                 </TouchableOpacity>
               </View>
             ))
@@ -185,13 +185,13 @@ export default function ExperienceScreen() {
             </View>
 
             <Text style={styles.inputLabel}>COMPANY</Text>
-            <TextInput style={styles.input} value={company} onChangeText={setCompany} placeholder="e.g. Acme Tech Solutions" />
+            <TextInput style={styles.input} value={company} onChangeText={setCompany} placeholderTextColor={colors.placeholder} placeholder="e.g. Acme Tech Solutions" />
 
             <Text style={styles.inputLabel}>DESIGNATION</Text>
-            <TextInput style={styles.input} value={designation} onChangeText={setDesignation} placeholder="e.g. Software Engineer" />
+            <TextInput style={styles.input} value={designation} onChangeText={setDesignation} placeholderTextColor={colors.placeholder} placeholder="e.g. Software Engineer" />
 
             <Text style={styles.inputLabel}>START YEAR</Text>
-            <TextInput style={styles.input} value={fromYear} onChangeText={setFromYear} keyboardType="number-pad" placeholder="e.g. 2019" />
+            <TextInput style={styles.input} value={fromYear} onChangeText={setFromYear} keyboardType="number-pad" placeholderTextColor={colors.placeholder} placeholder="e.g. 2019" />
 
             <View style={styles.currentRow}>
               <Text style={styles.inputLabel}>I CURRENTLY WORK HERE</Text>
@@ -201,7 +201,7 @@ export default function ExperienceScreen() {
             {!isCurrent && (
               <>
                 <Text style={styles.inputLabel}>END YEAR</Text>
-                <TextInput style={styles.input} value={toYear} onChangeText={setToYear} keyboardType="number-pad" placeholder="e.g. 2022" />
+                <TextInput style={styles.input} value={toYear} onChangeText={setToYear} keyboardType="number-pad" placeholderTextColor={colors.placeholder} placeholder="e.g. 2022" />
               </>
             )}
 
@@ -211,11 +211,12 @@ export default function ExperienceScreen() {
               value={description}
               onChangeText={setDescription}
               multiline
+              placeholderTextColor={colors.placeholder}
               placeholder="What did you work on?"
             />
 
             <TouchableOpacity accessibilityRole="button" style={styles.saveModalBtn} onPress={handleAdd} disabled={saving}>
-              {saving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.saveModalBtnText}>Add Experience</Text>}
+              {saving ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.saveModalBtnText}>Add Experience</Text>}
             </TouchableOpacity>
           </ScrollView>
         </View>
@@ -258,7 +259,7 @@ const makeStyles = (colors) => StyleSheet.create({
     paddingVertical: 2,
     borderRadius: 8,
   },
-  currentBadgeText: { fontSize: 9.5, fontWeight: "800", color: "#16A34A", letterSpacing: 0.4 },
+  currentBadgeText: { fontSize: 9.5, fontWeight: "800", color: colors.successText, letterSpacing: 0.4 },
   deleteBtn: {
     width: 36,
     height: 36,
@@ -269,16 +270,16 @@ const makeStyles = (colors) => StyleSheet.create({
     marginLeft: 8,
     alignSelf: "flex-start",
   },
-  modalOverlay: { flex: 1, backgroundColor: "rgba(15, 23, 42, 0.75)", justifyContent: "center", padding: 20 },
+  modalOverlay: { flex: 1, backgroundColor: colors.overlay, justifyContent: "center", padding: 20 },
   modalContent: { backgroundColor: colors.card, borderRadius: 24, padding: 24, maxHeight: "85%" },
   modalHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 16 },
   modalTitle: { fontSize: 16, fontWeight: "800", color: colors.text },
   inputLabel: { fontSize: 11, fontWeight: "700", color: colors.textSecondary, marginTop: 10 },
   currentRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 14 },
   input: {
-    backgroundColor: colors.background,
+    backgroundColor: colors.inputBg,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.borderStrong,
     borderRadius: 10,
     padding: 10,
     marginTop: 4,
@@ -292,5 +293,5 @@ const makeStyles = (colors) => StyleSheet.create({
     alignItems: "center",
     marginTop: 20,
   },
-  saveModalBtnText: { color: "#FFFFFF", fontWeight: "700", fontSize: 15 },
+  saveModalBtnText: { color: colors.onPrimary, fontWeight: "700", fontSize: 15 },
 });

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -8,6 +8,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 
 import THEME from "../../constants/theme";
+import { useTheme } from "../../store/ThemeContext";
 
 export default function DashboardStatCard({
   title,
@@ -18,6 +19,8 @@ export default function DashboardStatCard({
   iconBackground,
   trend,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.card}>
       {/* Top */}
@@ -44,7 +47,7 @@ export default function DashboardStatCard({
             <Ionicons
               name="trending-up"
               size={12}
-              color={THEME.colors.success}
+              color={colors.successText}
             />
 
             <Text style={styles.trendText}>
@@ -77,12 +80,12 @@ export default function DashboardStatCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   card: {
     width: "48%",
 
     backgroundColor:
-      THEME.colors.card,
+      colors.card,
 
     borderRadius:
       THEME.radius.card,
@@ -93,7 +96,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
 
     borderColor:
-      THEME.colors.border,
+      colors.border,
 
     marginBottom:
       THEME.spacing.cardGap,
@@ -130,7 +133,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
 
     backgroundColor:
-      THEME.colors.greenBg,
+      colors.greenBg,
 
     paddingHorizontal: 8,
 
@@ -147,13 +150,13 @@ const styles = StyleSheet.create({
     fontWeight: "700",
 
     color:
-      THEME.colors.success,
+      colors.successText,
   },
 
   value: {
     ...THEME.typography.statNumber,
 
-    color: THEME.colors.text,
+    color: colors.text,
   },
 
   title: {
@@ -162,7 +165,7 @@ const styles = StyleSheet.create({
     ...THEME.typography.cardTitle,
 
     color:
-      THEME.colors.textSecondary,
+      colors.textSecondary,
   },
 
   subtitle: {
@@ -171,6 +174,6 @@ const styles = StyleSheet.create({
     ...THEME.typography.caption,
 
     color:
-      THEME.colors.textLight,
+      colors.textLight,
   },
 });

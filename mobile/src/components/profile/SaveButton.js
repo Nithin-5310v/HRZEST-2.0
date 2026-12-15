@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   TouchableOpacity,
   Text,
@@ -6,6 +6,7 @@ import {
   ActivityIndicator,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { useTheme } from "../../store/ThemeContext";
 
 export default function SaveButton({
   title = "Save Changes",
@@ -14,6 +15,8 @@ export default function SaveButton({
   disabled = false,
   onPress = () => {},
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const isDisabled = disabled || loading;
 
   return (
@@ -28,7 +31,7 @@ export default function SaveButton({
     >
       {loading ? (
         <ActivityIndicator
-          color="#FFFFFF"
+          color={colors.onPrimary}
           size="small"
         />
       ) : (
@@ -36,7 +39,7 @@ export default function SaveButton({
           <Ionicons
             name={icon}
             size={20}
-            color="#FFFFFF"
+            color={colors.onPrimary}
           />
 
           <Text style={styles.text}>
@@ -48,13 +51,13 @@ export default function SaveButton({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   button: {
     height: 56,
 
     borderRadius: 18,
 
-    backgroundColor: "#2563EB",
+    backgroundColor: colors.primary,
 
     flexDirection: "row",
 
@@ -64,7 +67,7 @@ const styles = StyleSheet.create({
 
     marginTop: 24,
 
-    shadowColor: "#2563EB",
+    shadowColor: colors.primary,
 
     shadowOpacity: 0.25,
 
@@ -79,6 +82,7 @@ const styles = StyleSheet.create({
   },
 
   disabledButton: {
+    // A fixed grey behind the white label in both modes (4.97:1).
     backgroundColor: "#667085",
 
     shadowOpacity: 0,
@@ -89,7 +93,7 @@ const styles = StyleSheet.create({
   text: {
     marginLeft: 10,
 
-    color: "#FFFFFF",
+    color: colors.onPrimary,
 
     fontSize: 16,
 

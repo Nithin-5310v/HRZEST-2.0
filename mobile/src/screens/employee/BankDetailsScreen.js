@@ -108,14 +108,14 @@ export default function BankDetailsScreen() {
 
       {loading ? (
         <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
-          <ActivityIndicator size="large" color={colors.primary} />
+          <ActivityIndicator size="large" color={colors.primaryText} />
         </View>
       ) : (
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
           {/* Summary Card */}
           <View style={styles.summaryCard}>
             <View style={styles.avatar}>
-              <Ionicons name="card" size={24} color="#FFFFFF" />
+              <Ionicons name="card" size={24} color={colors.onPrimary} />
             </View>
 
             <View style={styles.summaryText}>
@@ -124,7 +124,7 @@ export default function BankDetailsScreen() {
             </View>
 
             <TouchableOpacity accessibilityRole="button" accessibilityLabel="Edit" style={styles.editBtn} onPress={() => setModalVisible(true)}>
-              <Ionicons name="create-outline" size={20} color={colors.primary} />
+              <Ionicons name="create-outline" size={20} color={colors.primaryText} />
             </TouchableOpacity>
           </View>
 
@@ -150,7 +150,7 @@ export default function BankDetailsScreen() {
             </View>
 
             <Text style={styles.inputLabel}>BANK NAME</Text>
-            <TextInput style={styles.input} value={editBankName} onChangeText={setEditBankName} placeholder="e.g. HDFC Bank" />
+            <TextInput style={styles.input} value={editBankName} onChangeText={setEditBankName} placeholderTextColor={colors.placeholder} placeholder="e.g. HDFC Bank" />
 
             <Text style={styles.inputLabel}>ACCOUNT HOLDER NAME</Text>
             <TextInput style={styles.input} value={editAccountName} onChangeText={setEditAccountName} />
@@ -169,7 +169,7 @@ export default function BankDetailsScreen() {
 
             <TouchableOpacity accessibilityRole="button" style={styles.saveModalBtn} onPress={handleSave} disabled={saving}>
               {saving ? (
-                <ActivityIndicator color="#FFFFFF" />
+                <ActivityIndicator color={colors.onPrimary} />
               ) : (
                 <Text style={styles.saveModalBtnText}>Save Bank Details</Text>
               )}
@@ -198,7 +198,7 @@ const makeStyles = (colors) => StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 24,
-    backgroundColor: "#16A34A",
+    backgroundColor: colors.success,
     justifyContent: "center",
     alignItems: "center",
     marginRight: 14,
@@ -214,15 +214,15 @@ const makeStyles = (colors) => StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
   },
-  modalOverlay: { flex: 1, backgroundColor: "rgba(15, 23, 42, 0.75)", justifyContent: "center", padding: 20 },
+  modalOverlay: { flex: 1, backgroundColor: colors.overlay, justifyContent: "center", padding: 20 },
   modalContent: { backgroundColor: colors.card, borderRadius: 24, padding: 24 },
   modalHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 16 },
   modalTitle: { fontSize: 16, fontWeight: "800", color: colors.text },
   inputLabel: { fontSize: 11, fontWeight: "700", color: colors.textSecondary, marginTop: 10 },
   input: {
-    backgroundColor: colors.background,
+    backgroundColor: colors.inputBg,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.borderStrong,
     borderRadius: 10,
     padding: 10,
     marginTop: 4,
@@ -236,5 +236,5 @@ const makeStyles = (colors) => StyleSheet.create({
     alignItems: "center",
     marginTop: 20,
   },
-  saveModalBtnText: { color: "#FFFFFF", fontWeight: "700", fontSize: 15 },
+  saveModalBtnText: { color: colors.onPrimary, fontWeight: "700", fontSize: 15 },
 });

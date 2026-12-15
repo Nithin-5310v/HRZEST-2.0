@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -6,26 +6,30 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
+import { useTheme } from "../../store/ThemeContext";
+
 export default function BreakdownRow({
   icon,
   label,
   value,
-  color = "#2563EB",
-  background = "#EEF4FF",
-  valueColor = "#101828",
+  color,
+  background,
+  valueColor,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.container}>
       <View
         style={[
           styles.iconContainer,
-          { backgroundColor: background },
+          { backgroundColor: background || colors.primaryLight },
         ]}
       >
         <Ionicons
           name={icon}
           size={20}
-          color={color}
+          color={color || colors.primaryText}
         />
       </View>
 
@@ -36,7 +40,7 @@ export default function BreakdownRow({
       <Text
         style={[
           styles.value,
-          { color: valueColor },
+          { color: valueColor || colors.text },
         ]}
       >
         {value}
@@ -45,7 +49,7 @@ export default function BreakdownRow({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     flexDirection: "row",
     alignItems: "center",
@@ -53,7 +57,7 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
 
     borderBottomWidth: 1,
-    borderBottomColor: "#EEF1F5",
+    borderBottomColor: colors.divider,
   },
 
   iconContainer: {
@@ -75,7 +79,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "600",
 
-    color: "#344054",
+    color: colors.textSecondary,
   },
 
   value: {

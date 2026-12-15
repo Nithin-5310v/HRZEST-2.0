@@ -115,7 +115,7 @@ export default function RequestOvertimeCard({ approver, defaultStart, defaultEnd
     <View style={styles.card} testID="request-overtime-card">
       <View style={styles.titleRow}>
         <View style={styles.iconWrap}>
-          <Ionicons name="time" size={18} color={colors.primary} />
+          <Ionicons name="time" size={18} color={colors.primaryText} />
         </View>
         <View style={{ flex: 1 }}>
           <Text style={styles.title}>Request overtime</Text>
@@ -163,18 +163,18 @@ export default function RequestOvertimeCard({ approver, defaultStart, defaultEnd
             <View style={styles.stepper}>
               <TouchableOpacity style={styles.stepBtn} onPress={() => step(setter, value, -STEP_MIN)}
                 accessibilityLabel={`${label} earlier`}>
-                <Ionicons name="remove" size={20} color={colors.primary} />
+                <Ionicons name="remove" size={20} color={colors.primaryText} />
               </TouchableOpacity>
               <Text style={styles.hours} testID={id}>{value}</Text>
               <TouchableOpacity style={styles.stepBtn} onPress={() => step(setter, value, STEP_MIN)}
                 accessibilityLabel={`${label} later`}>
-                <Ionicons name="add" size={20} color={colors.primary} />
+                <Ionicons name="add" size={20} color={colors.primaryText} />
               </TouchableOpacity>
             </View>
           </View>
         ))}
       </View>
-      <Text style={[styles.lengthNote, (length < MIN_LEN || length > MAX_LEN) && { color: colors.danger || "#dc2626" }]}
+      <Text style={[styles.lengthNote, (length < MIN_LEN || length > MAX_LEN) && { color: colors.dangerText }]}
         testID="ot-length">
         {fmtLength(length)} of overtime{toMinutes(end) < toMinutes(start) ? ", ending after midnight" : ""}
       </Text>
@@ -198,9 +198,9 @@ export default function RequestOvertimeCard({ approver, defaultStart, defaultEnd
         accessibilityRole="button"
         testID="ot-submit"
       >
-        {sending ? <ActivityIndicator color="#fff" /> : (
+        {sending ? <ActivityIndicator color={colors.onPrimary} /> : (
           <>
-            <Ionicons name="send" size={16} color="#fff" />
+            <Ionicons name="send" size={16} color={colors.onPrimary} />
             <Text style={styles.submitText}>Send request</Text>
           </>
         )}
@@ -239,7 +239,7 @@ const makeStyles = (colors) => StyleSheet.create({
   chipDay: { fontSize: 10.5, fontWeight: "700", color: colors.textSecondary },
   chipNum: { fontSize: 17, fontWeight: "800", color: colors.text, marginVertical: 1 },
   chipMon: { fontSize: 10.5, fontWeight: "600", color: colors.textLight },
-  chipTextOn: { color: "#fff" },
+  chipTextOn: { color: colors.onPrimary },
   stepper: {
     flexDirection: "row", alignItems: "center", justifyContent: "space-between",
     borderWidth: 1, borderColor: colors.border, borderRadius: 14, padding: 6, backgroundColor: colors.background,
@@ -257,5 +257,5 @@ const makeStyles = (colors) => StyleSheet.create({
     marginTop: 16, height: 48, borderRadius: 14, backgroundColor: colors.primary,
     flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8,
   },
-  submitText: { color: "#fff", fontSize: 15, fontWeight: "800" },
+  submitText: { color: colors.onPrimary, fontSize: 15, fontWeight: "800" },
 });

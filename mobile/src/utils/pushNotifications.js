@@ -38,6 +38,9 @@ if (!IS_EXPO_GO) {
   });
 }
 
+// The token this device registered, kept for sign-out (see devicePushToken).
+let registeredToken = null;
+
 export async function registerForPushNotifications(user) {
   if (!user || (user.role !== 'employee' && user.role !== 'admin')) return;
   if (IS_EXPO_GO) return;
@@ -63,6 +66,7 @@ export async function registerForPushNotifications(user) {
 
     const { data: expoPushToken } = await Notifications.getExpoPushTokenAsync({ projectId });
     if (!expoPushToken) return;
+    registeredToken = expoPushToken;
 
     if (user.role === 'employee') {
       await registerEmployeePushToken(expoPushToken, Platform.OS);
@@ -71,5 +75,26 @@ export async function registerForPushNotifications(user) {
     }
   } catch (_) {
     // Best-effort, deliberately silent -- must never block or crash login.
+  }
+}
+
+// This device's push token for sign-out, so the server stops sending the
+// signed-out account's notifications here: the one registered this run, or
+// (after an app restart, when registration hasn't run) Expo's, without ever
+// asking for permission. null when there is none or it takes over 3 seconds:
+// sign-out must never wait on it.
+export async function devicePushToken() {
+  if (registeredToken) return registeredToken;
+  if (IS_EXPO_GO) return null;
+  const projectId = Constants.expoConfig?.extra?.eas?.projectId;
+  if (!projectId) return null;
+  try {
+    const { status } = await Notifications.getPermissionsAsync();
+    if (status !== 'granted') return null;
+    const lookup = Notifications.getExpoPushTokenAsync({ projectId }).then((r) => r?.data || null);
+    const timeout = new Promise((resolve) => setTimeout(() => resolve(null), 3000));
+    return await Promise.race([lookup, timeout]);
+  } catch (_) {
+    return null;
   }
 }

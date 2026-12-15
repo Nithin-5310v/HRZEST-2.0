@@ -1,12 +1,15 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
   StyleSheet,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { useTheme } from "../../store/ThemeContext";
 
 export default function PoliciesHeaderCard() {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.container}>
       <View style={styles.left}>
@@ -14,7 +17,7 @@ export default function PoliciesHeaderCard() {
           <Ionicons
             name="document-text-outline"
             size={34}
-            color="#2563EB"
+            color={colors.primaryText}
           />
         </View>
 
@@ -35,7 +38,7 @@ export default function PoliciesHeaderCard() {
         <Ionicons
           name="shield-checkmark"
           size={18}
-          color="#16A34A"
+          color={colors.successText}
         />
 
         <Text style={styles.badgeText}>
@@ -46,9 +49,9 @@ export default function PoliciesHeaderCard() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 24,
 
@@ -57,9 +60,9 @@ const styles = StyleSheet.create({
     marginBottom: 18,
 
     borderWidth: 1,
-    borderColor: "#E7EDF5",
+    borderColor: colors.border,
 
-    shadowColor: "#000",
+    shadowColor: colors.shadow,
     shadowOpacity: 0.05,
     shadowRadius: 12,
     shadowOffset: {
@@ -80,7 +83,7 @@ const styles = StyleSheet.create({
 
     borderRadius: 18,
 
-    backgroundColor: "#EEF4FF",
+    backgroundColor: colors.primaryLight,
 
     justifyContent: "center",
     alignItems: "center",
@@ -99,7 +102,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#101828",
+    color: colors.text,
   },
 
   subtitle: {
@@ -109,7 +112,7 @@ const styles = StyleSheet.create({
 
     lineHeight: 22,
 
-    color: "#475467",
+    color: colors.textSecondary,
   },
 
   badge: {
@@ -121,7 +124,7 @@ const styles = StyleSheet.create({
 
     alignItems: "center",
 
-    backgroundColor: "#ECFDF5",
+    backgroundColor: colors.greenBg,
 
     paddingHorizontal: 14,
 
@@ -133,7 +136,7 @@ const styles = StyleSheet.create({
   badgeText: {
     marginLeft: 6,
 
-    color: "#16A34A",
+    color: colors.successText,
 
     fontWeight: "700",
 

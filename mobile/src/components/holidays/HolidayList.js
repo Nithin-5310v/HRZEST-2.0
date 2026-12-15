@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -7,10 +7,13 @@ import {
 } from "react-native";
 
 import HolidayCard from "./HolidayCard";
+import { useTheme } from "../../store/ThemeContext";
 
 export default function HolidayList({
   holidays = [],
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.container}>
       <Text style={styles.title}>
@@ -41,7 +44,7 @@ export default function HolidayList({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     marginTop: 24,
   },
@@ -49,7 +52,7 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 20,
     fontWeight: "800",
-    color: "#101828",
+    color: colors.text,
     marginBottom: 16,
     letterSpacing: -0.3,
   },

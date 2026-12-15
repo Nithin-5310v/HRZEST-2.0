@@ -111,7 +111,7 @@ export default function RegistrationDocumentsScreen({ navigation }) {
                 activeOpacity={0.8}
               >
                 <View style={styles.docIcon}>
-                  <Ionicons name={picked ? "checkmark-circle" : slot.icon} size={22} color={picked ? colors.success : colors.primary} />
+                  <Ionicons name={picked ? "checkmark-circle" : slot.icon} size={22} color={picked ? colors.successText : colors.primaryText} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.docLabel}>{slot.label}</Text>
@@ -123,7 +123,7 @@ export default function RegistrationDocumentsScreen({ navigation }) {
           })}
 
           <TouchableOpacity accessibilityRole="button" style={styles.submitBtn} onPress={handleSubmit} disabled={uploading} activeOpacity={0.85}>
-            {uploading ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.submitBtnText}>Submit for Review</Text>}
+            {uploading ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.submitBtnText}>Submit for Review</Text>}
           </TouchableOpacity>
         </View>
       </ScrollView>
@@ -151,5 +151,5 @@ const makeStyles = (colors) => StyleSheet.create({
     height: 48, borderRadius: 14, backgroundColor: colors.primary,
     justifyContent: "center", alignItems: "center", marginTop: 6,
   },
-  submitBtnText: { fontSize: 13, fontWeight: "800", color: "#FFFFFF" },
+  submitBtnText: { fontSize: 13, fontWeight: "800", color: colors.onPrimary },
 });

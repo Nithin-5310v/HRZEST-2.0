@@ -1,36 +1,41 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
   StyleSheet,
 } from "react-native";
 
+import { useTheme } from "../../store/ThemeContext";
+
 export default function HolidayLegend() {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+
   const items = [
     {
       title: "Public Holiday",
-      color: "#EF4444",
-      background: "#FEF2F2",
+      color: colors.dangerText,
+      background: colors.redBg,
     },
     {
       title: "Company Holiday",
-      color: "#2563EB",
-      background: "#EEF4FF",
+      color: colors.primaryText,
+      background: colors.primaryLight,
     },
     {
       title: "Optional Holiday",
-      color: "#7C3AED",
-      background: "#F5F3FF",
+      color: colors.purple,
+      background: colors.purpleBg,
     },
     {
       title: "Today",
-      color: "#22C55E",
-      background: "#ECFDF5",
+      color: colors.successText,
+      background: colors.greenBg,
     },
     {
       title: "Working Day",
-      color: "#667085",
-      background: "#F4F6F9",
+      color: colors.textLight,
+      background: colors.surfaceAlt,
     },
   ];
 
@@ -70,18 +75,18 @@ export default function HolidayLegend() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     marginTop: 22,
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 22,
 
     padding: 18,
 
     borderWidth: 1,
-    borderColor: "#E6E9EF",
+    borderColor: colors.border,
 
     shadowColor: "#101828",
     shadowOpacity: 0.04,
@@ -97,7 +102,7 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 16,
     fontWeight: "800",
-    color: "#101828",
+    color: colors.text,
     marginBottom: 14,
   },
 
@@ -142,6 +147,6 @@ const styles = StyleSheet.create({
 
     fontWeight: "700",
 
-    color: "#344054",
+    color: colors.textSecondary,
   },
 });

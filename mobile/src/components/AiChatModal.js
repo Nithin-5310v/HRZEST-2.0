@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   View,
   Text,
@@ -14,8 +14,11 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { fetchAiHelpdeskResponse } from "../api/client";
+import { useTheme } from "../store/ThemeContext";
 
 export default function AiChatModal({ visible, onClose }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const [messages, setMessages] = useState([
     {
       id: "welcome",
@@ -81,12 +84,12 @@ export default function AiChatModal({ visible, onClose }) {
         >
           {/* Header */}
           <LinearGradient
-            colors={["#101828", "#1E293B"]}
+            colors={colors.brandGradient}
             style={styles.header}
           >
             <View style={styles.headerLeft}>
               <View style={styles.botAvatar}>
-                <Ionicons name="sparkles" size={18} color="#60A5FA" />
+                <Ionicons name="sparkles" size={18} color={colors.onBrand} />
               </View>
               <View style={{ marginLeft: 10 }}>
                 <Text style={styles.headerTitle}>AI HR Assistant</Text>
@@ -94,7 +97,7 @@ export default function AiChatModal({ visible, onClose }) {
               </View>
             </View>
             <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close" style={styles.closeBtn} onPress={onClose}>
-              <Ionicons name="close" size={24} color="#667085" />
+              <Ionicons name="close" size={24} color={colors.onBrandMuted} />
             </TouchableOpacity>
           </LinearGradient>
 
@@ -107,7 +110,7 @@ export default function AiChatModal({ visible, onClose }) {
                   style={styles.promptChip}
                   onPress={() => handleSend(prompt)}
                 >
-                  <Ionicons name="flash-outline" size={12} color="#0284C7" style={{ marginRight: 4 }} />
+                  <Ionicons name="flash-outline" size={12} color={colors.primaryText} style={{ marginRight: 4 }} />
                   <Text style={styles.promptText}>{prompt}</Text>
                 </TouchableOpacity>
               ))}
@@ -139,7 +142,7 @@ export default function AiChatModal({ visible, onClose }) {
             ))}
             {loading && (
               <View style={[styles.msgBubble, styles.botBubble, { flexDirection: "row", alignItems: "center" }]}>
-                <ActivityIndicator size="small" color="#0284C7" style={{ marginRight: 8 }} />
+                <ActivityIndicator size="small" color={colors.primaryText} style={{ marginRight: 8 }} />
                 <Text style={styles.botMsgText}>AI is thinking...</Text>
               </View>
             )}
@@ -150,7 +153,7 @@ export default function AiChatModal({ visible, onClose }) {
             <TextInput
               style={styles.textInput}
               placeholder="Ask AI HR anything..."
-              placeholderTextColor="#667085"
+              placeholderTextColor={colors.placeholder}
               value={input}
               onChangeText={setInput}
               onSubmitEditing={() => handleSend()}
@@ -160,7 +163,7 @@ export default function AiChatModal({ visible, onClose }) {
               disabled={!input.trim() || loading}
               onPress={() => handleSend()}
             >
-              <Ionicons name="send" size={18} color="#FFFFFF" />
+              <Ionicons name="send" size={18} color={colors.onPrimary} />
             </TouchableOpacity>
           </View>
         </KeyboardAvoidingView>
@@ -169,15 +172,15 @@ export default function AiChatModal({ visible, onClose }) {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: "rgba(15, 23, 42, 0.6)",
+    backgroundColor: colors.overlay,
     justifyContent: "flex-end",
   },
   modalContainer: {
     height: "82%",
-    backgroundColor: "#F4F6F9",
+    backgroundColor: colors.background,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     overflow: "hidden",
@@ -197,36 +200,36 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 19,
-    backgroundColor: "rgba(56, 189, 248, 0.2)",
+    backgroundColor: "rgba(255, 255, 255, 0.18)",
     justifyContent: "center",
     alignItems: "center",
   },
   headerTitle: {
     fontSize: 14,
     fontWeight: "800",
-    color: "#FFFFFF",
+    color: colors.onBrand,
   },
   headerSubtitle: {
     fontSize: 11,
-    color: "#667085",
+    color: colors.onBrandMuted,
     marginTop: 1,
   },
   closeBtn: {
     padding: 6,
   },
   promptsContainer: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.surface,
     paddingVertical: 10,
     paddingHorizontal: 12,
     borderBottomWidth: 1,
-    borderBottomColor: "#E4E7EC",
+    borderBottomColor: colors.border,
   },
   promptChip: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#F0F9FF",
+    backgroundColor: colors.primaryLight,
     borderWidth: 1,
-    borderColor: "#BAE6FD",
+    borderColor: colors.border,
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 16,
@@ -234,7 +237,7 @@ const styles = StyleSheet.create({
   },
   promptText: {
     fontSize: 11,
-    color: "#0369A1",
+    color: colors.primaryText,
     fontWeight: "600",
   },
   messagesList: {
@@ -248,51 +251,53 @@ const styles = StyleSheet.create({
   },
   userBubble: {
     alignSelf: "flex-end",
-    backgroundColor: "#0284C7",
+    backgroundColor: colors.primary,
     borderBottomRightRadius: 2,
   },
   botBubble: {
     alignSelf: "flex-start",
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.surfaceAlt,
     borderBottomLeftRadius: 2,
     borderWidth: 1,
-    borderColor: "#E4E7EC",
+    borderColor: colors.border,
   },
   msgText: {
     fontSize: 13,
     lineHeight: 18,
   },
   userMsgText: {
-    color: "#FFFFFF",
+    color: colors.onPrimary,
     fontWeight: "500",
   },
   botMsgText: {
-    color: "#1E293B",
+    color: colors.text,
     fontWeight: "400",
   },
   inputRow: {
     flexDirection: "row",
     alignItems: "center",
     padding: 12,
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.surface,
     borderTopWidth: 1,
-    borderTopColor: "#E4E7EC",
+    borderTopColor: colors.border,
   },
   textInput: {
     flex: 1,
     height: 44,
-    backgroundColor: "#EEF1F5",
+    backgroundColor: colors.inputBg,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
     borderRadius: 22,
     paddingHorizontal: 16,
     fontSize: 13,
-    color: "#101828",
+    color: colors.text,
     marginRight: 10,
   },
   sendBtn: {
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: "#0284C7",
+    backgroundColor: colors.primary,
     justifyContent: "center",
     alignItems: "center",
   },

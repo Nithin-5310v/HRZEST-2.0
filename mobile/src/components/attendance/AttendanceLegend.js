@@ -1,30 +1,37 @@
-import React from "react";
+import React, { useMemo } from "react";
 import { View, Text, StyleSheet } from "react-native";
 
-const LEGENDS = [
+import { useTheme } from "../../store/ThemeContext";
+
+// The same fills AttendanceCalendar marks the days with (orange and purple
+// have no fill token; see there).
+const legends = (colors) => [
   {
     label: "Present",
-    color: "#22C55E",
+    fill: colors.success,
   },
   {
     label: "Absent",
-    color: "#EF4444",
+    fill: colors.danger,
   },
   {
     label: "Late",
-    color: "#F59E0B",
+    fill: colors.warning,
   },
   {
     label: "Half Day",
-    color: "#FB923C",
+    fill: "#C2410C",
   },
   {
     label: "Holiday",
-    color: "#8B5CF6",
+    fill: "#7C3AED",
   },
 ];
 
 export default function AttendanceLegend() {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const LEGENDS = legends(colors);
   return (
     <View style={styles.card}>
       <Text style={styles.title}>
@@ -41,7 +48,7 @@ export default function AttendanceLegend() {
               style={[
                 styles.dot,
                 {
-                  backgroundColor: item.color,
+                  backgroundColor: item.fill,
                 },
               ]}
             />
@@ -56,11 +63,11 @@ export default function AttendanceLegend() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   card: {
     marginTop: 18,
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 20,
 
@@ -68,7 +75,7 @@ const styles = StyleSheet.create({
     paddingVertical: 18,
 
     borderWidth: 1,
-    borderColor: "#EEF1F5",
+    borderColor: colors.border,
 
     shadowColor: "#000",
     shadowOpacity: 0.05,
@@ -83,7 +90,7 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 16,
     fontWeight: "700",
-    color: "#2563EB",
+    color: colors.primaryText,
 
     marginBottom: 14,
   },
@@ -114,6 +121,6 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 14,
     fontWeight: "600",
-    color: "#344054",
+    color: colors.textSecondary,
   },
 });

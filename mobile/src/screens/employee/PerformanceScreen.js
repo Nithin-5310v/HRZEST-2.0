@@ -35,7 +35,7 @@ function ReviewCard({ review, onSubmitComment, submittingId }) {
       <View style={styles.reviewHeader}>
         <Text style={styles.reviewQuarter}>Q{review.quarter} {review.year}</Text>
         <View style={styles.ratingPill}>
-          <Ionicons name="star" size={12} color={colors.warning} />
+          <Ionicons name="star" size={12} color={colors.warningText} />
           <Text style={styles.ratingPillText}>{review.overall_rating_label}</Text>
         </View>
       </View>
@@ -66,6 +66,7 @@ function ReviewCard({ review, onSubmitComment, submittingId }) {
       <TextInput
         style={styles.commentInput}
         placeholder="Add your comment on this review..."
+        placeholderTextColor={colors.placeholder}
         value={comment}
         onChangeText={setComment}
         multiline
@@ -76,7 +77,7 @@ function ReviewCard({ review, onSubmitComment, submittingId }) {
         disabled={isSubmitting}
       >
         {isSubmitting ? (
-          <ActivityIndicator color="#FFFFFF" size="small" />
+          <ActivityIndicator color={colors.onPrimary} size="small" />
         ) : (
           <Text style={styles.commentBtnText}>{review.employee_comment ? "Update Comment" : "Submit Comment"}</Text>
         )}
@@ -222,21 +223,21 @@ const makeStyles = (colors) => StyleSheet.create({
     paddingVertical: 4,
     borderRadius: 20,
   },
-  ratingPillText: { fontSize: 11.5, fontWeight: "700", color: colors.warning },
+  ratingPillText: { fontSize: 11.5, fontWeight: "700", color: colors.warningText },
   reviewStatus: { fontSize: 11.5, color: colors.textSecondary, fontWeight: "600", marginTop: 3 },
   kpiSection: { marginTop: 14, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 10 },
   kpiRow: { flexDirection: "row", alignItems: "center", paddingVertical: 6 },
   kpiTitle: { fontSize: 13, fontWeight: "700", color: colors.text },
   kpiTarget: { fontSize: 11.5, color: colors.textLight, marginTop: 2 },
-  kpiRating: { fontSize: 13, fontWeight: "800", color: colors.primary },
+  kpiRating: { fontSize: 13, fontWeight: "800", color: colors.primaryText },
   feedbackBox: { backgroundColor: colors.primaryLight, borderRadius: 12, padding: 12, marginTop: 12 },
-  feedbackLabel: { fontSize: 10.5, fontWeight: "800", color: colors.primary, letterSpacing: 0.4 },
+  feedbackLabel: { fontSize: 10.5, fontWeight: "800", color: colors.primaryText, letterSpacing: 0.4 },
   feedbackText: { fontSize: 13, color: colors.text, marginTop: 6, lineHeight: 18 },
   commentLabel: { fontSize: 10.5, fontWeight: "800", color: colors.textSecondary, letterSpacing: 0.4, marginTop: 14 },
   commentInput: {
-    backgroundColor: colors.background,
+    backgroundColor: colors.inputBg,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.borderStrong,
     borderRadius: 10,
     padding: 10,
     marginTop: 6,
@@ -252,5 +253,5 @@ const makeStyles = (colors) => StyleSheet.create({
     alignItems: "center",
     marginTop: 10,
   },
-  commentBtnText: { color: "#FFFFFF", fontWeight: "700", fontSize: 13 },
+  commentBtnText: { color: colors.onPrimary, fontWeight: "700", fontSize: 13 },
 });

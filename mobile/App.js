@@ -1,13 +1,13 @@
-import React from "react";
+import React, { useMemo } from "react";
 import { View, Image, Text, ActivityIndicator } from "react-native";
-import { NavigationContainer } from "@react-navigation/native";
+import { NavigationContainer, DefaultTheme, DarkTheme } from "@react-navigation/native";
 import { createStackNavigator } from "@react-navigation/stack";
 import { StatusBar } from "expo-status-bar";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { AuthProvider, useAuth } from "./src/store/AuthContext";
-import { ThemeProvider } from "./src/store/ThemeContext";
+import { ThemeProvider, useTheme, navigationTheme, THEMES } from "./src/store/ThemeContext";
 import LaunchCountdownScreen from "./src/screens/LaunchCountdownScreen";
 import LoginScreen from "./src/screens/LoginScreen";
 import CompanySignupScreen from "./src/screens/CompanySignupScreen";
@@ -81,6 +81,25 @@ function RootNavigator() {
   return <AuthNavigator />;
 }
 
+// The navigator's own colours (stack cards, tab bars, drawers) and the
+// phone's status bar follow the light/dark setting once signed in. The
+// signed-out screens and the app lock keep the website's light public look.
+function ThemedNavigation({ children }) {
+  const { isDark } = useTheme();
+  const { user, loading, locked } = useAuth();
+  const dark = isDark && !!user && !loading && !locked;
+  const theme = useMemo(
+    () => navigationTheme(dark ? THEMES.dark : THEMES.light, dark ? DarkTheme : DefaultTheme),
+    [dark],
+  );
+  return (
+    <NavigationContainer theme={theme}>
+      <StatusBar style={dark ? "light" : "dark"} />
+      {children}
+    </NavigationContainer>
+  );
+}
+
 // SafeAreaProvider at the root, not just the one each navigator adds: the
 // launch and app-lock screens render outside any navigator, and on web the
 // safe-area SafeAreaView throws without a provider above it.
@@ -92,12 +111,11 @@ export default function App() {
       <GestureHandlerRootView style={{ flex: 1 }}>
         <ThemeProvider>
           <AuthProvider>
-            <NavigationContainer>
-              <StatusBar style="dark" />
+            <ThemedNavigation>
               <ErrorBoundary>
                 <RootNavigator />
               </ErrorBoundary>
-            </NavigationContainer>
+            </ThemedNavigation>
           </AuthProvider>
         </ThemeProvider>
       </GestureHandlerRootView>

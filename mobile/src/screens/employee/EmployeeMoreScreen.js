@@ -1,7 +1,6 @@
 import React from "react";
 
 import MoreGrid from "../../components/MoreGrid";
-import { employeeLogout } from "../../api/client";
 import { useAuth } from "../../store/AuthContext";
 
 // The employee's More tab: the screens that used to sit in the side menu.
@@ -47,12 +46,9 @@ const FOOTER = [{ label: "Settings", detail: "Notifications, security", route: "
 
 export default function EmployeeMoreScreen({ navigation }) {
   const { user, signOut, switchBackToHr } = useAuth();
-  const handleSignOut = async () => {
-    try {
-      await employeeLogout();
-    } catch (_) {}
-    signOut();
-  };
+  // signOut() ends the app sign-in itself, with this device's push token
+  // (a call here first would end it without, leaving the device registered).
+  const handleSignOut = () => signOut();
   // An HR or owner-admin account viewing its own employee side
   // (AdminMoreScreen's switch). Older saved switches have no returnPanel: HR.
   const toAdmin = user?.returnPanel === "admin";

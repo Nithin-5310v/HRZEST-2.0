@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 
 import {
   View,
@@ -8,7 +8,7 @@ import {
 
 import { Ionicons } from "@expo/vector-icons";
 
-import COMPOFF_THEME from "../../constants/compOffTheme";
+import { useTheme } from "../../store/ThemeContext";
 
 export default function CompOffAnalyticsCard({
   weeklyHours,
@@ -16,38 +16,40 @@ export default function CompOffAnalyticsCard({
   averageHours,
   approvalRate,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
 
   const analytics = [
     {
       title: "Weekly OT",
       value: `${weeklyHours}h`,
       icon: "calendar-outline",
-      color: "#2563EB",
-      background: "#EEF4FF",
+      color: colors.primaryText,
+      background: colors.primaryLight,
     },
 
     {
       title: "Monthly OT",
       value: `${monthlyHours}h`,
       icon: "time-outline",
-      color: "#7C3AED",
-      background: "#F3E8FF",
+      color: colors.purple,
+      background: colors.purpleBg,
     },
 
     {
       title: "Average",
       value: `${averageHours}h`,
       icon: "analytics-outline",
-      color: "#10B981",
-      background: "#ECFDF5",
+      color: colors.successText,
+      background: colors.greenBg,
     },
 
     {
       title: "Approval",
       value: `${approvalRate}%`,
       icon: "checkmark-done-outline",
-      color: "#F59E0B",
-      background: "#FEF3C7",
+      color: colors.warningText,
+      background: colors.yellowBg,
     },
   ];
 
@@ -76,7 +78,7 @@ export default function CompOffAnalyticsCard({
           <Ionicons
             name="bar-chart"
             size={24}
-            color={COMPOFF_THEME.colors.primary}
+            color={colors.primaryText}
           />
 
         </View>
@@ -163,11 +165,11 @@ export default function CompOffAnalyticsCard({
 
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
 
   card: {
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 24,
 
@@ -178,9 +180,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
 
     borderColor:
-      COMPOFF_THEME.colors.border,
-
-    ...COMPOFF_THEME.shadow,
+      colors.border,
   },
 
   header: {
@@ -201,7 +201,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
 
     color:
-      COMPOFF_THEME.colors.textPrimary,
+      colors.text,
   },
 
   subtitle: {
@@ -211,7 +211,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
 
     color:
-      COMPOFF_THEME.colors.textMuted,
+      colors.textSecondary,
   },
 
   iconContainer: {
@@ -223,7 +223,7 @@ const styles = StyleSheet.create({
     borderRadius: 18,
 
     backgroundColor:
-      COMPOFF_THEME.colors.primaryLight,
+      colors.primaryLight,
 
     justifyContent: "center",
 
@@ -243,7 +243,7 @@ const styles = StyleSheet.create({
 
     width: "48%",
 
-    backgroundColor: "#F4F6F9",
+    backgroundColor: colors.surfaceAlt,
 
     borderRadius: 20,
 
@@ -276,7 +276,7 @@ const styles = StyleSheet.create({
     fontWeight: "900",
 
     color:
-      COMPOFF_THEME.colors.textPrimary,
+      colors.text,
   },
 
   label: {
@@ -288,7 +288,7 @@ const styles = StyleSheet.create({
     fontWeight: "700",
 
     color:
-      COMPOFF_THEME.colors.textMuted,
+      colors.textSecondary,
   },
 
   progressSection: {
@@ -312,7 +312,7 @@ const styles = StyleSheet.create({
     fontWeight: "700",
 
     color:
-      COMPOFF_THEME.colors.textSecondary,
+      colors.textSecondary,
   },
 
   progressPercent: {
@@ -322,7 +322,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
 
     color:
-      COMPOFF_THEME.colors.primary,
+      colors.primaryText,
   },
 
   progressBackground: {
@@ -332,7 +332,7 @@ const styles = StyleSheet.create({
     borderRadius: 20,
 
     backgroundColor:
-      COMPOFF_THEME.colors.divider,
+      colors.divider,
 
     overflow: "hidden",
   },
@@ -344,7 +344,7 @@ const styles = StyleSheet.create({
     borderRadius: 20,
 
     backgroundColor:
-      COMPOFF_THEME.colors.primary,
+      colors.primary,
   },
 
 });

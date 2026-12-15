@@ -24,7 +24,6 @@ SLUG = "att-test-suite"
 def sent(monkeypatch):
     mails = []
     monkeypatch.setattr(auth, "get_email_config", lambda: {"host": "smtp.test"})
-    monkeypatch.setattr(auth, "send_email_smtp", lambda to, subject, html, cfg: mails.append(html))
     monkeypatch.setattr(auth, "send_email_async", lambda to, subject, html, cfg: mails.append(html))
     return mails
 

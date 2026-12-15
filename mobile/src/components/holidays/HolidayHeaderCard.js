@@ -1,10 +1,13 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
   StyleSheet,
 } from "react-native";
+import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
+
+import { useTheme } from "../../store/ThemeContext";
 
 // The holidays table (app.py's init_db) only has date + name -- no
 // public/company/optional type classification exists anywhere on the
@@ -17,14 +20,21 @@ export default function HolidayHeaderCard({
   totalHolidays = 0,
   upcomingCount = 0,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
-    <View style={styles.container}>
+    <LinearGradient
+      colors={colors.brandGradient}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 1, y: 1 }}
+      style={styles.container}
+    >
       <View style={styles.topRow}>
         <View style={styles.iconContainer}>
           <Ionicons
             name="calendar-outline"
             size={30}
-            color="#FFFFFF"
+            color={colors.onBrand}
           />
         </View>
 
@@ -54,7 +64,7 @@ export default function HolidayHeaderCard({
           <Ionicons
             name="calendar-clear-outline"
             size={22}
-            color="#2563EB"
+            color={colors.primaryText}
           />
 
           <Text style={styles.statNumber}>
@@ -70,7 +80,7 @@ export default function HolidayHeaderCard({
           <Ionicons
             name="flag-outline"
             size={22}
-            color="#22C55E"
+            color={colors.successText}
           />
 
           <Text style={styles.statNumber}>
@@ -82,15 +92,13 @@ export default function HolidayHeaderCard({
           </Text>
         </View>
       </View>
-    </View>
+    </LinearGradient>
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     marginTop: 12,
-
-    backgroundColor: "#2563EB",
 
     borderRadius: 24,
 
@@ -130,7 +138,7 @@ const styles = StyleSheet.create({
   },
 
   title: {
-    color: "#FFFFFF",
+    color: colors.onBrand,
     fontSize: 24,
     fontWeight: "800",
   },
@@ -138,7 +146,7 @@ const styles = StyleSheet.create({
   subtitle: {
     marginTop: 4,
 
-    color: "rgba(255,255,255,0.82)",
+    color: colors.onBrandMuted,
 
     fontSize: 14,
 
@@ -158,7 +166,7 @@ const styles = StyleSheet.create({
   },
 
   yearLabel: {
-    color: "rgba(255,255,255,0.75)",
+    color: colors.onBrandMuted,
 
     fontSize: 13,
 
@@ -168,7 +176,7 @@ const styles = StyleSheet.create({
   year: {
     marginTop: 4,
 
-    color: "#FFFFFF",
+    color: colors.onBrand,
 
     fontSize: 22,
 
@@ -187,7 +195,7 @@ const styles = StyleSheet.create({
   statCard: {
     width: "23%",
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 18,
 
@@ -203,7 +211,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#101828",
+    color: colors.text,
   },
 
   statLabel: {
@@ -213,7 +221,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "600",
 
-    color: "#475467",
+    color: colors.textSecondary,
 
     textAlign: "center",
   },

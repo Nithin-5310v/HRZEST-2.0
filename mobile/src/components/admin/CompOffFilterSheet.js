@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 
 import {
   Modal,
@@ -11,7 +11,7 @@ import {
 
 import { Ionicons } from "@expo/vector-icons";
 
-import COMPOFF_THEME from "../../constants/compOffTheme";
+import { useTheme } from "../../store/ThemeContext";
 
 const STATUS = [
   "All",
@@ -39,6 +39,8 @@ export default function CompOffFilterSheet({
   onReset,
   onClose,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <Modal
       visible={visible}
@@ -66,7 +68,7 @@ export default function CompOffFilterSheet({
               <Ionicons
                 name="close"
                 size={24}
-                color={COMPOFF_THEME.colors.textPrimary}
+                color={colors.text}
               />
             </TouchableOpacity>
 
@@ -173,7 +175,7 @@ export default function CompOffFilterSheet({
               <Ionicons
                 name="calendar-outline"
                 size={22}
-                color={COMPOFF_THEME.colors.primary}
+                color={colors.primaryText}
               />
 
               <Text style={styles.dateText}>
@@ -216,16 +218,16 @@ export default function CompOffFilterSheet({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
 
   overlay: {
     flex: 1,
-    backgroundColor: "rgba(15,23,42,0.35)",
+    backgroundColor: colors.overlay,
     justifyContent: "flex-end",
   },
 
   sheet: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.surface,
 
     borderTopLeftRadius: 30,
     borderTopRightRadius: 30,
@@ -239,7 +241,7 @@ const styles = StyleSheet.create({
     width: 60,
     height: 5,
     borderRadius: 3,
-    backgroundColor: "#D0D5DD",
+    backgroundColor: colors.borderStrong,
     alignSelf: "center",
     marginBottom: 18,
   },
@@ -254,7 +256,7 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 22,
     fontWeight: "800",
-    color: COMPOFF_THEME.colors.textPrimary,
+    color: colors.text,
   },
 
   sectionTitle: {
@@ -262,7 +264,7 @@ const styles = StyleSheet.create({
     marginTop: 10,
     fontSize: 15,
     fontWeight: "700",
-    color: COMPOFF_THEME.colors.textPrimary,
+    color: colors.text,
   },
 
   chipsContainer: {
@@ -275,34 +277,34 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingVertical: 10,
     borderRadius: 30,
-    backgroundColor: "#F4F6F9",
+    backgroundColor: colors.surfaceAlt,
     borderWidth: 1,
-    borderColor: COMPOFF_THEME.colors.border,
+    borderColor: colors.border,
     marginRight: 10,
     marginBottom: 10,
   },
 
   activeChip: {
-    backgroundColor: COMPOFF_THEME.colors.primary,
-    borderColor: COMPOFF_THEME.colors.primary,
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
   },
 
   chipText: {
     fontSize: 13,
     fontWeight: "700",
-    color: COMPOFF_THEME.colors.textSecondary,
+    color: colors.textSecondary,
   },
 
   activeChipText: {
-    color: "#FFFFFF",
+    color: colors.onPrimary,
   },
 
   dateCard: {
     height: 56,
     borderRadius: 18,
-    backgroundColor: "#F4F6F9",
+    backgroundColor: colors.surfaceAlt,
     borderWidth: 1,
-    borderColor: COMPOFF_THEME.colors.border,
+    borderColor: colors.border,
     flexDirection: "row",
     alignItems: "center",
     paddingHorizontal: 18,
@@ -313,7 +315,7 @@ const styles = StyleSheet.create({
     marginLeft: 12,
     fontSize: 15,
     fontWeight: "700",
-    color: COMPOFF_THEME.colors.textPrimary,
+    color: colors.text,
   },
 
   footer: {
@@ -326,27 +328,27 @@ const styles = StyleSheet.create({
     width: "30%",
     height: 54,
     borderRadius: 16,
-    backgroundColor: "#EEF1F5",
+    backgroundColor: colors.divider,
     justifyContent: "center",
     alignItems: "center",
   },
 
   resetText: {
     fontWeight: "700",
-    color: COMPOFF_THEME.colors.textPrimary,
+    color: colors.text,
   },
 
   applyButton: {
     width: "66%",
     height: 54,
     borderRadius: 16,
-    backgroundColor: COMPOFF_THEME.colors.primary,
+    backgroundColor: colors.primary,
     justifyContent: "center",
     alignItems: "center",
   },
 
   applyText: {
-    color: "#FFFFFF",
+    color: colors.onPrimary,
     fontWeight: "800",
     fontSize: 15,
   },

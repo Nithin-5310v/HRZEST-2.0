@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 
 import {
   View,
@@ -10,6 +10,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 
 import SALARY_THEME from "../../../constants/salaryTheme";
+import { useTheme } from "../../../store/ThemeContext";
 
 export default function EmptySalaryState({
   title = "No Payroll Records",
@@ -17,6 +18,8 @@ export default function EmptySalaryState({
   buttonText = "Generate Payroll",
   onPress,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.container}>
 
@@ -25,7 +28,7 @@ export default function EmptySalaryState({
         <Ionicons
           name="wallet-outline"
           size={60}
-          color={SALARY_THEME.colors.primary}
+          color={colors.primaryText}
         />
 
       </View>
@@ -47,7 +50,7 @@ export default function EmptySalaryState({
         <Ionicons
           name="flash-outline"
           size={20}
-          color="#FFFFFF"
+          color={colors.onPrimary}
         />
 
         <Text style={styles.buttonText}>
@@ -60,10 +63,10 @@ export default function EmptySalaryState({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     backgroundColor:
-      SALARY_THEME.colors.surface,
+      colors.card,
 
     borderRadius:
       SALARY_THEME.radius.lg,
@@ -77,7 +80,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
 
     borderColor:
-      SALARY_THEME.colors.border,
+      colors.border,
 
     ...SALARY_THEME.shadow,
   },
@@ -94,7 +97,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
 
     backgroundColor:
-      SALARY_THEME.colors.primaryLight,
+      colors.primaryLight,
 
     marginBottom: 24,
   },
@@ -105,7 +108,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
 
     color:
-      SALARY_THEME.colors.textPrimary,
+      colors.text,
 
     textAlign: "center",
   },
@@ -118,7 +121,7 @@ const styles = StyleSheet.create({
     lineHeight: 24,
 
     color:
-      SALARY_THEME.colors.textMuted,
+      colors.textSecondary,
 
     textAlign: "center",
 
@@ -134,7 +137,7 @@ const styles = StyleSheet.create({
       SALARY_THEME.radius.md,
 
     backgroundColor:
-      SALARY_THEME.colors.primary,
+      colors.primary,
 
     flexDirection: "row",
 
@@ -152,6 +155,6 @@ const styles = StyleSheet.create({
 
     fontWeight: "700",
 
-    color: "#FFFFFF",
+    color: colors.onPrimary,
   },
 });

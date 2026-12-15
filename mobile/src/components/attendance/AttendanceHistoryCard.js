@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -7,17 +7,23 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
-const STATUS_COLORS = {
-  Present: "#22C55E",
-  Absent: "#EF4444",
-  Late: "#F59E0B",
-  "Half Day": "#FB923C",
-  Holiday: "#8B5CF6",
-};
+import { useTheme } from "../../store/ThemeContext";
+
+// Status text colours; the badge behind each is the same colour, faint.
+const statusColors = (colors) => ({
+  Present: colors.successText,
+  Absent: colors.dangerText,
+  Late: colors.warningText,
+  "Half Day": colors.analytics,
+  Holiday: colors.purple,
+});
 
 export default function AttendanceHistoryCard({
   records = [],
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const STATUS_COLORS = statusColors(colors);
   const renderItem = ({ item }) => {
     const checkIn = item.check_in || item.login_time || "--:--";
     const checkOut = item.check_out || item.logout_time || "--:--";
@@ -33,7 +39,7 @@ export default function AttendanceHistoryCard({
       : rawStatus.includes("Leave")
       ? "Leave"
       : "Present";
-    const color = STATUS_COLORS[displayStatus] || "#22C55E";
+    const color = STATUS_COLORS[displayStatus] || colors.successText;
 
     let hoursDisplay = item.hours || "--";
     if (item.worked_minutes) {
@@ -68,7 +74,7 @@ export default function AttendanceHistoryCard({
             <Ionicons
               name="log-in-outline"
               size={16}
-              color="#2563EB"
+              color={colors.primaryText}
             />
 
             <Text style={styles.time}>
@@ -78,7 +84,7 @@ export default function AttendanceHistoryCard({
             <Ionicons
               name="log-out-outline"
               size={16}
-              color="#2563EB"
+              color={colors.primaryText}
               style={{ marginLeft: 18 }}
             />
 
@@ -139,7 +145,7 @@ export default function AttendanceHistoryCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     marginTop: 24,
     marginBottom: 20,
@@ -148,12 +154,12 @@ const styles = StyleSheet.create({
   heading: {
     fontSize: 20,
     fontWeight: "800",
-    color: "#101828",
+    color: colors.text,
     marginBottom: 18,
   },
 
   card: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 20,
 
@@ -180,7 +186,7 @@ const styles = StyleSheet.create({
 
     borderRadius: 18,
 
-    backgroundColor: "#EEF4FF",
+    backgroundColor: colors.primaryLight,
 
     justifyContent: "center",
     alignItems: "center",
@@ -189,13 +195,13 @@ const styles = StyleSheet.create({
   day: {
     fontSize: 22,
     fontWeight: "800",
-    color: "#2563EB",
+    color: colors.primaryText,
   },
 
   month: {
     fontSize: 12,
     fontWeight: "700",
-    color: "#475467",
+    color: colors.textSecondary,
     marginTop: 2,
   },
 
@@ -211,7 +217,7 @@ const styles = StyleSheet.create({
 
   time: {
     marginLeft: 6,
-    color: "#101828",
+    color: colors.text,
     fontWeight: "700",
     fontSize: 14,
   },
@@ -225,7 +231,7 @@ const styles = StyleSheet.create({
   },
 
   hours: {
-    color: "#475467",
+    color: colors.textSecondary,
     fontWeight: "600",
     fontSize: 14,
   },

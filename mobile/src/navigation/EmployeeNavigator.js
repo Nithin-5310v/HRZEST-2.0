@@ -3,6 +3,7 @@ import { View } from "react-native";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { materialTabOptions, MaterialTabIcon, TabRoots, MaterialCenterAction } from "./materialTabs";
+import { useTheme } from "../store/ThemeContext";
 
 import AttendanceScannerModal from "../screens/AttendanceScannerModal";
 import EmployeeDashboard from "../screens/employee/EmployeeDashboard";
@@ -49,6 +50,7 @@ const TAB_ICONS = {
 export default function EmployeeNavigator() {
   const [showScanner, setShowScanner] = useState(false);
   const insets = useSafeAreaInsets();
+  const { colors } = useTheme();
   const bottomInset = Math.max(insets.bottom, 16);
 
   return (
@@ -63,7 +65,7 @@ export default function EmployeeNavigator() {
         <Tab.Navigator
           backBehavior="history"
           screenOptions={({ route }) => ({
-            ...materialTabOptions(bottomInset),
+            ...materialTabOptions(bottomInset, colors),
             tabBarIcon: ({ focused, color }) => (
               <MaterialTabIcon name={TAB_ICONS[route.name] || "ellipse"} focused={focused} color={color} />
             ),

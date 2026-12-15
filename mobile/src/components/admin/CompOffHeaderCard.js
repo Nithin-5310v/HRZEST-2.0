@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 
 import {
   View,
@@ -8,15 +8,9 @@ import {
 } from "react-native";
 
 import { Ionicons } from "@expo/vector-icons";
+import { LinearGradient } from "expo-linear-gradient";
 
-const COMPOFF_THEME = {
-  colors: {
-    success: "#16A34A",
-    successLight: "#DCFCE7",
-    textPrimary: "#101828",
-    textMuted: "#475467",
-  },
-};
+import { useTheme } from "../../store/ThemeContext";
 
 export default function CompOffHeaderCard({
   month,
@@ -25,13 +19,20 @@ export default function CompOffHeaderCard({
   availableCompOff,
   onSettings,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const progress = Math.min(
     (totalHours / 40) * 100,
     100
   );
 
   return (
-    <View style={styles.card}>
+    <LinearGradient
+      colors={colors.brandGradient}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 1, y: 1 }}
+      style={styles.card}
+    >
 
       {/* Decorative Background */}
 
@@ -51,7 +52,7 @@ export default function CompOffHeaderCard({
             <Ionicons
               name="time-outline"
               size={26}
-              color="#FFFFFF"
+              color={colors.onBrand}
             />
 
           </View>
@@ -79,7 +80,7 @@ export default function CompOffHeaderCard({
           <Ionicons
             name="options-outline"
             size={22}
-            color="#FFFFFF"
+            color={colors.onBrand}
           />
 
         </TouchableOpacity>
@@ -95,7 +96,7 @@ export default function CompOffHeaderCard({
         <Ionicons
           name="calendar-outline"
           size={15}
-          color="#FFFFFF"
+          color={colors.onBrand}
         />
 
         <Text style={styles.monthText}>
@@ -133,7 +134,7 @@ export default function CompOffHeaderCard({
               <Ionicons
                 name="calendar-clear"
                 size={24}
-                color={COMPOFF_THEME.colors.success}
+                color={colors.successText}
               />
 
             </View>
@@ -151,7 +152,7 @@ export default function CompOffHeaderCard({
               <Ionicons
                 name="checkmark-circle"
                 size={13}
-                color="#10B981"
+                color={colors.successText}
               />
 
               <Text style={styles.balanceBadgeText}>
@@ -187,7 +188,7 @@ export default function CompOffHeaderCard({
             <Ionicons
               name="flash-outline"
               size={20}
-              color="#FFFFFF"
+              color={colors.onBrand}
             />
 
           </View>
@@ -221,7 +222,7 @@ export default function CompOffHeaderCard({
             <Ionicons
               name="calendar-number-outline"
               size={20}
-              color="#FFFFFF"
+              color={colors.onBrand}
             />
 
           </View>
@@ -286,7 +287,7 @@ export default function CompOffHeaderCard({
           <Ionicons
             name="alarm-outline"
             size={16}
-            color="rgba(255,255,255,0.85)"
+            color={colors.onBrandMuted}
           />
 
           <Text style={styles.footerText}>
@@ -302,7 +303,7 @@ export default function CompOffHeaderCard({
           <Ionicons
             name="shield-checkmark-outline"
             size={16}
-            color="rgba(255,255,255,0.85)"
+            color={colors.onBrandMuted}
           />
 
           <Text style={styles.footerText}>
@@ -313,16 +314,14 @@ export default function CompOffHeaderCard({
 
       </View>
 
-    </View>
+    </LinearGradient>
 
   );
 
 }
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
 
   card: {
-    backgroundColor: "#1D4ED8",
-
     borderRadius: 30,
 
     paddingHorizontal: 24,
@@ -418,7 +417,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "900",
 
-    color: "#FFFFFF",
+    color: colors.onBrand,
 
     letterSpacing: -0.6,
   },
@@ -428,7 +427,7 @@ const styles = StyleSheet.create({
 
     fontSize: 13,
 
-    color: "rgba(255,255,255,0.75)",
+    color: colors.onBrandMuted,
   },
 
   settingsButton: {
@@ -466,7 +465,7 @@ const styles = StyleSheet.create({
   monthText: {
     marginLeft: 6,
 
-    color: "#FFFFFF",
+    color: colors.onBrand,
 
     fontWeight: "700",
 
@@ -486,7 +485,7 @@ const styles = StyleSheet.create({
   heroLabel: {
     fontSize: 15,
 
-    color: "rgba(255,255,255,0.80)",
+    color: colors.onBrandMuted,
 
     fontWeight: "600",
   },
@@ -498,7 +497,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#FFFFFF",
+    color: colors.onBrand,
 
     letterSpacing: -0.6,
   },
@@ -508,7 +507,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "700",
 
-    color: "rgba(255,255,255,0.82)",
+    color: colors.onBrandMuted,
   },
 
   trendRow: {
@@ -524,7 +523,7 @@ const styles = StyleSheet.create({
 
     alignItems: "center",
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     paddingHorizontal: 10,
 
@@ -540,13 +539,13 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#10B981",
+    color: colors.successText,
   },
 
   compareText: {
     marginLeft: 10,
 
-    color: "rgba(255,255,255,0.78)",
+    color: colors.onBrandMuted,
 
     fontSize: 12,
 
@@ -556,7 +555,7 @@ const styles = StyleSheet.create({
   balanceCard: {
     width: 140,
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 22,
 
@@ -588,7 +587,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
 
     backgroundColor:
-      COMPOFF_THEME.colors.successLight,
+      colors.greenBg,
 
     justifyContent: "center",
 
@@ -602,7 +601,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: COMPOFF_THEME.colors.textPrimary,
+    color: colors.text,
 
     letterSpacing: -0.4,
   },
@@ -614,7 +613,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "700",
 
-    color: COMPOFF_THEME.colors.textMuted,
+    color: colors.textSecondary,
 
     textAlign: "center",
   },
@@ -626,7 +625,7 @@ const styles = StyleSheet.create({
 
     alignItems: "center",
 
-    backgroundColor: "#ECFDF5",
+    backgroundColor: colors.greenBg,
 
     paddingHorizontal: 10,
 
@@ -642,7 +641,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#10B981",
+    color: colors.successText,
   },
     statsRow: {
     flexDirection: "row",
@@ -693,7 +692,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "900",
 
-    color: "#FFFFFF",
+    color: colors.onBrand,
 
     letterSpacing: -0.5,
   },
@@ -705,7 +704,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "600",
 
-    color: "rgba(255,255,255,0.72)",
+    color: colors.onBrandMuted,
   },
 
   progressContainer: {
@@ -727,7 +726,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "700",
 
-    color: "#FFFFFF",
+    color: colors.onBrand,
   },
 
   progressPercent: {
@@ -735,7 +734,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#FFFFFF",
+    color: colors.onBrand,
   },
 
   progressTrack: {
@@ -797,7 +796,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "700",
 
-    color: "rgba(255,255,255,0.82)",
+    color: colors.onBrandMuted,
   },
 
 });

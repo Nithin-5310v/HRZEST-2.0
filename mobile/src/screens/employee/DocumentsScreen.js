@@ -146,7 +146,7 @@ export default function DocumentsScreen() {
         showBack
         rightAction={
           <TouchableOpacity accessibilityRole="button" accessibilityLabel="Add" onPress={openUploadModal} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-            <Ionicons name="add-circle" size={26} color={colors.primary} />
+            <Ionicons name="add-circle" size={26} color={colors.primaryText} />
           </TouchableOpacity>
         }
       />
@@ -157,7 +157,7 @@ export default function DocumentsScreen() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
       >
         {loading ? (
-          <ActivityIndicator size="large" color={colors.primary} style={{ marginTop: 30 }} />
+          <ActivityIndicator size="large" color={colors.primaryText} style={{ marginTop: 30 }} />
         ) : docs.length === 0 ? (
           <EmptyState
             icon="document-text-outline"
@@ -168,7 +168,7 @@ export default function DocumentsScreen() {
           docs.map((doc) => (
             <View key={doc.id} style={styles.docCard}>
               <View style={styles.docIcon}>
-                <Ionicons name="document-text" size={22} color={colors.primary} />
+                <Ionicons name="document-text" size={22} color={colors.primaryText} />
               </View>
               <View style={{ flex: 1, marginLeft: 12 }}>
                 <Text style={styles.docType}>{doc.doc_type}</Text>
@@ -178,20 +178,23 @@ export default function DocumentsScreen() {
                   {doc.expiry_date ? ` • Expires ${doc.expiry_date}` : ""}
                 </Text>
               </View>
-              <TouchableOpacity accessibilityRole="button" accessibilityLabel="Delete" onPress={() => handleDelete(doc)} disabled={deletingId === doc.id} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                {deletingId === doc.id ? (
-                  <ActivityIndicator size="small" color={colors.danger} />
-                ) : (
-                  <Ionicons name="trash-outline" size={20} color={colors.danger} />
-                )}
-              </TouchableOpacity>
+              {/* Only the employee's own uploads: HR's copies are HR's to remove (the server refuses too). */}
+              {doc.uploaded_by === "employee" ? (
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Delete" onPress={() => handleDelete(doc)} disabled={deletingId === doc.id} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                  {deletingId === doc.id ? (
+                    <ActivityIndicator size="small" color={colors.dangerText} />
+                  ) : (
+                    <Ionicons name="trash-outline" size={20} color={colors.dangerText} />
+                  )}
+                </TouchableOpacity>
+              ) : null}
             </View>
           ))
         )}
       </ScrollView>
 
       <Modal visible={uploadModalVisible} transparent animationType="slide" onRequestClose={() => setUploadModalVisible(false)}>
-        <View style={{ flex: 1, backgroundColor: "rgba(15, 23, 42, 0.8)", justifyContent: "flex-end" }}>
+        <View style={{ flex: 1, backgroundColor: colors.overlay, justifyContent: "flex-end" }}>
           <View style={{ backgroundColor: colors.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 20 }}>
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 14, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: colors.border }}>
               <Text style={{ fontSize: 18, fontWeight: "800", color: colors.text }}>Upload Document</Text>
@@ -208,10 +211,10 @@ export default function DocumentsScreen() {
                   onPress={() => setDocType(t)}
                   style={{
                     paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10,
-                    backgroundColor: docType === t ? colors.primary : colors.background,
+                    backgroundColor: docType === t ? colors.primary : colors.surfaceAlt,
                   }}
                 >
-                  <Text style={{ fontSize: 12, fontWeight: "700", color: docType === t ? "#FFFFFF" : colors.text }}>{t}</Text>
+                  <Text style={{ fontSize: 12, fontWeight: "700", color: docType === t ? colors.onPrimary : colors.text }}>{t}</Text>
                 </TouchableOpacity>
               ))}
             </View>
@@ -220,9 +223,9 @@ export default function DocumentsScreen() {
 
             <TouchableOpacity accessibilityRole="button"
               onPress={handlePickPhoto}
-              style={{ backgroundColor: colors.background, borderWidth: 2, borderColor: "#BFDBFE", borderStyle: "dashed", borderRadius: 14, padding: 20, alignItems: "center", marginBottom: 16 }}
+              style={{ backgroundColor: colors.surfaceAlt, borderWidth: 2, borderColor: colors.border, borderStyle: "dashed", borderRadius: 14, padding: 20, alignItems: "center", marginBottom: 16 }}
             >
-              <Ionicons name={photoUri ? "checkmark-circle" : "image-outline"} size={32} color={photoUri ? "#16A34A" : "#1E40AF"} />
+              <Ionicons name={photoUri ? "checkmark-circle" : "image-outline"} size={32} color={photoUri ? colors.successText : colors.primaryText} />
               <Text style={{ fontSize: 12, fontWeight: "700", color: colors.text, marginTop: 8 }}>
                 {photoUri ? "Photo Attached — Tap to Change" : "Tap to Attach a Photo"}
               </Text>
@@ -233,7 +236,7 @@ export default function DocumentsScreen() {
               onPress={handleUpload}
               disabled={uploading}
             >
-              {uploading ? <ActivityIndicator color="#FFFFFF" /> : <Text style={{ color: "#FFFFFF", fontWeight: "800", fontSize: 14 }}>Upload</Text>}
+              {uploading ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={{ color: colors.onPrimary, fontWeight: "800", fontSize: 14 }}>Upload</Text>}
             </TouchableOpacity>
           </View>
         </View>

@@ -50,11 +50,11 @@ const QUICK_MARK_OPTIONS = [
   { label: "All On Leave", value: "Leave" },
 ];
 
-const WORK_MODE_COLORS = {
-  office: { bg: "#DBEAFE", text: "#1D4ED8" },
-  remote: { bg: "#DCFCE7", text: "#15803D" },
-  hybrid: { bg: "#FEF9C3", text: "#854D0E" },
-};
+const workModeColors = (colors) => ({
+  office: { bg: colors.blueBg, text: colors.primaryText },
+  remote: { bg: colors.greenBg, text: colors.successText },
+  hybrid: { bg: colors.yellowBg, text: colors.warningText },
+});
 
 // ── Helpers ────────────────────────────────────────────────────────
 
@@ -279,14 +279,15 @@ export default function MarkAttendanceScreen({ navigation, route }) {
       ? [...ATT_STATUS_OPTIONS, { label: att.type, value: att.type }]
       : ATT_STATUS_OPTIONS;
     const workMode = (item.work_mode || "office").toLowerCase();
-    const workModeColor = WORK_MODE_COLORS[workMode] || WORK_MODE_COLORS.office;
+    const modeColors = workModeColors(colors);
+    const workModeColor = modeColors[workMode] || modeColors.office;
     const ms = item.month_summary || { present: 0, half: 0, absent: 0, leave: 0 };
 
     return (
       <View style={styles.employeeCard}>
         {/* Header: Avatar + Name + ID */}
         <View style={styles.empHeader}>
-          <View style={[styles.avatar, { backgroundColor: colors.employee }]}>
+          <View style={[styles.avatar, { backgroundColor: colors.primary }]}>
             <Text style={styles.avatarText}>{getInitials(item.name)}</Text>
           </View>
           <View style={styles.empInfo}>
@@ -336,23 +337,23 @@ export default function MarkAttendanceScreen({ navigation, route }) {
         {/* This Month stats */}
         {ms && (ms.present || ms.half || ms.absent || ms.leave) ? (
           <View style={styles.monthStats}>
-            <View style={[styles.statPill, { backgroundColor: "#DCFCE7" }]}>
-              <Text style={[styles.statPillText, { color: "#15803D" }]}>
+            <View style={[styles.statPill, { backgroundColor: colors.greenBg }]}>
+              <Text style={[styles.statPillText, { color: colors.successText }]}>
                 ✅ {ms.present}P
               </Text>
             </View>
-            <View style={[styles.statPill, { backgroundColor: "#FEF9C3" }]}>
-              <Text style={[styles.statPillText, { color: "#854D0E" }]}>
+            <View style={[styles.statPill, { backgroundColor: colors.yellowBg }]}>
+              <Text style={[styles.statPillText, { color: colors.warningText }]}>
                 🌓 {ms.half}H
               </Text>
             </View>
-            <View style={[styles.statPill, { backgroundColor: "#FEE2E2" }]}>
-              <Text style={[styles.statPillText, { color: "#B91C1C" }]}>
+            <View style={[styles.statPill, { backgroundColor: colors.redBg }]}>
+              <Text style={[styles.statPillText, { color: colors.dangerText }]}>
                 ❌ {ms.absent}A
               </Text>
             </View>
             <View style={[styles.statPill, { backgroundColor: colors.purpleBg }]}>
-              <Text style={[styles.statPillText, { color: "#6D28D9" }]}>
+              <Text style={[styles.statPillText, { color: colors.purple }]}>
                 🌴 {ms.leave}L
               </Text>
             </View>
@@ -366,7 +367,7 @@ export default function MarkAttendanceScreen({ navigation, route }) {
           <Ionicons
             name={marked ? "checkmark-circle" : "ellipse-outline"}
             size={16}
-            color={marked ? "#15803D" : "#98A2B3"}
+            color={marked ? colors.successText : colors.textLight}
           />
           <Text style={[styles.savedText, marked ? styles.savedTextOn : null]} testID={`saved-${item.employee_id}`}>
             {marked ? `Saved: ${savedSummary(item)}` : "Not marked yet"}
@@ -402,7 +403,7 @@ export default function MarkAttendanceScreen({ navigation, route }) {
             accessibilityRole="button"
             accessibilityLabel={`Check-in time for ${item.name}: ${noTimes ? "none" : att.login || "not set"}`}
           >
-            <Ionicons name="log-in-outline" size={16} color="#475467" />
+            <Ionicons name="log-in-outline" size={16} color={colors.textSecondary} />
             <Text style={styles.timeText}>{noTimes ? "—" : att.login || "In —"}</Text>
           </TouchableOpacity>
           <TouchableOpacity
@@ -412,7 +413,7 @@ export default function MarkAttendanceScreen({ navigation, route }) {
             accessibilityRole="button"
             accessibilityLabel={`Check-out time for ${item.name}: ${noTimes ? "none" : att.logout || "not set"}`}
           >
-            <Ionicons name="log-out-outline" size={16} color="#475467" />
+            <Ionicons name="log-out-outline" size={16} color={colors.textSecondary} />
             <Text style={styles.timeText}>{noTimes ? "—" : att.logout || "Out —"}</Text>
           </TouchableOpacity>
         </View>
@@ -428,9 +429,9 @@ export default function MarkAttendanceScreen({ navigation, route }) {
             testID={`rowSave-${item.employee_id}`}
           >
             {savingRow === item.employee_id ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
+              <ActivityIndicator size="small" color={colors.onPrimary} />
             ) : (
-              <Ionicons name={marked ? "refresh" : "save"} size={16} color="#FFFFFF" />
+              <Ionicons name={marked ? "refresh" : "save"} size={16} color={colors.onPrimary} />
             )}
             <Text style={styles.rowSaveText}>{marked ? "Update" : "Save"}</Text>
           </TouchableOpacity>
@@ -490,7 +491,7 @@ export default function MarkAttendanceScreen({ navigation, route }) {
             <Ionicons name="search" size={18} color={colors.employee} />
             <TextInput
               placeholder="Search employee by name or ID…"
-              placeholderTextColor={colors.textLight}
+              placeholderTextColor={colors.placeholder}
               value={search}
               onChangeText={setSearch}
               style={styles.searchInput}
@@ -500,12 +501,12 @@ export default function MarkAttendanceScreen({ navigation, route }) {
           {/* Employee List */}
           {loading ? (
             <View style={styles.loadingContainer}>
-              <ActivityIndicator size="large" color={colors.employee} />
+              <ActivityIndicator size="large" color={colors.primaryText} />
               <Text style={styles.loadingText}>Loading employees…</Text>
             </View>
           ) : filteredEmployees.length === 0 ? (
             <View style={styles.emptyContainer}>
-              <Ionicons name="people" size={48} color="#D0D5DD" />
+              <Ionicons name="people" size={48} color={colors.textLight} />
               <Text style={styles.emptyText}>No employees found.</Text>
               <Text style={styles.emptySubtext}>
                 Try adjusting your search.
@@ -539,9 +540,9 @@ export default function MarkAttendanceScreen({ navigation, route }) {
             testID="saveAllAttendance"
           >
             {saving ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
+              <ActivityIndicator size="small" color={colors.onPrimary} />
             ) : (
-              <Ionicons name="save" size={18} color="#FFFFFF" />
+              <Ionicons name="save" size={18} color={colors.onPrimary} />
             )}
             <Text style={styles.saveText}>
               {saving ? "Saving…" : updateCount ? `Save & Update (${changedIds.length})` : `Save Attendance${changedIds.length ? ` (${changedIds.length})` : ""}`}
@@ -590,18 +591,18 @@ export default function MarkAttendanceScreen({ navigation, route }) {
 const makeStyles = (colors) => StyleSheet.create({
   savedRow: {
     flexDirection: "row", alignItems: "center", gap: 6, marginTop: 10,
-    paddingVertical: 6, paddingHorizontal: 10, borderRadius: 8, backgroundColor: "#F2F4F7",
+    paddingVertical: 6, paddingHorizontal: 10, borderRadius: 8, backgroundColor: colors.surfaceAlt,
   },
-  savedRowOn: { backgroundColor: "#ECFDF3" },
-  savedText: { fontSize: 12.5, color: "#667085", flexShrink: 1 },
-  savedTextOn: { color: "#067647", fontWeight: "600" },
+  savedRowOn: { backgroundColor: colors.greenBg },
+  savedText: { fontSize: 12.5, color: colors.textLight, flexShrink: 1 },
+  savedTextOn: { color: colors.successText, fontWeight: "600" },
   timeInputOff: { opacity: 0.45 },
   rowSaveBtn: {
     marginTop: 10, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6,
-    backgroundColor: "#2563EB", borderRadius: 10, paddingVertical: 10,
+    backgroundColor: colors.primary, borderRadius: 10, paddingVertical: 10,
   },
-  rowUpdateBtn: { backgroundColor: "#D97706" },
-  rowSaveText: { color: "#FFFFFF", fontSize: 14, fontWeight: "700" },
+  rowUpdateBtn: { backgroundColor: colors.warning },
+  rowSaveText: { color: colors.onPrimary, fontSize: 14, fontWeight: "700" },
   scrollContent: {
     paddingHorizontal: 20,
     paddingBottom: 20,
@@ -614,7 +615,7 @@ const makeStyles = (colors) => StyleSheet.create({
     padding: 18,
     marginBottom: 18,
     borderWidth: 1.5,
-    borderColor: "#DBEAFE",
+    borderColor: colors.border,
     shadowColor: "#000",
     shadowOpacity: 0.05,
     shadowRadius: 10,
@@ -624,7 +625,7 @@ const makeStyles = (colors) => StyleSheet.create({
   dateLabel: {
     fontSize: 12,
     fontWeight: "700",
-    color: "#475467",
+    color: colors.textSecondary,
     marginBottom: 8,
     textTransform: "uppercase",
     letterSpacing: 0.5,
@@ -638,22 +639,22 @@ const makeStyles = (colors) => StyleSheet.create({
     backgroundColor: colors.background,
     borderRadius: 10,
     borderWidth: 1.5,
-    borderColor: "#DBEAFE",
+    borderColor: colors.border,
   },
   dateText: {
     flex: 1,
     fontSize: 14,
     fontWeight: "600",
-    color: "#1E293B",
+    color: colors.text,
   },
   empCount: {
     marginTop: 10,
     fontSize: 13,
-    color: "#475467",
+    color: colors.textSecondary,
   },
   empCountBold: {
     fontWeight: "700",
-    color: "#1E293B",
+    color: colors.text,
   },
 
   // Quick Mark
@@ -700,10 +701,10 @@ const makeStyles = (colors) => StyleSheet.create({
     color: colors.text,
     paddingVertical: 12,
     paddingHorizontal: 14,
-    backgroundColor: colors.card,
+    backgroundColor: colors.inputBg,
     borderRadius: 12,
     borderWidth: 1.5,
-    borderColor: "#DBEAFE",
+    borderColor: colors.borderStrong,
   },
 
   // Employee Card
@@ -713,7 +714,7 @@ const makeStyles = (colors) => StyleSheet.create({
     padding: 18,
     marginBottom: 14,
     borderWidth: 1,
-    borderColor: "#E5E7EB",
+    borderColor: colors.border,
     shadowColor: "#000",
     shadowOpacity: 0.04,
     shadowRadius: 8,
@@ -736,7 +737,7 @@ const makeStyles = (colors) => StyleSheet.create({
   avatarText: {
     fontSize: 15,
     fontWeight: "700",
-    color: "#FFFFFF",
+    color: colors.onPrimary,
   },
   empInfo: {
     flex: 1,
@@ -753,7 +754,7 @@ const makeStyles = (colors) => StyleSheet.create({
   },
   empRole: {
     fontSize: 11,
-    color: "#D0D5DD",
+    color: colors.textLight,
     marginTop: 1,
     textTransform: "capitalize",
   },
@@ -765,7 +766,7 @@ const makeStyles = (colors) => StyleSheet.create({
   empDept: {
     fontSize: 13,
     fontWeight: "600",
-    color: "#1E293B",
+    color: colors.text,
   },
   empDesig: {
     fontSize: 11,
@@ -774,7 +775,7 @@ const makeStyles = (colors) => StyleSheet.create({
   },
   empNA: {
     fontSize: 12,
-    color: "#D0D5DD",
+    color: colors.textLight,
   },
 
   // Shift & Mode
@@ -793,16 +794,16 @@ const makeStyles = (colors) => StyleSheet.create({
   shiftText: {
     fontSize: 12,
     fontWeight: "600",
-    color: "#1D4ED8",
+    color: colors.primaryText,
   },
   shiftTime: {
     fontSize: 11,
-    color: "#475467",
+    color: colors.textSecondary,
     fontWeight: "500",
   },
   noShift: {
     fontSize: 12,
-    color: "#D0D5DD",
+    color: colors.textLight,
   },
   modeBadge: {
     borderRadius: 6,
@@ -832,7 +833,7 @@ const makeStyles = (colors) => StyleSheet.create({
   },
   noRecords: {
     fontSize: 11,
-    color: "#D0D5DD",
+    color: colors.textLight,
     marginBottom: 14,
   },
 
@@ -869,7 +870,7 @@ const makeStyles = (colors) => StyleSheet.create({
   timeText: {
     fontSize: 13,
     fontWeight: "600",
-    color: "#1E293B",
+    color: colors.text,
   },
 
   // Loading / Empty
@@ -880,7 +881,7 @@ const makeStyles = (colors) => StyleSheet.create({
   loadingText: {
     marginTop: 12,
     fontSize: 14,
-    color: "#475467",
+    color: colors.textSecondary,
   },
   emptyContainer: {
     alignItems: "center",
@@ -895,7 +896,7 @@ const makeStyles = (colors) => StyleSheet.create({
   emptySubtext: {
     marginTop: 6,
     fontSize: 13,
-    color: "#D0D5DD",
+    color: colors.textLight,
   },
 
   // Footer
@@ -907,11 +908,11 @@ const makeStyles = (colors) => StyleSheet.create({
     paddingVertical: 16,
     backgroundColor: colors.card,
     borderTopWidth: 1,
-    borderTopColor: "#E5E7EB",
+    borderTopColor: colors.border,
   },
   footerCount: {
     fontSize: 13,
-    color: "#475467",
+    color: colors.textSecondary,
     fontWeight: "600",
   },
   saveButton: {
@@ -920,9 +921,9 @@ const makeStyles = (colors) => StyleSheet.create({
     gap: 8,
     paddingHorizontal: 24,
     paddingVertical: 12,
-    backgroundColor: colors.employee,
+    backgroundColor: colors.primary,
     borderRadius: 12,
-    shadowColor: "#3B82F6",
+    shadowColor: colors.primary,
     shadowOpacity: 0.3,
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 4 },
@@ -934,6 +935,6 @@ const makeStyles = (colors) => StyleSheet.create({
   saveText: {
     fontSize: 14,
     fontWeight: "700",
-    color: "#FFFFFF",
+    color: colors.onPrimary,
   },
 });

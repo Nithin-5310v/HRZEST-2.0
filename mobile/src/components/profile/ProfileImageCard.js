@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -7,6 +7,12 @@ import {
   Image,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { useTheme } from "../../store/ThemeContext";
+
+// The Digital ID Card button is a fixed dark-navy pill with a light-blue
+// label in both modes (the ID card's own look; 6.9:1).
+const ID_BUTTON_BG = "#101828";
+const ID_BUTTON_INK = "#60A5FA";
 
 export default function ProfileImageCard({
   image = null,
@@ -18,6 +24,8 @@ export default function ProfileImageCard({
   onEditProfile = () => {},
   onViewIdCard,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.card}>
       {/* Avatar */}
@@ -33,7 +41,7 @@ export default function ProfileImageCard({
             <Ionicons
               name="person"
               size={38}
-              color="#2563EB"
+              color={colors.primaryText}
             />
           </View>
         )}
@@ -46,7 +54,7 @@ export default function ProfileImageCard({
           <Ionicons
             name="camera"
             size={14}
-            color="#FFFFFF"
+            color={colors.onPrimary}
           />
         </TouchableOpacity>
       </View>
@@ -65,7 +73,7 @@ export default function ProfileImageCard({
         <Ionicons
           name="business-outline"
           size={13}
-          color="#2563EB"
+          color={colors.primaryText}
         />
 
         <Text style={styles.badgeText}>
@@ -84,18 +92,18 @@ export default function ProfileImageCard({
           style={[styles.editButton, { flex: 1 }]}
           onPress={onEditProfile}
         >
-          <Ionicons name="create-outline" size={16} color="#FFFFFF" />
+          <Ionicons name="create-outline" size={16} color={colors.onPrimary} />
           <Text style={styles.editText}>Edit Profile</Text>
         </TouchableOpacity>
 
         {onViewIdCard && (
           <TouchableOpacity accessibilityRole="button"
             activeOpacity={0.85}
-            style={[styles.editButton, { flex: 1, backgroundColor: "#101828" }]}
+            style={[styles.editButton, { flex: 1, backgroundColor: ID_BUTTON_BG }]}
             onPress={onViewIdCard}
           >
-            <Ionicons name="qr-code-outline" size={16} color="#60A5FA" />
-            <Text style={[styles.editText, { color: "#60A5FA" }]}>Digital ID Card</Text>
+            <Ionicons name="qr-code-outline" size={16} color={ID_BUTTON_INK} />
+            <Text style={[styles.editText, { color: ID_BUTTON_INK }]}>Digital ID Card</Text>
           </TouchableOpacity>
         )}
       </View>
@@ -103,19 +111,19 @@ export default function ProfileImageCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   // Card
 card: {
-  backgroundColor: "#FFFFFF",
+  backgroundColor: colors.card,
   borderRadius: 20,
   paddingHorizontal: 18,
   paddingVertical: 18,
   marginBottom: 16,
 
   borderWidth: 1,
-  borderColor: "#E6E9EF",
+  borderColor: colors.border,
 
-  shadowColor: "#101828",
+  shadowColor: colors.shadow,
   shadowOpacity: 0.04,
   shadowRadius: 8,
   shadowOffset: {
@@ -134,7 +142,7 @@ avatar: {
   width: 78,
   height: 78,
   borderRadius: 39,
-  backgroundColor: "#EEF4FF",
+  backgroundColor: colors.primaryLight,
 
   justifyContent: "center",
   alignItems: "center",
@@ -149,27 +157,27 @@ avatar: {
   height: 28,
   borderRadius: 14,
 
-  backgroundColor: "#2563EB",
+  backgroundColor: colors.primary,
 
   justifyContent: "center",
   alignItems: "center",
 
   borderWidth: 2,
-  borderColor: "#FFFFFF",
+  borderColor: colors.card,
 },
 
   name: {
   marginTop: 12,
   fontSize: 21,
   fontWeight: "700",
-  color: "#101828",
+  color: colors.text,
 },
 
   designation: {
   marginTop: 3,
   fontSize: 13,
   fontWeight: "500",
-  color: "#475467",
+  color: colors.textSecondary,
 },
 
   badge: {
@@ -178,7 +186,7 @@ avatar: {
   flexDirection: "row",
   alignItems: "center",
 
-  backgroundColor: "#F4F6F9",
+  backgroundColor: colors.surfaceAlt,
 
   paddingHorizontal: 10,
   paddingVertical: 5,
@@ -189,7 +197,7 @@ avatar: {
   badgeText: {
     marginLeft: 6,
 
-    color: "#2563EB",
+    color: colors.primaryText,
 
     fontWeight: "700",
 
@@ -200,7 +208,7 @@ avatar: {
   marginTop: 10,
   fontSize: 12,
   fontWeight: "500",
-  color: "#667085",
+  color: colors.textLight,
 },
 
   editButton: {
@@ -211,7 +219,7 @@ avatar: {
 
   borderRadius: 12,
 
-  backgroundColor: "#2563EB",
+  backgroundColor: colors.primary,
 
   flexDirection: "row",
   justifyContent: "center",
@@ -222,6 +230,6 @@ avatar: {
   marginLeft: 6,
   fontSize: 14,
   fontWeight: "600",
-  color: "#FFFFFF",
+  color: colors.onPrimary,
 },
 });

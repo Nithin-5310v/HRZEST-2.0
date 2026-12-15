@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -7,11 +7,14 @@ import {
 } from "react-native";
 
 import { Ionicons } from "@expo/vector-icons";
+import { useTheme } from "../../store/ThemeContext";
 
 export default function EmployeeRecentAttendance({
   records = [],
   navigation,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.container}>
       <View style={styles.header}>
@@ -28,10 +31,10 @@ export default function EmployeeRecentAttendance({
             style={{ flexDirection: "row", alignItems: "center" }}
             onPress={() => navigation.navigate("Attendance")}
           >
-            <Text style={{ color: "#2563EB", fontWeight: "700", fontSize: 13, marginRight: 2 }}>
+            <Text style={{ color: colors.primaryText, fontWeight: "700", fontSize: 13, marginRight: 2 }}>
               View All
             </Text>
-            <Ionicons name="chevron-forward" size={16} color="#2563EB" />
+            <Ionicons name="chevron-forward" size={16} color={colors.primaryText} />
           </TouchableOpacity>
         )}
       </View>
@@ -41,7 +44,7 @@ export default function EmployeeRecentAttendance({
           <Ionicons
             name="calendar-outline"
             size={40}
-            color="#D0D5DD"
+            color={colors.borderStrong}
           />
           <Text style={styles.emptyTitle}>
             No Records Found
@@ -56,12 +59,13 @@ export default function EmployeeRecentAttendance({
             item.attendance_type ||
             (item.login_time ? "Present" : "Absent");
 
-          const color =
+          // color: the status text; fill: the circle behind the white tick.
+          const [color, fill] =
             status === "Present"
-              ? "#22C55E"
+              ? [colors.successText, colors.success]
               : status === "Late"
-              ? "#F59E0B"
-              : "#EF4444";
+              ? [colors.warningText, colors.warning]
+              : [colors.dangerText, colors.danger];
 
           return (
             <TouchableOpacity accessibilityRole="button"
@@ -75,14 +79,14 @@ export default function EmployeeRecentAttendance({
                   style={[
                     styles.circle,
                     {
-                      backgroundColor: color,
+                      backgroundColor: fill,
                     },
                   ]}
                 >
                   <Ionicons
                     name="checkmark"
                     size={14}
-                    color="#FFFFFF"
+                    color={colors.onPrimary}
                   />
                 </View>
                 <View style={styles.info}>
@@ -100,7 +104,7 @@ export default function EmployeeRecentAttendance({
                   <Ionicons
                     name="time-outline"
                     size={14}
-                    color="#475467"
+                    color={colors.textSecondary}
                   />
 
                   <Text style={styles.time}>
@@ -134,16 +138,16 @@ export default function EmployeeRecentAttendance({
 
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
 
   container:{
-    backgroundColor:"#FFFFFF",
+    backgroundColor:colors.card,
     borderRadius:22,
     padding:20,
     marginBottom:22,
     borderWidth:1,
-    borderColor:"#E6E9EF",
-    shadowColor:"#101828",
+    borderColor:colors.border,
+    shadowColor:colors.shadow,
     shadowOpacity:.05,
     shadowRadius:14,
     shadowOffset:{
@@ -160,12 +164,12 @@ const styles = StyleSheet.create({
   title:{
     fontSize:18,
     fontWeight:"700",
-    color:"#101828",
+    color:colors.text,
   },
 
   subtitle:{
     marginTop:4,
-    color:"#475467",
+    color:colors.textSecondary,
     fontSize:13,
   },
 
@@ -177,13 +181,13 @@ const styles = StyleSheet.create({
   emptyTitle:{
     marginTop:12,
     fontWeight:"700",
-    color:"#101828",
+    color:colors.text,
     fontSize:15,
   },
 
   emptySubtitle:{
     marginTop:6,
-    color:"#667085",
+    color:colors.textLight,
     fontSize:12,
   },
 
@@ -208,7 +212,7 @@ const styles = StyleSheet.create({
   line:{
     flex:1,
     width:2,
-    backgroundColor:"#E4E7EC",
+    backgroundColor:colors.border,
     marginTop:2,
   },
 
@@ -217,7 +221,7 @@ const styles = StyleSheet.create({
     marginLeft:14,
     paddingBottom:12,
     borderBottomWidth:1,
-    borderBottomColor:"#EEF1F5",
+    borderBottomColor:colors.divider,
   },
 
   topRow:{
@@ -229,7 +233,7 @@ const styles = StyleSheet.create({
   date:{
     fontSize:15,
     fontWeight:"700",
-    color:"#101828",
+    color:colors.text,
   },
 
   badge:{
@@ -239,7 +243,7 @@ const styles = StyleSheet.create({
   },
 
   badgeText:{
-    color:"#FFFFFF",
+    color:colors.onPrimary,
     fontSize:11,
     fontWeight:"700",
   },
@@ -253,7 +257,7 @@ const styles = StyleSheet.create({
   time:{
     marginLeft:6,
     fontSize:13,
-    color:"#475467",
+    color:colors.textSecondary,
     fontWeight:"600",
   },
 

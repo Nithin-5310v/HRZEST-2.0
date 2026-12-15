@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 
 import {
   View,
@@ -9,7 +9,7 @@ import {
 
 import { Ionicons } from "@expo/vector-icons";
 
-import COMPOFF_THEME from "../../constants/compOffTheme";
+import { useTheme } from "../../store/ThemeContext";
 
 export default function MonthYearSelector({
 
@@ -28,6 +28,8 @@ export default function MonthYearSelector({
   onFilterPress,
 
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
 
   const changeMonth = () => {
 
@@ -68,7 +70,7 @@ export default function MonthYearSelector({
         <Ionicons
           name="calendar-outline"
           size={20}
-          color={COMPOFF_THEME.colors.primary}
+          color={colors.primaryText}
         />
 
         <View style={styles.textContainer}>
@@ -86,7 +88,7 @@ export default function MonthYearSelector({
         <Ionicons
           name="chevron-down"
           size={18}
-          color={COMPOFF_THEME.colors.textSecondary}
+          color={colors.textSecondary}
         />
 
       </TouchableOpacity>
@@ -100,7 +102,7 @@ export default function MonthYearSelector({
         <Ionicons
           name="today-outline"
           size={20}
-          color={COMPOFF_THEME.colors.primary}
+          color={colors.primaryText}
         />
 
         <View style={styles.textContainer}>
@@ -118,7 +120,7 @@ export default function MonthYearSelector({
         <Ionicons
           name="chevron-down"
           size={18}
-          color={COMPOFF_THEME.colors.textSecondary}
+          color={colors.textSecondary}
         />
 
       </TouchableOpacity>
@@ -132,7 +134,7 @@ export default function MonthYearSelector({
         <Ionicons
           name="options-outline"
           size={22}
-          color="#FFFFFF"
+          color={colors.onPrimary}
         />
 
       </TouchableOpacity>
@@ -143,7 +145,7 @@ export default function MonthYearSelector({
 
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
       container: {
     flexDirection: "row",
 
@@ -159,7 +161,7 @@ const styles = StyleSheet.create({
 
     alignItems: "center",
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 20,
 
@@ -169,7 +171,7 @@ const styles = StyleSheet.create({
 
     borderWidth: 1,
 
-    borderColor: "#E4E7EC",
+    borderColor: colors.border,
 
     shadowColor: "#101828",
 
@@ -197,7 +199,7 @@ const styles = StyleSheet.create({
     fontWeight: "700",
 
     color:
-      COMPOFF_THEME.colors.textMuted,
+      colors.textSecondary,
   },
 
   value: {
@@ -208,7 +210,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
 
     color:
-      COMPOFF_THEME.colors.textPrimary,
+      colors.text,
   },
 
   filterButton: {
@@ -225,10 +227,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
 
     backgroundColor:
-      COMPOFF_THEME.colors.primary,
+      colors.primary,
 
     shadowColor:
-      COMPOFF_THEME.colors.primary,
+      colors.primary,
 
     shadowOpacity: 0.22,
 

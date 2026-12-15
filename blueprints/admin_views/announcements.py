@@ -2,12 +2,14 @@
 """admin_views: announcements, attachments, test email, expiring documents"""
 import uuid
 from database import get_db_connection
-from extensions import app, app_log, log_security_event
+from extensions import app, app_log, limiter, log_security_event
 from flask import abort, flash, jsonify, redirect, request, send_file, session
 from io import BytesIO
 from utils.auth import admin_required, any_user_required, role_required, require_access
 from utils.email_utils import get_email_config, send_email_smtp
-from utils.helpers import _validate_upload, int_param, post_announcement, tpath
+from utils.helpers import (
+    _validate_upload, can_access, hr_scope_denied, int_param, post_announcement, self_service_emp_id, tpath,
+)
 from utils.storage import delete_private, open_private, save_private
 from utils.data_cache import data_cache
 from utils.document_expiry import expiry_report
@@ -21,6 +23,14 @@ from . import _ANN_ALLOWED_EXT, admin_views_bp
 def announcements_admin():
     """Admins and HRs post and delete announcements; the sidebar shows the
     page to both (templates/admin_base.html)."""
+    if request.method == "POST" and not can_access("announcements", "edit"):
+        # The page itself needs only view access; posting and deleting need edit.
+        log_security_event("access.denied", "Announcement change without edit access", level="WARNING",
+                           identifier=session.get("admin_username"), required="announcements:edit")
+        flash("You can read announcements here, but your role can't post or delete them.", "error")
+        return redirect(tpath("/announcements"))
+    # Parsed before a connection is opened: a malformed id answers 400 here.
+    ann_id = int_param(request.form.get("ann_id")) if request.form.get("action") == "delete" else None
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
     if request.method == "POST":
@@ -30,6 +40,12 @@ def announcements_admin():
             target_emps = [e.strip() for e in request.form.getlist("target_employee_ids") if e.strip()]
             if visibility == "private" and not target_emps:
                 flash("Please select at least one employee for a private announcement.", "error")
+                cursor.close()
+                db.close()
+                return redirect(tpath("/announcements"))
+            if visibility == "private" and any(hr_scope_denied(e) for e in target_emps):
+                # A team-scoped role writes privately only to its own people.
+                flash("A private announcement can only go to employees in your team.", "error")
                 cursor.close()
                 db.close()
                 return redirect(tpath("/announcements"))
@@ -84,9 +100,9 @@ def announcements_admin():
                                       attachment_original_name=attachment_name, attachment_stored_ref=attachment_ref)
                 flash(f"Announcement posted to {len(target_emps)} employee(s).", "success")
         elif action == "delete":
-            cursor.execute("SELECT attachment_stored_ref FROM announcements WHERE id=%s", (request.form["ann_id"],))
+            cursor.execute("SELECT attachment_stored_ref FROM announcements WHERE id=%s", (ann_id,))
             row = cursor.fetchone()
-            cursor.execute("DELETE FROM announcements WHERE id=%s", (request.form["ann_id"],))
+            cursor.execute("DELETE FROM announcements WHERE id=%s", (ann_id,))
             db.commit()
             if row and row[0]:
                 try:
@@ -106,8 +122,12 @@ def announcements_admin():
 @admin_views_bp.route("/download_announcement/<int:aid>")
 @any_user_required
 def download_announcement(aid):
-    is_admin = session.get("admin_logged_in")
-    emp_id = session.get("employee_id")
+    # Who may open a private one: the employee it is addressed to (an HR or
+    # manager login included -- their username is their employee ID), or an
+    # admin-side role that can see the Announcements page. Before, any
+    # admin-side login could, whatever its access.
+    is_admin = bool(session.get("admin_logged_in")) and can_access("announcements", "view")
+    emp_id = self_service_emp_id()
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
     cursor.execute(
@@ -117,12 +137,12 @@ def download_announcement(aid):
     row = cursor.fetchone()
     cursor.close()
     db.close()
-    fallback = tpath("/employee_portal") if emp_id else tpath("/announcements")
+    fallback = tpath("/employee_portal") if session.get("employee_id") else tpath("/announcements")
     if not row or not row[3]:
         flash("Attachment not found.", "danger")
         return redirect(fallback)
     visibility, target_emp, orig_name, stored_ref = row
-    if not is_admin and visibility == "private" and target_emp != emp_id:
+    if not is_admin and visibility == "private" and (not emp_id or target_emp != emp_id):
         log_security_event(
             "access.denied", "Attempt to download an announcement attachment not addressed to this employee",
             level="WARNING", identifier=emp_id,
@@ -138,7 +158,12 @@ def download_announcement(aid):
 
 @admin_views_bp.route("/test_email", methods=["POST"])
 @role_required("admin")
+@limiter.limit("5 per minute")
+@limiter.limit("20 per hour")
 def test_email():
+    # Rate-limited: a company with no mail settings of its own sends through
+    # the server's, so this would otherwise send any number of emails to any
+    # address under the platform's name (security review 2026-12-15).
     to_email = request.form.get("test_to", "").strip()
     config = get_email_config()
     if not config:

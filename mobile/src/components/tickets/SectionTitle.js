@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -7,11 +7,15 @@ import {
 
 import { Ionicons } from "@expo/vector-icons";
 
+import { useTheme } from "../../store/ThemeContext";
+
 export default function SectionTitle({
   title,
   subtitle = "",
   icon = "ellipse-outline",
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.container}>
       <View style={styles.left}>
@@ -19,7 +23,7 @@ export default function SectionTitle({
           <Ionicons
             name={icon}
             size={20}
-            color="#2563EB"
+            color={colors.primaryText}
           />
         </View>
 
@@ -41,7 +45,7 @@ export default function SectionTitle({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     marginTop: 12,
     marginBottom: 18,
@@ -58,7 +62,7 @@ const styles = StyleSheet.create({
 
     borderRadius: 21,
 
-    backgroundColor: "#EEF4FF",
+    backgroundColor: colors.primaryLight,
 
     justifyContent: "center",
     alignItems: "center",
@@ -69,7 +73,7 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 20,
     fontWeight: "800",
-    color: "#101828",
+    color: colors.text,
   },
 
   subtitle: {
@@ -77,7 +81,7 @@ const styles = StyleSheet.create({
 
     fontSize: 13,
 
-    color: "#475467",
+    color: colors.textSecondary,
 
     fontWeight: "500",
   },
@@ -87,6 +91,6 @@ const styles = StyleSheet.create({
 
     height: 1,
 
-    backgroundColor: "#E4E7EC",
+    backgroundColor: colors.border,
   },
 });

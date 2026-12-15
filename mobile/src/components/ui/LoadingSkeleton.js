@@ -1,8 +1,10 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import {
   StyleSheet,
   Animated,
 } from 'react-native';
+
+import { useTheme } from '../../store/ThemeContext';
 
 export default function LoadingSkeleton({
 
@@ -15,6 +17,9 @@ export default function LoadingSkeleton({
   style,
 
 }) {
+
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
 
   const opacity = useRef(new Animated.Value(0.35)).current;
 
@@ -72,11 +77,12 @@ export default function LoadingSkeleton({
 
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
 
   skeleton: {
 
-    backgroundColor: '#E6E9EF',
+    // The border grey: a soft block on a card or the page in both modes.
+    backgroundColor: colors.border,
 
   },
 

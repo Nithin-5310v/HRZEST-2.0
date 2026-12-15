@@ -21,7 +21,6 @@ import PayrollSummaryCard from "../../components/admin/salary/PayrollSummaryCard
 import SalaryStatsGrid from "../../components/admin/salary/SalaryStatsGrid";
 import PayrollActionButtons from "../../components/admin/salary/PayrollActionButtons";
 import EmployeeSalaryList from "../../components/admin/salary/EmployeeSalaryList";
-import SALARY_THEME from "../../constants/salaryTheme";
 import { fetchSalaryReport, fetchEmployees, sendPayslipEmail, fetchPayrollStatus, lockPayroll, unlockPayroll, fetchSalaryReportExport } from "../../api/client";
 import { shareBase64File } from "../../utils/fileShare";
 import SaasFilterSheet from "../../components/common/SaasFilterSheet";
@@ -371,7 +370,7 @@ export default function SalaryPayslipsScreen({ navigation }) {
                     {item}
                   </Text>
                   {selectedMonth === item && (
-                    <Ionicons name="checkmark-circle" size={18} color={colors.primary} />
+                    <Ionicons name="checkmark-circle" size={18} color={colors.primaryText} />
                   )}
                 </TouchableOpacity>
               )}
@@ -418,7 +417,7 @@ export default function SalaryPayslipsScreen({ navigation }) {
                     {item}
                   </Text>
                   {selectedYear === item && (
-                    <Ionicons name="checkmark-circle" size={18} color={colors.primary} />
+                    <Ionicons name="checkmark-circle" size={18} color={colors.primaryText} />
                   )}
                 </TouchableOpacity>
               )}
@@ -451,7 +450,7 @@ export default function SalaryPayslipsScreen({ navigation }) {
 const makeStyles = (colors) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: SALARY_THEME.colors.background,
+    backgroundColor: colors.background,
   },
   scrollView: {
     flex: 1,
@@ -463,7 +462,7 @@ const makeStyles = (colors) => StyleSheet.create({
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: "rgba(15, 23, 42, 0.5)",
+    backgroundColor: colors.overlay,
     justifyContent: "center",
     alignItems: "center",
     paddingHorizontal: 24,
@@ -508,10 +507,10 @@ const makeStyles = (colors) => StyleSheet.create({
   pickerOptionText: {
     fontSize: 13,
     fontWeight: "600",
-    color: "#344054",
+    color: colors.textSecondary,
   },
   pickerOptionTextActive: {
     fontWeight: "800",
-    color: colors.primary,
+    color: colors.primaryText,
   },
 });

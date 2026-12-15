@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -7,17 +7,23 @@ import {
 } from "react-native";
 
 import { Ionicons } from "@expo/vector-icons";
-import THEME from "../../constants/theme";
+import { useTheme } from "../../store/ThemeContext";
 
 export default function PendingApprovalCard({
   title = "Leave Requests",
   pending = 8,
   subtitle = "Requires your approval",
   icon = "document-text-outline",
-  color = "#F59E0B",
-  background = "#FEF3C7",
+  color,
+  background,
   onPress = () => {},
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  // Amber on its tint unless the caller picks a pair (an icon colour and
+  // the tint behind it, both from the theme).
+  const iconColor = color ?? colors.warningText;
+  const iconBackground = background ?? colors.yellowBg;
   return (
     <TouchableOpacity accessibilityRole="button"
       activeOpacity={0.9}
@@ -29,14 +35,14 @@ export default function PendingApprovalCard({
           style={[
             styles.iconContainer,
             {
-              backgroundColor: background,
+              backgroundColor: iconBackground,
             },
           ]}
         >
           <Ionicons
             name={icon}
             size={26}
-            color={color}
+            color={iconColor}
           />
         </View>
 
@@ -61,16 +67,16 @@ export default function PendingApprovalCard({
         <Ionicons
           name="chevron-forward"
           size={20}
-          color="#667085"
+          color={colors.textLight}
         />
       </View>
     </TouchableOpacity>
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   card: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 24,
 
@@ -86,7 +92,7 @@ const styles = StyleSheet.create({
 
     borderWidth: 1,
 
-    borderColor: "#E6E9EF",
+    borderColor: colors.border,
 
     shadowColor: "#000",
 
@@ -133,13 +139,13 @@ const styles = StyleSheet.create({
 
     fontWeight: "700",
 
-    color: "#101828",
+    color: colors.text,
   },
 
   subtitle: {
     marginTop: 5,
 
-    color: "#475467",
+    color: colors.textSecondary,
 
     fontSize: 13,
 
@@ -157,7 +163,7 @@ const styles = StyleSheet.create({
 
     borderRadius: 17,
 
-    backgroundColor: THEME.colors.primary,
+    backgroundColor: colors.primary,
 
     justifyContent: "center",
 
@@ -167,7 +173,7 @@ const styles = StyleSheet.create({
   },
 
   badgeText: {
-    color: "#FFFFFF",
+    color: colors.onPrimary,
 
     fontWeight: "700",
 

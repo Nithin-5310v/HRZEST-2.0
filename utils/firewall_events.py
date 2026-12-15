@@ -383,22 +383,35 @@ def _overlaps_protected(net):
 
 def blocklist():
     """Active platform-wide bans and trusted addresses, as CIDRs:
-    {"generated_at", "block": [{"cidr", "expires", "reason"}], "trusted": [...]}.
+    {"generated_at", "block": [{"cidr", "expires", "reason"}], "trusted": [...],
+     "shared": [...]}.
 
     Only the platform list (public.banned_ips / banned_cidrs): a company's own
     banned_ips applies to that company's pages only, and the edge cannot tell
-    companies apart. Never-ban ranges are dropped here too, whatever is stored."""
+    companies apart. Never-ban ranges are dropped here too, whatever is stored.
+
+    Nor does a ban go to the edge when it covers an address signed-in accounts
+    share (utils/device_id.shared_addresses: an office), or when it is the
+    address ban that came with a device ban (waf.DEVICE_ADDRESS_BANNER). The
+    host firewall and Cloudflare see addresses only, so there it would drop
+    everyone in that office; the app keeps enforcing the ban, letting through
+    only devices that have signed in. "shared" lists those addresses, so the
+    agent can keep fail2ban from banning them too."""
     import ipaddress
+    from utils import device_id
     from utils.client_ip import is_protected_ip, never_ban_networks
     from utils.soc_db import read_cursor
     from utils.soc_util import iso
+    from utils.waf import DEVICE_ADDRESS_BANNER
     block = []
     with read_cursor("public") as cur:
-        cur.execute("SELECT ip, expires_at, reason FROM public.banned_ips "
+        shared = device_id.shared_addresses(cur)
+        shared_ips = [ipaddress.ip_address(a) for a in shared]
+        cur.execute("SELECT ip, expires_at, reason, banned_by FROM public.banned_ips "
                     "WHERE expires_at IS NULL OR expires_at > NOW() ORDER BY banned_at DESC LIMIT %s",
                     (BLOCKLIST_LIMIT,))
-        for ip, expires, reason in cur.fetchall():
-            if is_protected_ip(ip):
+        for ip, expires, reason, banned_by in cur.fetchall():
+            if is_protected_ip(ip) or banned_by == DEVICE_ADDRESS_BANNER or _normal_ip(ip) in shared:
                 continue
             cidr = _cidr_of(ip)
             if cidr:
@@ -410,7 +423,7 @@ def blocklist():
                         (BLOCKLIST_LIMIT,))
             for cidr, expires, reason in cur.fetchall():
                 net = ipaddress.ip_network(cidr, strict=False)
-                if _overlaps_protected(net):
+                if _overlaps_protected(net) or any(a.version == net.version and a in net for a in shared_ips):
                     continue
                 block.append({"cidr": str(net), "expires": iso(expires), "reason": (reason or "")[:120]})
     trusted = []
@@ -433,7 +446,16 @@ def blocklist():
         "generated_at": iso(datetime.datetime.now()),
         "block": block[:BLOCKLIST_LIMIT],
         "trusted": sorted(set(trusted))[:BLOCKLIST_LIMIT],
+        "shared": sorted(shared)[:BLOCKLIST_LIMIT],
     }
+
+
+def _normal_ip(value):
+    import ipaddress
+    try:
+        return str(ipaddress.ip_address(str(value).strip()))
+    except ValueError:
+        return None
 
 
 # ── SOC console queries ──────────────────────────────────────────────
@@ -590,7 +612,8 @@ def retention_days():
 
 def purge_old_events():
     """Daily: drop decisions older than FIREWALL_EVENT_RETENTION_DAYS (90), in
-    batches so one run never holds a long lock. -> rows deleted."""
+    batches so one run never holds a long lock. -> rows deleted. Also drops
+    old device records (purge_old_device_records)."""
     from utils.soc_db import write_cursor
     total = 0
     while True:
@@ -600,4 +623,34 @@ def purge_old_events():
             n = cur.rowcount
         total += n
         if n < 5000:
-            return total
+            break
+    try:
+        purge_old_device_records()
+    except Exception as e:
+        from extensions import app_log
+        app_log.warning("purge_old_device_records failed: %s", e)
+    return total
+
+
+# Where a signed-in device was seen (an address, an account, a browser) is
+# personal data: kept 90 days, like the firewall decisions. A device ban that
+# ended that long ago goes too.
+DEVICE_RECORD_DAYS = 90
+
+
+def purge_old_device_records():
+    """-> (sightings deleted, ended device bans deleted)."""
+    from utils.soc_db import write_cursor
+    with write_cursor("public", timeout_ms=30000) as cur:
+        cur.execute("SELECT to_regclass('public.device_sightings'), to_regclass('public.banned_devices')")
+        sightings_table, bans_table = cur.fetchone()
+        sightings = bans = 0
+        if sightings_table is not None:
+            cur.execute("DELETE FROM public.device_sightings WHERE last_seen < NOW() - make_interval(days => %s)",
+                        (DEVICE_RECORD_DAYS,))
+            sightings = cur.rowcount
+        if bans_table is not None:
+            cur.execute("DELETE FROM public.banned_devices WHERE expires_at IS NOT NULL "
+                        "AND expires_at < NOW() - make_interval(days => %s)", (DEVICE_RECORD_DAYS,))
+            bans = cur.rowcount
+    return sightings, bans
