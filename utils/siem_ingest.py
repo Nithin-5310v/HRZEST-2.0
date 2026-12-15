@@ -495,7 +495,7 @@ PARSERS = {
 
 
 # ── syslog timestamp ─────────────────────────────────────────────────
-def _syslog_epoch(line, now):
+def _syslog_epoch(line, now=None):
     """The RFC 3164/5424 timestamp at the line's start, as epoch seconds, or
     None. RFC 3164 has no year, so the current one is assumed (like rsyslog)."""
     m = _SYSLOG_RE.match(line)
@@ -591,8 +591,6 @@ def normalize_line(line, collector, hostname, now=None):
 def ingest(payload):
     """A signed batch: {"collector", "hostname"?, "lines": [...]} ->
     (ok, result-dict-or-message)."""
-    import os
-
     if not isinstance(payload, dict):
         return False, "Expected a JSON object."
     collector = payload.get("collector")
@@ -726,17 +724,12 @@ def events(
         "meta",
         "collector",
     )
-    from utils.soc_db import read_cursor as _rc  # noqa: F401  (already imported above)
-
+    # Fixed column list and bound-parameter where fragments only: nothing
+    # attacker-controlled is ever interpolated.
+    sql = ("SELECT " + ", ".join(cols) + " FROM siem_events WHERE "   # nosec B608 -- fixed fragments, bound values
+           + " AND ".join(where) + " ORDER BY id DESC LIMIT %s")
     with read_cursor("att_master") as cur:
-        cur.execute(
-            "SELECT "
-            + ", ".join(cols)
-            + " FROM siem_events WHERE "
-            + " AND ".join(where)  # nosec B608
-            + " ORDER BY id DESC LIMIT %s",
-            params,
-        )
+        cur.execute(sql, params)
         return [
             {c: iso(v) if hasattr(v, "isoformat") else v for c, v in zip(cols, row)}
             for row in cur.fetchall()
@@ -752,19 +745,19 @@ def counts(hours=24):
     since = "occurred_at > NOW() - make_interval(hours => %s)"
     with read_cursor("att_master") as cur:
         cur.execute(
-            "SELECT kind, COUNT(*) FROM siem_events WHERE " + since + " GROUP BY kind",
+            "SELECT kind, COUNT(*) FROM siem_events WHERE " + since + " GROUP BY kind",  # nosec B608 -- fixed fragment
             (hours,),
         )
         by_kind = {k: int(n) for k, n in cur.fetchall()}
         cur.execute(
-            "SELECT severity, COUNT(*) FROM siem_events WHERE "
+            "SELECT severity, COUNT(*) FROM siem_events WHERE "  # nosec B608 -- fixed fragment
             + since
             + " GROUP BY severity",
             (hours,),
         )
         by_severity = {s: int(n) for s, n in cur.fetchall()}
         cur.execute(
-            "SELECT rule, COUNT(*) FROM siem_events WHERE "
+            "SELECT rule, COUNT(*) FROM siem_events WHERE "  # nosec B608 -- fixed fragment
             + since
             + " AND rule IS NOT NULL GROUP BY rule ORDER BY COUNT(*) DESC LIMIT 10",
             (hours,),
@@ -781,7 +774,7 @@ def counts(hours=24):
             }
             for c, c_ls, t in cur.fetchall()
         ]
-        cur.execute("SELECT COUNT(*) FROM siem_events WHERE " + since, (hours,))
+        cur.execute("SELECT COUNT(*) FROM siem_events WHERE " + since, (hours,))  # nosec B608 -- fixed fragment
         total = int(cur.fetchone()[0])
     return {
         "hours": hours,
