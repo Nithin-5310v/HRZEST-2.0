@@ -334,6 +334,8 @@ export const fetchMyEmployeeSession = () => client.post('/api/hr/my_employee_ses
 // (both null otherwise). Its admin token then works on the employee check-in
 // and attendance endpoints, which is all the Me tab needs.
 export const fetchAdminMe = () => client.get('/api/admin/me');
+// The website's search bar for the app (employees, tickets, leave; by role).
+export const searchAdmin = (q) => client.get('/api/app/search', { params: { q } });
 
 // The signed-in employee's OWN photo (Profile screen).
 export const uploadEmployeePhoto = (formData) =>

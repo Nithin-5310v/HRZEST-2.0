@@ -443,3 +443,85 @@ class TestClearAllNotifications:
     def test_needs_a_sign_in(self, client):
         assert client.post("/api/notifications/clear").status_code == 401
         assert client.post("/api/employee/notifications/clear").status_code == 401
+
+
+class TestAppDashboardMatchesTheWebsite:
+    """/api/dashboard counts like the website's dashboard cards (team scope,
+    late = late or half-day login) and fills the cards that were empty."""
+
+    def test_hr_counts_only_its_team(self, client, db_engine, seed_hr_admin, seed_employee,
+                                     seed_assigned_employee, role_access):
+        role_access("hr", "attendance", "view")
+        role_access("hr", "leaves", "view")
+        role_access("hr", "overtime", "view")
+        today = datetime.date.today()
+        cur = db_engine.cursor()
+        for emp in (seed_employee, seed_assigned_employee):
+            cur.execute("DELETE FROM leave_requests WHERE employee_id=%s", (emp["employee_id"],))
+            cur.execute("INSERT INTO leave_requests (employee_id, leave_date, reason, status) "
+                        "VALUES (%s, %s, 'parity', 'Approved')", (emp["employee_id"], today))
+        token = _admin_token(client, seed_hr_admin["username"], seed_hr_admin["password"])
+        try:
+            d = client.get("/api/dashboard", headers=_bearer(token)).get_json()
+            assert d["total"] == 1                      # only TST002 is assigned to this HR
+            assert [r["employee_id"] for r in d["today_rows"]] == [seed_assigned_employee["employee_id"]]
+            assert d["on_leave"] == 1
+            assert isinstance(d["pending_ot"], int)
+            assert d["recent_activities"] == []         # the Activity Log is the owner's page
+        finally:
+            cur.execute("DELETE FROM leave_requests WHERE reason='parity'")
+            cur.close()
+
+    def test_without_leave_or_overtime_access_those_cards_are_empty(self, client, seed_hr_admin, role_access):
+        role_access("hr", "leaves", "none")
+        role_access("hr", "overtime", "none")
+        token = _admin_token(client, seed_hr_admin["username"], seed_hr_admin["password"])
+        d = client.get("/api/dashboard", headers=_bearer(token)).get_json()
+        assert d["on_leave"] is None and d["pending_ot"] is None
+
+    def test_owner_sees_recent_activity(self, client, db_engine, seed_admin):
+        # audit_logs is append-only (a trigger refuses DELETE), so the row
+        # stays; a unique marker keeps reruns apart.
+        import secrets
+        marker = f"parity activity {secrets.token_hex(4)}"
+        cur = db_engine.cursor()
+        cur.execute("INSERT INTO audit_logs (actor, action, target_id, detail) "
+                    "VALUES ('test_admin', 'salary_update', 'TST001', %s)", (marker,))
+        cur.close()
+        token = _admin_token(client, seed_admin["username"], seed_admin["password"])
+        d = client.get("/api/dashboard", headers=_bearer(token)).get_json()
+        mine = [a for a in d["recent_activities"] if a["description"] == marker]
+        assert mine and mine[0]["title"] == "Salary update" and mine[0]["time"]
+
+
+class TestAppSearch:
+    """/api/app/search: the website's search bar for an app sign-in."""
+
+    def test_owner_finds_an_employee(self, client, seed_admin, seed_employee):
+        token = _admin_token(client, seed_admin["username"], seed_admin["password"])
+        d = client.get("/api/app/search?q=Test Employee", headers=_bearer(token)).get_json()
+        ids = [r["id"] for r in d["results"] if r["type"] == "employee"]
+        assert seed_employee["employee_id"] in ids
+
+    def test_team_scoped_hr_finds_only_its_team(self, client, seed_hr_admin, seed_employee,
+                                                seed_assigned_employee, role_access):
+        role_access("hr", "employees", "view")
+        token = _admin_token(client, seed_hr_admin["username"], seed_hr_admin["password"])
+        d = client.get("/api/app/search?q=Test", headers=_bearer(token)).get_json()
+        ids = {r["id"] for r in d["results"] if r["type"] == "employee"}
+        assert seed_assigned_employee["employee_id"] in ids
+        assert seed_employee["employee_id"] not in ids
+
+    def test_no_employees_access_no_employee_results(self, client, seed_hr_admin, seed_assigned_employee,
+                                                     role_access):
+        role_access("hr", "employees", "none")
+        token = _admin_token(client, seed_hr_admin["username"], seed_hr_admin["password"])
+        d = client.get("/api/app/search?q=Test", headers=_bearer(token)).get_json()
+        assert not [r for r in d["results"] if r["type"] == "employee"]
+
+    def test_short_query_and_sign_in(self, client, seed_admin, seed_employee):
+        token = _admin_token(client, seed_admin["username"], seed_admin["password"])
+        assert client.get("/api/app/search?q=T", headers=_bearer(token)).get_json()["results"] == []
+        assert client.get("/api/app/search?q=Test").status_code == 401
+        emp = _emp_token(client, seed_employee)
+        assert client.get("/api/app/search?q=Test", headers=_bearer(emp)).status_code == 401
