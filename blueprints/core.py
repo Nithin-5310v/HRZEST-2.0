@@ -383,13 +383,31 @@ def api_admin_me():
     return jsonify({"ok": True, "linked_employee_id": emp_id, "name": name})
 
 
+def _end_app_sign_in():
+    """Ends the app sign-in whose Bearer token came with this request. When
+    the app also sends its device's push token, that device stops getting
+    the signed-out account's notifications (payslips, leave decisions, HR
+    alerts): before, the push_tokens row outlived the sign-out (security
+    review 2026-12-15). Only a row the signed-out account owns is removed,
+    so a token can't be used to unregister someone else's phone."""
+    auth = request.headers.get("Authorization", "")
+    if not auth.startswith("Bearer "):
+        return
+    push_token = str((request.get_json(silent=True) or {}).get("expo_push_token") or "").strip()
+    with _db() as (cursor, conn):
+        cursor.execute("DELETE FROM api_tokens WHERE token=%s RETURNING identity, token_type",
+                       (_hash_token(auth[7:]),))
+        row = cursor.fetchone()
+        if row and push_token:
+            owner_type = "employee" if row[1] == "employee" else "admin"
+            cursor.execute("DELETE FROM push_tokens WHERE expo_push_token=%s AND owner_type=%s AND owner_id=%s",
+                           (push_token, owner_type, row[0]))
+        conn.commit()
+
+
 @core_bp.route("/api/logout", methods=["POST"])
 def api_logout():
-    auth = request.headers.get("Authorization", "")
-    if auth.startswith("Bearer "):
-        with _db() as (cursor, conn):
-            cursor.execute("DELETE FROM api_tokens WHERE token=%s", (_hash_token(auth[7:]),))
-            conn.commit()
+    _end_app_sign_in()
     return jsonify({"ok": True})
 
 
@@ -960,11 +978,7 @@ def _admin_password_matches(identifier, password):
 
 @core_bp.route("/api/employee/logout", methods=["POST"])
 def api_employee_logout():
-    auth = request.headers.get("Authorization", "")
-    if auth.startswith("Bearer "):
-        with _db() as (cursor, conn):
-            cursor.execute("DELETE FROM api_tokens WHERE token=%s", (_hash_token(auth[7:]),))
-            conn.commit()
+    _end_app_sign_in()
     return jsonify({"ok": True})
 
 

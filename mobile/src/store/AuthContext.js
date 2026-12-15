@@ -10,7 +10,7 @@ import { secureGetItem, secureSetItem, secureMultiRemove } from '../utils/secure
 import { getBiometricLockEnabled, setLastCompanySlug } from '../utils/preferences';
 import { clearLocalEmployees } from '../utils/employeeStore';
 import { pruneQueue, setQueueOwner } from '../utils/offlineQueue';
-import { registerForPushNotifications } from '../utils/pushNotifications';
+import { devicePushToken, registerForPushNotifications } from '../utils/pushNotifications';
 
 const AuthContext = createContext(null);
 
@@ -171,16 +171,18 @@ export function AuthProvider({ children }) {
 
   const signOut = async () => {
     try {
+      // So this phone stops getting the signed-out account's notifications.
+      const pushToken = (await devicePushToken?.()) || undefined;
       if (user?.role === 'admin') {
-        await adminLogout();
+        await adminLogout(pushToken);
       } else if (user?.role === 'employee') {
-        await employeeLogout();
+        await employeeLogout(pushToken);
       }
       // Signing out of the employee view signs the kept HR session out too.
       const hrReturn = JSON.parse((await secureGetItem('hr_return')) || 'null');
       if (hrReturn?.token) {
         await secureSetItem('token', hrReturn.token);
-        await adminLogout();
+        await adminLogout(pushToken);
       }
     } catch (_) {}
     // Only now: the logout call above still had to reach this company.

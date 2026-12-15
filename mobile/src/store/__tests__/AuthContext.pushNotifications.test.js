@@ -53,6 +53,7 @@ jest.mock('../../utils/preferences', () => ({
 // already has its own dedicated tests (utils/__tests__/pushNotifications.test.js).
 jest.mock('../../utils/pushNotifications', () => ({
   registerForPushNotifications: jest.fn().mockResolvedValue(undefined),
+  devicePushToken: jest.fn().mockResolvedValue('ExponentPushToken[dev]'),
 }));
 
 import { AuthProvider, useAuth } from '../AuthContext';
@@ -84,5 +85,17 @@ describe('AuthContext push notification registration', () => {
       await result.current.signIn('tok1', { role: 'admin', name: 'admin1' });
     });
     expect(result.current.user).toEqual(expect.objectContaining({ name: 'admin1' }));
+  });
+
+  it("signOut() sends this device's push token, so its notifications stop", async () => {
+    const api = require('../../api/client');
+    const { result } = await renderHook(() => useAuth(), { wrapper });
+    await act(async () => {
+      await result.current.signIn('tok1', { role: 'employee', employeeId: 'E1', name: 'Alice' });
+    });
+    await act(async () => {
+      await result.current.signOut();
+    });
+    expect(api.employeeLogout).toHaveBeenCalledWith('ExponentPushToken[dev]');
   });
 });

@@ -34,7 +34,6 @@ def employee_email(db_engine, seed_employee):
 def sent(monkeypatch):
     mails = []
     monkeypatch.setattr(auth, "get_email_config", lambda: {"host": "smtp.test"})
-    monkeypatch.setattr(auth, "send_email_smtp", lambda to, subject, html, cfg: mails.append((to, html)))
     monkeypatch.setattr(auth, "send_email_async", lambda to, subject, html, cfg: mails.append((to, html)))
     return mails
 

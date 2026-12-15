@@ -5,6 +5,7 @@ from extensions import limiter, log_security_event
 from flask import jsonify, request, session
 from utils.ai_assistant import ask_assistant, build_employee_context
 from utils.auth import employee_required
+from utils.client_ip import account_rate_key
 from utils.session_risk import ensure_session_id, evaluate_session_risk
 from . import employee_portal_bp
 
@@ -13,6 +14,9 @@ from . import employee_portal_bp
 @employee_required
 @limiter.limit("6 per minute")
 @limiter.limit("40 per hour")
+# Per account as well as per address (utils/client_ip.account_rate_key).
+@limiter.limit("6 per minute", key_func=account_rate_key)
+@limiter.limit("40 per hour", key_func=account_rate_key)
 def api_employee_chat():
     """AI chat assistant for employee self-service queries -- see
     utils/ai_assistant.py for the scoping/security model. The client only
