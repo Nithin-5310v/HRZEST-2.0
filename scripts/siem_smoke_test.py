@@ -5,7 +5,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from utils import siem_ingest as s
+from utils import siem_ingest as s  # noqa: E402  (path set above so this runs from anywhere)
 
 tests = [
     "Dec 15 09:12:01 web01 sshd[4321]: Failed password for invalid user admin from 203.0.113.7 port 40222 ssh2",
