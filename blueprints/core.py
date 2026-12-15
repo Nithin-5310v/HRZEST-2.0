@@ -930,7 +930,10 @@ def api_signin():
     if _admin_password_matches(identifier, password):
         account, result = "admin", _api_admin_login(identifier, password)
     else:
-        emp_id = identifier.upper()
+        # _sign_in_name gave the ID as stored, matched ignoring case: IDs
+        # keep the case the admin typed (the website's Add Employee doesn't
+        # uppercase them), so uppercasing here locked out e.g. "Emp001".
+        emp_id = identifier
         row, refusal = _employee_password_check(emp_id, password)
         if refusal is not None:
             if isinstance(refusal, tuple) and refusal[1] == 401:   # a wrong password, not a lock or ended job
