@@ -17,6 +17,10 @@
  *   - this, event, and property chains on them (this.value, this.dataset.id,
  *     this.form, event.target), optionally prefixed with + or !
  * `return` + a false result calls preventDefault(), like an inline handler.
+ * A global path must end at one of the page's own functions (window.print is
+ * the one built-in allowed), and a path on the element may not climb out to
+ * its document or window -- so injected markup can't reach location.assign,
+ * open, fetch, setTimeout and the like through this file.
  *
  * Elements added later (innerHTML, cloneNode, ...) are bound automatically.
  * app.py injects this file into every HTML page (_inject_csrf_meta).
@@ -129,6 +133,29 @@
     return obj == null ? undefined : obj[name];
   }
 
+  /* What a call may name. A global path must end at a function the page's
+   * own scripts defined: built-in browser functions reached by name
+   * (location.assign, open, fetch, setTimeout, document.write, ...) are what
+   * markup injected into a page would aim for, and the templates call only
+   * one of them, window.print. A path on the element may use the element's
+   * own built-in methods (this.remove(), this.form.submit()) but may not
+   * climb out of it to its document or window. */
+  function keySet(list) {
+    var set = Object.create(null);
+    list.forEach(function (k) { set[k] = true; });
+    return set;
+  }
+  var BUILTIN_OK = keySet(['window.print']);
+  var LEAVES_ELEMENT = keySet([
+    'ownerDocument', 'defaultView', 'parent', 'top', 'opener', 'frames', 'self',
+    'window', 'document', 'globalThis', 'contentWindow', 'contentDocument'
+  ]);
+  var fnSource = Function.prototype.toString;
+
+  function isBuiltin(fn) {
+    try { return /\{\s*\[native code\]\s*\}\s*$/.test(fnSource.call(fn)); } catch (e) { return true; }
+  }
+
   function argValue(a, el, ev) {
     if ('lit' in a) return a.lit;
     var v = a.ref === 'this' ? el : ev;
@@ -150,6 +177,7 @@
       fn = window;
       if (call.path[0] === 'this') { fn = owner = el; start = 1; }
       for (var i = start; i < call.path.length; i++) {
+        if (start && LEAVES_ELEMENT[call.path[i]]) throw new Error('blocked property ' + call.path[i]);
         owner = fn;
         fn = getProp(fn, call.path[i]);
       }
@@ -159,6 +187,11 @@
     }
     if (typeof fn !== 'function') {
       console.error('[hz-actions] ' + call.path.join('.') + ' is not a function (data-on-' + type + ')');
+      return;
+    }
+    if (!start && isBuiltin(fn) && !BUILTIN_OK[call.path.join('.')]) {
+      console.error('[hz-actions] ' + call.path.join('.') + ' is a built-in browser function; only the page\'s own ' +
+                    'functions can be called (data-on-' + type + ')');
       return;
     }
     var args = call.args.map(function (a) { return argValue(a, el, ev); });

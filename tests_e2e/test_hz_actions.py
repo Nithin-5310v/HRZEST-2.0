@@ -29,6 +29,12 @@ PAGE = f"""<!doctype html><html><head><meta charset="utf-8"></head><body>
 <button id="evil1" data-on-click="rec(1); rec(2)">x</button>
 <button id="evil2" data-on-click="rec.constructor('calls.push(666)')()">x</button>
 <button id="evil3" data-on-click="rec(document.cookie)">x</button>
+<button id="nav1" data-on-click="location.assign('#hijacked')">x</button>
+<button id="nav2" data-on-click="this.ownerDocument.defaultView.location.replace('#hijacked')">x</button>
+<button id="nav3" data-on-click="history.pushState(null, '', '#hijacked')">x</button>
+<button id="timer" data-on-click="setTimeout('calls.push(7)')">x</button>
+<form id="frm"><input id="frmIn" value="typed"><button id="frmReset" type="button" data-on-click="this.form.reset()">x</button></form>
+<button id="printok" data-on-click="window.print()">x</button>
 <button id="inline" onclick="calls.push('inline ran')">x</button>
 <div id="hov" style="color: rgb(1, 2, 3)" data-hover-style="color:rgb(9, 9, 9);transform:scale(2)">h</div>
 <img id="broken" src="data:image/png;base64,AAAA" data-on-error="rec('img-error', this.id)">
@@ -102,6 +108,42 @@ def test_rejects_anything_but_a_single_call(page):
 def test_only_this_and_event_are_reachable(page):
     page.click("#evil3")
     assert _calls(page) == []
+
+
+def test_built_in_browser_functions_cannot_be_named(page):
+    """location.assign, history.pushState, setTimeout ... are what injected
+    markup would aim for: only the page's own functions can be called."""
+    msgs = []
+    page.on("console", lambda m: msgs.append(m.text))
+    for sel in ("#nav1", "#nav3", "#timer"):
+        page.click(sel)
+    page.wait_for_timeout(50)
+    assert "hijacked" not in page.evaluate("location.href")
+    assert _calls(page) == []
+    assert sum("is a built-in browser function" in m for m in msgs) == 3
+
+
+def test_element_paths_cannot_climb_to_the_window(page):
+    page.click("#nav2")
+    assert "hijacked" not in page.evaluate("location.href")
+
+
+def test_the_element_s_own_built_in_methods_still_work(page):
+    page.fill("#frmIn", "changed")
+    page.click("#frmReset")
+    assert page.input_value("#frmIn") == "typed"
+
+
+def test_window_print_is_the_one_built_in_allowed(page):
+    # A harmless built-in stands in for print(), so no print dialog opens.
+    msgs = []
+    page.on("console", lambda m: msgs.append(m.text))
+    page.evaluate("window.__print = window.print; window.print = Date.now")
+    try:
+        page.click("#printok")
+    finally:
+        page.evaluate("window.print = window.__print")
+    assert not [m for m in msgs if "[hz-actions]" in m]
 
 
 def test_csp_still_blocks_inline_handlers(page):
