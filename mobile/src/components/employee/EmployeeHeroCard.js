@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -9,6 +9,13 @@ import {
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../../store/AuthContext";
+import { useTheme } from "../../store/ThemeContext";
+
+// Status dots on the brand banner, which is dark blue in both modes: fixed,
+// bright indicator colours (not text).
+const DOT_IN = "#4ADE80";
+const DOT_OUT = "#FBBF24";
+const DOT_DONE = "#667085";
 
 export default function EmployeeHeroCard({
   employeeName,
@@ -20,6 +27,8 @@ export default function EmployeeHeroCard({
   photoUrl,
 }) {
   const { user } = useAuth();
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
 
   const loginTime = attendance?.login_time || attendance?.check_in || (attendance?.status === "Checked In" ? "Present" : null);
   const logoutTime = attendance?.logout_time || attendance?.check_out;
@@ -46,7 +55,7 @@ export default function EmployeeHeroCard({
 
   return (
     <LinearGradient
-      colors={["#1D4ED8", "#2563EB"]}
+      colors={colors.brandGradient}
       start={{ x: 0, y: 0 }}
       end={{ x: 1, y: 1 }}
       style={styles.card}
@@ -74,7 +83,7 @@ export default function EmployeeHeroCard({
 
           <View style={styles.metaRow}>
             <View style={styles.roleTag}>
-              <Ionicons name="shield-checkmark" size={12} color="#60A5FA" style={{ marginRight: 4 }} />
+              <Ionicons name="shield-checkmark" size={12} color={colors.onBrand} style={{ marginRight: 4 }} />
               <Text style={styles.roleText} numberOfLines={1}>
                 {displayRole}
               </Text>
@@ -97,7 +106,7 @@ export default function EmployeeHeroCard({
           <View
             style={[
               styles.statusDot,
-              { backgroundColor: completed ? "#667085" : checkedIn ? "#4ADE80" : "#FBBF24" },
+              { backgroundColor: completed ? DOT_DONE : checkedIn ? DOT_IN : DOT_OUT },
             ]}
           />
           <Text style={styles.statusTitle}>
@@ -116,13 +125,13 @@ export default function EmployeeHeroCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   card: {
     borderRadius: 24,
     padding: 20,
     marginBottom: 18,
     elevation: 6,
-    shadowColor: "#1D4ED8",
+    shadowColor: colors.primary,
     shadowOpacity: 0.35,
     shadowRadius: 12,
     shadowOffset: { width: 0, height: 6 },
@@ -141,20 +150,20 @@ const styles = StyleSheet.create({
     height: 52,
     borderRadius: 26,
     borderWidth: 2,
-    borderColor: "#FFFFFF",
+    borderColor: colors.onBrand,
   },
   initialBadge: {
     width: 52,
     height: 52,
     borderRadius: 26,
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
     justifyContent: "center",
     alignItems: "center",
   },
   initialText: {
     fontSize: 22,
     fontWeight: "900",
-    color: "#2563EB",
+    color: colors.primaryText,
   },
   onlineDot: {
     position: "absolute",
@@ -163,22 +172,23 @@ const styles = StyleSheet.create({
     width: 12,
     height: 12,
     borderRadius: 6,
-    backgroundColor: "#4ADE80",
+    backgroundColor: DOT_IN,
     borderWidth: 2,
-    borderColor: "#1D4ED8",
+    // The banner's colour at this corner, so the dot looks cut out.
+    borderColor: colors.brandGradient[0],
   },
   userInfo: {
     flex: 1,
   },
   greetingText: {
     fontSize: 13,
-    color: "rgba(255, 255, 255, 0.8)",
+    color: colors.onBrandMuted,
     fontWeight: "600",
   },
   nameText: {
     fontSize: 20,
     fontWeight: "800",
-    color: "#FFFFFF",
+    color: colors.onBrand,
     marginVertical: 2,
   },
   metaRow: {
@@ -197,7 +207,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
   },
   roleText: {
-    color: "#E4E7EC",
+    color: colors.onBrandMuted,
     fontSize: 11,
     fontWeight: "700",
   },
@@ -208,7 +218,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
   },
   idText: {
-    color: "#60A5FA",
+    color: colors.onBrand,
     fontSize: 11,
     fontWeight: "800",
   },
@@ -232,12 +242,12 @@ const styles = StyleSheet.create({
     marginRight: 8,
   },
   statusTitle: {
-    color: "#FFFFFF",
+    color: colors.onBrand,
     fontSize: 12,
     fontWeight: "700",
   },
   dateText: {
-    color: "rgba(255, 255, 255, 0.75)",
+    color: colors.onBrandMuted,
     fontSize: 11,
     fontWeight: "600",
   },

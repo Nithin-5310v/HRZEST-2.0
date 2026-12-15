@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -6,19 +6,23 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
+import { useTheme } from "../../store/ThemeContext";
+
 export default function EmployeePerformanceCard({
   name,
   designation,
   department,
   employeeId,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.container}>
       <View style={styles.avatar}>
         <Ionicons
           name="person"
           size={42}
-          color="#2563EB"
+          color={colors.primaryText}
         />
       </View>
 
@@ -39,7 +43,7 @@ export default function EmployeePerformanceCard({
           <Ionicons
             name="card-outline"
             size={14}
-            color="#2563EB"
+            color={colors.primaryText}
           />
 
           <Text style={styles.badgeText}>
@@ -51,9 +55,9 @@ export default function EmployeePerformanceCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 24,
 
@@ -63,7 +67,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
 
     borderWidth: 1,
-    borderColor: "#E6E9EF",
+    borderColor: colors.border,
 
     shadowColor: "#000",
     shadowOpacity: 0.05,
@@ -84,13 +88,13 @@ const styles = StyleSheet.create({
 
     borderRadius: 41,
 
-    backgroundColor: "#EEF4FF",
+    backgroundColor: colors.primaryLight,
 
     justifyContent: "center",
     alignItems: "center",
 
     borderWidth: 2,
-    borderColor: "#D8E7FF",
+    borderColor: colors.border,
   },
 
   info: {
@@ -101,20 +105,20 @@ const styles = StyleSheet.create({
   name: {
     fontSize: 22,
     fontWeight: "800",
-    color: "#101828",
+    color: colors.text,
   },
 
   designation: {
     marginTop: 6,
     fontSize: 16,
     fontWeight: "700",
-    color: "#2563EB",
+    color: colors.primaryText,
   },
 
   department: {
     marginTop: 4,
     fontSize: 14,
-    color: "#475467",
+    color: colors.textSecondary,
     fontWeight: "600",
   },
 
@@ -126,7 +130,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
 
-    backgroundColor: "#EEF4FF",
+    backgroundColor: colors.primaryLight,
 
     paddingHorizontal: 12,
     paddingVertical: 7,
@@ -137,7 +141,7 @@ const styles = StyleSheet.create({
   badgeText: {
     marginLeft: 6,
 
-    color: "#2563EB",
+    color: colors.primaryText,
 
     fontWeight: "700",
 

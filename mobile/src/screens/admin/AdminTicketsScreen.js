@@ -23,29 +23,29 @@ import { useTheme } from "../../store/ThemeContext";
 import { errorMessage } from "../../api/errors";
 const STATUSES = ["Open", "In Progress", "Resolved", "Closed"];
 
-const getStatusBadge = (status) => {
+const getStatusBadge = (status, colors) => {
   switch (status) {
     case "Open":
-      return { bg: "#EFF6FF", color: "#2563EB", icon: "help-circle-outline" };
+      return { bg: colors.blueBg, color: colors.primaryText, icon: "help-circle-outline" };
     case "In Progress":
-      return { bg: "#FFF7ED", color: "#EA580C", icon: "time-outline" };
+      return { bg: colors.yellowBg, color: colors.analytics, icon: "time-outline" };
     case "Resolved":
-      return { bg: "#ECFDF5", color: "#059669", icon: "checkmark-circle-outline" };
+      return { bg: colors.greenBg, color: colors.successText, icon: "checkmark-circle-outline" };
     case "Closed":
-      return { bg: "#EEF1F5", color: "#475467", icon: "archive-outline" };
+      return { bg: colors.surfaceAlt, color: colors.textSecondary, icon: "archive-outline" };
     default:
-      return { bg: "#EEF1F5", color: "#475467", icon: "ellipse-outline" };
+      return { bg: colors.surfaceAlt, color: colors.textSecondary, icon: "ellipse-outline" };
   }
 };
 
-const getPriorityBadge = (priority) => {
+const getPriorityBadge = (priority, colors) => {
   switch (priority) {
     case "High":
-      return { bg: "#FEE2E2", color: "#DC2626", label: "High Priority" };
+      return { bg: colors.redBg, color: colors.dangerText, label: "High Priority" };
     case "Low":
-      return { bg: "#EEF1F5", color: "#475467", label: "Low" };
+      return { bg: colors.surfaceAlt, color: colors.textSecondary, label: "Low" };
     default:
-      return { bg: "#FEF3C7", color: "#D97706", label: "Medium" };
+      return { bg: colors.yellowBg, color: colors.warningText, label: "Medium" };
   }
 };
 
@@ -78,8 +78,8 @@ function TicketCard({ ticket, onUpdate }) {
     }
   };
 
-  const statusBadge = getStatusBadge(ticket.status);
-  const priorityBadge = getPriorityBadge(ticket.priority);
+  const statusBadge = getStatusBadge(ticket.status, colors);
+  const priorityBadge = getPriorityBadge(ticket.priority, colors);
 
   return (
     <View style={styles.card}>
@@ -109,7 +109,7 @@ function TicketCard({ ticket, onUpdate }) {
         <Text style={styles.subjectText}>{ticket.subject}</Text>
 
         <View style={styles.metaRow}>
-          <Ionicons name="person-outline" size={13} color="#475467" />
+          <Ionicons name="person-outline" size={13} color={colors.textSecondary} />
           <Text style={styles.metaText}>
             {ticket.name || "Employee"} ({ticket.employee_id || "EMP"})
           </Text>
@@ -130,7 +130,7 @@ function TicketCard({ ticket, onUpdate }) {
             <Ionicons
               name={expanded ? "chevron-up" : "chevron-down"}
               size={14}
-              color="#2563EB"
+              color={colors.primaryText}
               style={{ marginLeft: 2 }}
             />
           </View>
@@ -185,7 +185,7 @@ function TicketCard({ ticket, onUpdate }) {
             value={response}
             onChangeText={setResponse}
             placeholder="Write a clear resolution or update for the employee..."
-            placeholderTextColor={colors.textLight}
+            placeholderTextColor={colors.placeholder}
             multiline
             numberOfLines={3}
           />
@@ -198,10 +198,10 @@ function TicketCard({ ticket, onUpdate }) {
             disabled={saving}
           >
             {saving ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
+              <ActivityIndicator size="small" color={colors.onPrimary} />
             ) : (
               <>
-                <Ionicons name="checkmark-circle" size={18} color="#FFFFFF" style={{ marginRight: 6 }} />
+                <Ionicons name="checkmark-circle" size={18} color={colors.onPrimary} style={{ marginRight: 6 }} />
                 <Text style={styles.btnSaveText}>Save & Send Response</Text>
               </>
             )}
@@ -275,23 +275,23 @@ export default function AdminTicketsScreen() {
                 setRefreshing(true);
                 loadData();
               }}
-              tintColor="#2563EB"
+              tintColor={colors.primaryText}
             />
           }
         >
           {/* Stats Metric Row */}
           <View style={styles.statsRow}>
-            <View style={[styles.statCard, { borderLeftColor: "#2563EB" }]}>
+            <View style={[styles.statCard, { borderLeftColor: colors.primaryText }]}>
               <Text style={styles.statNumber}>{openCount}</Text>
               <Text style={styles.statLabel}>Open</Text>
             </View>
 
-            <View style={[styles.statCard, { borderLeftColor: "#EA580C" }]}>
+            <View style={[styles.statCard, { borderLeftColor: colors.analytics }]}>
               <Text style={styles.statNumber}>{inProgCount}</Text>
               <Text style={styles.statLabel}>In Progress</Text>
             </View>
 
-            <View style={[styles.statCard, { borderLeftColor: "#059669" }]}>
+            <View style={[styles.statCard, { borderLeftColor: colors.successText }]}>
               <Text style={styles.statNumber}>{resolvedCount}</Text>
               <Text style={styles.statLabel}>Resolved</Text>
             </View>
@@ -330,7 +330,7 @@ export default function AdminTicketsScreen() {
           {/* Tickets List */}
           {loading ? (
             <View style={styles.loadingBox}>
-              <ActivityIndicator size="large" color="#2563EB" />
+              <ActivityIndicator size="large" color={colors.primaryText} />
               <Text style={styles.loadingText}>Loading support tickets...</Text>
             </View>
           ) : filtered.length === 0 ? (
@@ -371,7 +371,7 @@ const makeStyles = (colors) => StyleSheet.create({
     borderRadius: 14,
     padding: 12,
     borderLeftWidth: 4,
-    shadowColor: "#101828",
+    shadowColor: colors.shadow,
     shadowOpacity: 0.04,
     shadowRadius: 6,
     shadowOffset: { width: 0, height: 2 },
@@ -385,7 +385,7 @@ const makeStyles = (colors) => StyleSheet.create({
   statLabel: {
     fontSize: 11,
     fontWeight: "600",
-    color: "#475467",
+    color: colors.textSecondary,
     marginTop: 2,
   },
   filterScroll: {
@@ -400,7 +400,7 @@ const makeStyles = (colors) => StyleSheet.create({
     backgroundColor: colors.border,
   },
   filterChipActive: {
-    backgroundColor: "#2563EB",
+    backgroundColor: colors.primary,
   },
   filterChipText: {
     fontSize: 12,
@@ -408,7 +408,7 @@ const makeStyles = (colors) => StyleSheet.create({
     color: colors.textSecondary,
   },
   filterChipTextActive: {
-    color: "#FFFFFF",
+    color: colors.onPrimary,
     fontWeight: "700",
   },
   loadingBox: {
@@ -418,7 +418,7 @@ const makeStyles = (colors) => StyleSheet.create({
   loadingText: {
     marginTop: 10,
     fontSize: 13,
-    color: "#475467",
+    color: colors.textSecondary,
   },
   emptyCard: {
     backgroundColor: colors.card,
@@ -437,7 +437,7 @@ const makeStyles = (colors) => StyleSheet.create({
   },
   emptySubtitle: {
     fontSize: 13,
-    color: "#475467",
+    color: colors.textSecondary,
     textAlign: "center",
     marginTop: 4,
   },
@@ -448,7 +448,7 @@ const makeStyles = (colors) => StyleSheet.create({
     marginBottom: 14,
     borderWidth: 1,
     borderColor: colors.border,
-    shadowColor: "#101828",
+    shadowColor: colors.shadow,
     shadowOpacity: 0.04,
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 3 },
@@ -464,7 +464,7 @@ const makeStyles = (colors) => StyleSheet.create({
     marginBottom: 8,
   },
   ticketIdBadge: {
-    backgroundColor: "#EEF1F5",
+    backgroundColor: colors.surfaceAlt,
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 6,
@@ -520,7 +520,7 @@ const makeStyles = (colors) => StyleSheet.create({
   categoryText: {
     fontSize: 12,
     fontWeight: "600",
-    color: "#2563EB",
+    color: colors.primaryText,
   },
   bottomMetaRow: {
     flexDirection: "row",
@@ -530,7 +530,7 @@ const makeStyles = (colors) => StyleSheet.create({
   },
   dateText: {
     fontSize: 11,
-    color: "#475467",
+    color: colors.textSecondary,
   },
   expandToggle: {
     flexDirection: "row",
@@ -539,18 +539,18 @@ const makeStyles = (colors) => StyleSheet.create({
   expandToggleText: {
     fontSize: 12,
     fontWeight: "700",
-    color: "#2563EB",
+    color: colors.primaryText,
   },
   expandedBody: {
     marginTop: 14,
     borderTopWidth: 1,
-    borderTopColor: "#EEF1F5",
+    borderTopColor: colors.divider,
     paddingTop: 14,
   },
   sectionLabel: {
     fontSize: 10,
     fontWeight: "800",
-    color: "#475467",
+    color: colors.textSecondary,
     letterSpacing: 0.6,
     marginBottom: 6,
   },
@@ -560,11 +560,11 @@ const makeStyles = (colors) => StyleSheet.create({
     padding: 12,
     marginBottom: 14,
     borderWidth: 1,
-    borderColor: "#EEF1F5",
+    borderColor: colors.divider,
   },
   descText: {
     fontSize: 13,
-    color: "#344054",
+    color: colors.textSecondary,
     lineHeight: 19,
   },
   existingResponseBox: {
@@ -573,18 +573,18 @@ const makeStyles = (colors) => StyleSheet.create({
     padding: 12,
     marginBottom: 14,
     borderWidth: 1,
-    borderColor: "#DBEAFE",
+    borderColor: colors.border,
   },
   responseLabel: {
     fontSize: 9,
     fontWeight: "800",
-    color: "#2563EB",
+    color: colors.primaryText,
     letterSpacing: 0.6,
     marginBottom: 2,
   },
   responseText: {
     fontSize: 13,
-    color: "#1D4ED8",
+    color: colors.primaryText,
     lineHeight: 18,
   },
   statusChipsRow: {
@@ -596,28 +596,28 @@ const makeStyles = (colors) => StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 8,
-    backgroundColor: "#EEF1F5",
+    backgroundColor: colors.surfaceAlt,
     borderWidth: 1,
     borderColor: colors.border,
   },
   chipActive: {
     backgroundColor: colors.blueBg,
-    borderColor: "#2563EB",
+    borderColor: colors.primaryText,
   },
   chipText: {
     fontSize: 12,
     fontWeight: "600",
-    color: "#475467",
+    color: colors.textSecondary,
   },
   chipTextActive: {
-    color: "#2563EB",
+    color: colors.primaryText,
     fontWeight: "700",
   },
   responseInput: {
-    backgroundColor: colors.card,
+    backgroundColor: colors.inputBg,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.borderStrong,
     padding: 12,
     fontSize: 13,
     color: colors.text,
@@ -626,7 +626,7 @@ const makeStyles = (colors) => StyleSheet.create({
     marginBottom: 14,
   },
   btnSave: {
-    backgroundColor: "#2563EB",
+    backgroundColor: colors.primary,
     borderRadius: 10,
     height: 44,
     flexDirection: "row",
@@ -634,7 +634,7 @@ const makeStyles = (colors) => StyleSheet.create({
     alignItems: "center",
   },
   btnSaveText: {
-    color: "#FFFFFF",
+    color: colors.onPrimary,
     fontSize: 14,
     fontWeight: "700",
   },

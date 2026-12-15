@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -8,10 +8,14 @@ import {
 
 import { Ionicons } from "@expo/vector-icons";
 
+import { useTheme } from "../../store/ThemeContext";
+
 export default function SubjectInput({
   value,
   onChangeText,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.container}>
       <Text style={styles.label}>
@@ -22,14 +26,14 @@ export default function SubjectInput({
         <Ionicons
           name="document-text-outline"
           size={20}
-          color="#475467"
+          color={colors.textSecondary}
         />
 
         <TextInput
           value={value}
           onChangeText={onChangeText}
           placeholder="Enter ticket subject"
-          placeholderTextColor="#667085"
+          placeholderTextColor={colors.placeholder}
           style={styles.input}
           maxLength={100}
         />
@@ -42,7 +46,7 @@ export default function SubjectInput({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     marginBottom: 22,
   },
@@ -50,7 +54,7 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 16,
     fontWeight: "800",
-    color: "#101828",
+    color: colors.text,
     marginBottom: 12,
   },
 
@@ -58,10 +62,10 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.inputBg,
 
     borderWidth: 1,
-    borderColor: "#E4E7EC",
+    borderColor: colors.borderStrong,
 
     borderRadius: 18,
 
@@ -87,7 +91,7 @@ const styles = StyleSheet.create({
 
     fontSize: 15,
 
-    color: "#101828",
+    color: colors.text,
 
     fontWeight: "600",
   },
@@ -99,7 +103,7 @@ const styles = StyleSheet.create({
 
     fontSize: 12,
 
-    color: "#667085",
+    color: colors.textLight,
 
     fontWeight: "500",
   },

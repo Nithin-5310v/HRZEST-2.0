@@ -42,10 +42,11 @@ const REASONS = [
   { label: "Other Reason", value: null, icon: "ellipsis-horizontal-outline" },
 ];
 
+// bg / text name theme tokens (store/ThemeContext.js).
 const STATUS_STYLE = {
-  Approved: { bg: "#DCFCE7", text: "#166534" },
-  Pending: { bg: "#FEF9C3", text: "#854D0E" },
-  Rejected: { bg: "#FEE2E2", text: "#991B1B" },
+  Approved: { bg: "greenBg", text: "successText" },
+  Pending: { bg: "yellowBg", text: "warningText" },
+  Rejected: { bg: "redBg", text: "dangerText" },
 };
 
 function addDays(n) {
@@ -227,7 +228,7 @@ export default function LeaveScreen() {
         >
           {success && (
             <View style={styles.successBanner}>
-              <Ionicons name="checkmark-circle" size={20} color="#166534" />
+              <Ionicons name="checkmark-circle" size={20} color={colors.successText} />
               <Text style={styles.successTxt}>Leave request submitted successfully for approval!</Text>
             </View>
           )}
@@ -238,22 +239,22 @@ export default function LeaveScreen() {
               request-status counts instead of inventing numbers. */}
           <Text style={styles.sectionLabel}>THIS YEAR</Text>
           <View style={styles.balanceRow}>
-            <View style={[styles.balCard, { backgroundColor: "#DCFCE7", borderColor: "#BBF7D0" }]}>
-              <Ionicons name="checkmark-circle" size={18} color="#15803D" />
-              <Text style={[styles.balNum, { color: "#166534" }]}>{history?.summary?.approved ?? "—"}</Text>
-              <Text style={[styles.balLabel, { color: "#15803D" }]}>Approved</Text>
+            <View style={[styles.balCard, { backgroundColor: colors.greenBg, borderColor: colors.greenBg }]}>
+              <Ionicons name="checkmark-circle" size={18} color={colors.successText} />
+              <Text style={[styles.balNum, { color: colors.successText }]}>{history?.summary?.approved ?? "—"}</Text>
+              <Text style={[styles.balLabel, { color: colors.successText }]}>Approved</Text>
             </View>
 
-            <View style={[styles.balCard, { backgroundColor: "#FEF9C3", borderColor: "#FDE047" }]}>
-              <Ionicons name="time" size={18} color="#A16207" />
-              <Text style={[styles.balNum, { color: "#854D0E" }]}>{history?.summary?.pending ?? "—"}</Text>
-              <Text style={[styles.balLabel, { color: "#A16207" }]}>Pending</Text>
+            <View style={[styles.balCard, { backgroundColor: colors.yellowBg, borderColor: colors.yellowBg }]}>
+              <Ionicons name="time" size={18} color={colors.warningText} />
+              <Text style={[styles.balNum, { color: colors.warningText }]}>{history?.summary?.pending ?? "—"}</Text>
+              <Text style={[styles.balLabel, { color: colors.warningText }]}>Pending</Text>
             </View>
 
-            <View style={[styles.balCard, { backgroundColor: "#FEE2E2", borderColor: "#FECACA" }]}>
-              <Ionicons name="close-circle" size={18} color="#B91C1C" />
-              <Text style={[styles.balNum, { color: "#991B1B" }]}>{history?.summary?.rejected ?? "—"}</Text>
-              <Text style={[styles.balLabel, { color: "#B91C1C" }]}>Rejected</Text>
+            <View style={[styles.balCard, { backgroundColor: colors.redBg, borderColor: colors.redBg }]}>
+              <Ionicons name="close-circle" size={18} color={colors.dangerText} />
+              <Text style={[styles.balNum, { color: colors.dangerText }]}>{history?.summary?.rejected ?? "—"}</Text>
+              <Text style={[styles.balLabel, { color: colors.dangerText }]}>Rejected</Text>
             </View>
           </View>
 
@@ -267,7 +268,7 @@ export default function LeaveScreen() {
                   style={[styles.typeChip, leaveType === t.value && styles.typeChipActive]}
                   onPress={() => setLeaveType(t.value)}
                 >
-                  <Ionicons name={t.icon} size={16} color={leaveType === t.value ? "#FFFFFF" : colors.primary} />
+                  <Ionicons name={t.icon} size={16} color={leaveType === t.value ? colors.onPrimary : colors.primaryText} />
                   <Text style={[styles.typeChipText, leaveType === t.value && styles.typeChipTextActive]}>
                     {t.label}
                   </Text>
@@ -286,7 +287,7 @@ export default function LeaveScreen() {
                   style={[styles.slotChip, leaveSlot === s.value && styles.slotChipActive]}
                   onPress={() => setLeaveSlot(s.value)}
                 >
-                  <Ionicons name={s.icon} size={15} color={leaveSlot === s.value ? "#FFFFFF" : colors.textSecondary} />
+                  <Ionicons name={s.icon} size={15} color={leaveSlot === s.value ? colors.onPrimary : colors.textSecondary} />
                   <Text style={[styles.slotChipText, leaveSlot === s.value && styles.slotChipTextActive]}>
                     {s.label}
                   </Text>
@@ -313,7 +314,7 @@ export default function LeaveScreen() {
             </ScrollView>
 
             <View style={styles.selectedDateBadge}>
-              <Ionicons name="calendar-sharp" size={14} color={colors.primary} />
+              <Ionicons name="calendar-sharp" size={14} color={colors.primaryText} />
               <Text style={styles.selectedDateText}>Selected: {fmtDate(leaveDate)}</Text>
             </View>
           </View>
@@ -331,7 +332,7 @@ export default function LeaveScreen() {
                     setCustom("");
                   }}
                 >
-                  <Ionicons name={r.icon} size={14} color={reason === r.value ? "#FFFFFF" : colors.textSecondary} />
+                  <Ionicons name={r.icon} size={14} color={reason === r.value ? colors.onPrimary : colors.textSecondary} />
                   <Text style={[styles.chipTxt, reason === r.value && styles.chipTxtActive]}>{r.label}</Text>
                 </TouchableOpacity>
               ))}
@@ -341,7 +342,7 @@ export default function LeaveScreen() {
               <TextInput
                 style={styles.textarea}
                 placeholder="Describe your leave reason..."
-                placeholderTextColor={colors.textLight}
+                placeholderTextColor={colors.placeholder}
                 multiline
                 numberOfLines={3}
                 value={custom}
@@ -356,10 +357,10 @@ export default function LeaveScreen() {
             disabled={loading}
           >
             {loading ? (
-              <ActivityIndicator color="#FFFFFF" />
+              <ActivityIndicator color={colors.onPrimary} />
             ) : (
               <>
-                <Ionicons name="paper-plane-sharp" size={18} color="#FFFFFF" />
+                <Ionicons name="paper-plane-sharp" size={18} color={colors.onPrimary} />
                 <Text style={styles.submitTxt}>Submit Leave Application</Text>
               </>
             )}
@@ -392,7 +393,7 @@ export default function LeaveScreen() {
 
           {histLoading ? (
             <View style={styles.center}>
-              <ActivityIndicator size="large" color={colors.primary} />
+              <ActivityIndicator size="large" color={colors.primaryText} />
             </View>
           ) : filteredLeaves.length === 0 ? (
             <View style={styles.empty}>
@@ -418,8 +419,8 @@ export default function LeaveScreen() {
                   </View>
 
                   <View style={{ alignItems: "flex-end", gap: 6 }}>
-                    <View style={[styles.statusBadge, { backgroundColor: st.bg }]}>
-                      <Text style={[styles.statusTxt, { color: st.text }]}>{l.status}</Text>
+                    <View style={[styles.statusBadge, { backgroundColor: colors[st.bg] }]}>
+                      <Text style={[styles.statusTxt, { color: colors[st.text] }]}>{l.status}</Text>
                     </View>
 
                     {l.status === "Pending" && isFuture && (
@@ -464,7 +465,7 @@ const makeStyles = (colors) => StyleSheet.create({
   },
   tabBtnActive: { borderBottomWidth: 2, borderColor: colors.primary },
   tabTxt: { fontSize: 13, fontWeight: "600", color: colors.textLight },
-  tabTxtActive: { color: colors.primary },
+  tabTxtActive: { color: colors.primaryText },
   badge: {
     backgroundColor: colors.danger,
     borderRadius: 10,
@@ -475,20 +476,20 @@ const makeStyles = (colors) => StyleSheet.create({
     marginLeft: 6,
     paddingHorizontal: 4,
   },
-  badgeTxt: { color: "#FFF", fontSize: 10, fontWeight: "700" },
+  badgeTxt: { color: colors.onPrimary, fontSize: 10, fontWeight: "700" },
   scroll: { padding: 18, paddingBottom: 130 },
   center: { alignItems: "center", paddingVertical: 60 },
   successBanner: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#DCFCE7",
+    backgroundColor: colors.greenBg,
     borderRadius: 14,
     padding: 14,
     marginBottom: 16,
     borderWidth: 1,
-    borderColor: "#BBF7D0",
+    borderColor: colors.greenBg,
   },
-  successTxt: { color: "#166534", fontWeight: "700", marginLeft: 8, fontSize: 13 },
+  successTxt: { color: colors.successText, fontWeight: "700", marginLeft: 8, fontSize: 13 },
   sectionLabel: { fontSize: 11, fontWeight: "800", color: colors.textSecondary, marginBottom: 8, letterSpacing: 0.5 },
   balanceRow: { flexDirection: "row", justifyContent: "space-between", marginBottom: 16 },
   balCard: {
@@ -508,7 +509,7 @@ const makeStyles = (colors) => StyleSheet.create({
     marginBottom: 14,
     borderWidth: 1,
     borderColor: colors.border,
-    shadowColor: "#101828",
+    shadowColor: colors.shadow,
     shadowOpacity: 0.03,
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 2 },
@@ -524,43 +525,43 @@ const makeStyles = (colors) => StyleSheet.create({
     borderRadius: 12,
     backgroundColor: colors.primaryLight,
     borderWidth: 1,
-    borderColor: "#DBEAFE",
+    borderColor: colors.border,
     gap: 6,
   },
   typeChipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
-  typeChipText: { fontSize: 12, fontWeight: "700", color: colors.primary },
-  typeChipTextActive: { color: "#FFFFFF" },
+  typeChipText: { fontSize: 12, fontWeight: "700", color: colors.primaryText },
+  typeChipTextActive: { color: colors.onPrimary },
   slotChip: {
     flexDirection: "row",
     alignItems: "center",
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 12,
-    backgroundColor: colors.background,
+    backgroundColor: colors.surfaceAlt,
     borderWidth: 1,
     borderColor: colors.border,
     gap: 6,
   },
   slotChipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
   slotChipText: { fontSize: 12, fontWeight: "600", color: colors.textSecondary },
-  slotChipTextActive: { color: "#FFFFFF" },
+  slotChipTextActive: { color: colors.onPrimary },
   dateChip: {
     width: 58,
     alignItems: "center",
     padding: 10,
     borderRadius: 14,
     marginRight: 8,
-    backgroundColor: colors.background,
+    backgroundColor: colors.surfaceAlt,
     borderWidth: 1.5,
     borderColor: colors.border,
   },
   dateChipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
   dateDay: { fontSize: 10, color: colors.textSecondary, fontWeight: "600", marginBottom: 2 },
-  dateDayActive: { color: "rgba(255,255,255,0.8)" },
+  dateDayActive: { color: colors.onPrimary },
   dateNum: { fontSize: 15, fontWeight: "800", color: colors.text },
-  dateNumActive: { color: "#FFFFFF" },
+  dateNumActive: { color: colors.onPrimary },
   dateMon: { fontSize: 10, color: colors.textSecondary, marginTop: 2 },
-  dateMonActive: { color: "rgba(255,255,255,0.8)" },
+  dateMonActive: { color: colors.onPrimary },
   selectedDateBadge: {
     flexDirection: "row",
     alignItems: "center",
@@ -571,7 +572,7 @@ const makeStyles = (colors) => StyleSheet.create({
     marginTop: 10,
     alignSelf: "flex-start",
   },
-  selectedDateText: { fontSize: 12, fontWeight: "700", color: colors.primary, marginLeft: 6 },
+  selectedDateText: { fontSize: 12, fontWeight: "700", color: colors.primaryText, marginLeft: 6 },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   chip: {
     flexDirection: "row",
@@ -579,25 +580,25 @@ const makeStyles = (colors) => StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 20,
-    backgroundColor: colors.background,
+    backgroundColor: colors.surfaceAlt,
     borderWidth: 1.5,
     borderColor: colors.border,
     gap: 6,
   },
   chipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
   chipTxt: { color: colors.textSecondary, fontSize: 12, fontWeight: "600" },
-  chipTxtActive: { color: "#FFFFFF" },
+  chipTxtActive: { color: colors.onPrimary },
   textarea: {
     marginTop: 12,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.borderStrong,
     borderRadius: 12,
     padding: 12,
     fontSize: 13,
     color: colors.text,
     minHeight: 80,
     textAlignVertical: "top",
-    backgroundColor: colors.background,
+    backgroundColor: colors.inputBg,
   },
   submitBtn: {
     backgroundColor: colors.primary,
@@ -609,7 +610,7 @@ const makeStyles = (colors) => StyleSheet.create({
     gap: 8,
     marginTop: 4,
   },
-  submitTxt: { color: "#FFFFFF", fontWeight: "800", fontSize: 14 },
+  submitTxt: { color: colors.onPrimary, fontWeight: "800", fontSize: 14 },
   filterRow: { flexDirection: "row", marginBottom: 14, gap: 8 },
   filterChip: {
     paddingHorizontal: 14,
@@ -621,7 +622,7 @@ const makeStyles = (colors) => StyleSheet.create({
   },
   filterChipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
   filterChipText: { fontSize: 12, fontWeight: "700", color: colors.textSecondary },
-  filterChipTextActive: { color: "#FFFFFF" },
+  filterChipTextActive: { color: colors.onPrimary },
   empty: { alignItems: "center", paddingVertical: 50 },
   emptyTxt: { color: colors.textLight, fontSize: 13, marginTop: 12 },
   leaveRow: {
@@ -644,8 +645,8 @@ const makeStyles = (colors) => StyleSheet.create({
     justifyContent: "center",
     marginRight: 14,
   },
-  leaveDateNum: { fontSize: 15, fontWeight: "800", color: colors.primary },
-  leaveDateMon: { fontSize: 10, fontWeight: "600", color: colors.primary },
+  leaveDateNum: { fontSize: 15, fontWeight: "800", color: colors.primaryText },
+  leaveDateMon: { fontSize: 10, fontWeight: "600", color: colors.primaryText },
   leaveInfo: { flex: 1 },
   leaveReason: { fontSize: 13, fontWeight: "700", color: colors.text },
   leaveSubmitted: { fontSize: 12, color: colors.textLight, marginTop: 2 },
@@ -657,8 +658,8 @@ const makeStyles = (colors) => StyleSheet.create({
     borderRadius: 20,
     backgroundColor: colors.redBg,
     borderWidth: 1,
-    borderColor: "#FECACA",
+    borderColor: colors.redBg,
   },
-  cancelBtnTxt: { fontSize: 11, fontWeight: "700", color: colors.danger },
+  cancelBtnTxt: { fontSize: 11, fontWeight: "700", color: colors.dangerText },
 });
 

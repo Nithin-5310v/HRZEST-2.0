@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -8,30 +8,34 @@ import {
 
 import { Ionicons } from "@expo/vector-icons";
 
-const priorities = [
+import { useTheme } from "../../store/ThemeContext";
+
+// Each priority as a tint with the matching text colour. High keeps the
+// orange accent so it stays apart from Medium (amber) and Critical (red).
+const priorities = (colors) => [
   {
     id: "Low",
     icon: "flag-outline",
-    color: "#22C55E",
-    background: "#ECFDF5",
+    color: colors.successText,
+    background: colors.greenBg,
   },
   {
     id: "Medium",
     icon: "flag-outline",
-    color: "#F59E0B",
-    background: "#FFF7ED",
+    color: colors.warningText,
+    background: colors.yellowBg,
   },
   {
     id: "High",
     icon: "warning-outline",
-    color: "#EA580C",
-    background: "#FFF7ED",
+    color: colors.analytics,
+    background: colors.yellowBg,
   },
   {
     id: "Critical",
     icon: "alert-circle-outline",
-    color: "#DC2626",
-    background: "#FEF2F2",
+    color: colors.dangerText,
+    background: colors.redBg,
   },
 ];
 
@@ -39,6 +43,8 @@ export default function PrioritySelector({
   selectedPriority,
   onSelectPriority,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.container}>
       <Text style={styles.label}>
@@ -46,7 +52,7 @@ export default function PrioritySelector({
       </Text>
 
       <View style={styles.row}>
-        {priorities.map((item) => {
+        {priorities(colors).map((item) => {
           const active =
             selectedPriority === item.id;
 
@@ -59,11 +65,11 @@ export default function PrioritySelector({
                 {
                   backgroundColor: active
                     ? item.background
-                    : "#FFFFFF",
+                    : colors.card,
 
                   borderColor: active
                     ? item.color
-                    : "#E4E7EC",
+                    : colors.border,
                 },
               ]}
               onPress={() =>
@@ -76,7 +82,7 @@ export default function PrioritySelector({
                 color={
                   active
                     ? item.color
-                    : "#667085"
+                    : colors.textLight
                 }
               />
 
@@ -98,7 +104,7 @@ export default function PrioritySelector({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     marginBottom: 22,
   },
@@ -106,7 +112,7 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 16,
     fontWeight: "800",
-    color: "#101828",
+    color: colors.text,
     marginBottom: 14,
   },
 
@@ -133,7 +139,7 @@ const styles = StyleSheet.create({
 
     marginBottom: 12,
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     shadowColor: "#000",
     shadowOpacity: 0.03,
@@ -153,6 +159,6 @@ const styles = StyleSheet.create({
 
     fontWeight: "700",
 
-    color: "#475467",
+    color: colors.textSecondary,
   },
 });

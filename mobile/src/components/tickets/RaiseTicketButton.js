@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   TouchableOpacity,
   Text,
@@ -8,10 +8,14 @@ import {
 
 import { Ionicons } from "@expo/vector-icons";
 
+import { useTheme } from "../../store/ThemeContext";
+
 export default function RaiseTicketButton({
   loading = false,
   onPress = () => {},
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <TouchableOpacity accessibilityRole="button"
       activeOpacity={0.9}
@@ -25,7 +29,7 @@ export default function RaiseTicketButton({
       {loading ? (
         <>
           <ActivityIndicator
-            color="#FFFFFF"
+            color={colors.onPrimary}
             size="small"
           />
 
@@ -38,7 +42,7 @@ export default function RaiseTicketButton({
           <Ionicons
             name="paper-plane"
             size={22}
-            color="#FFFFFF"
+            color={colors.onPrimary}
           />
 
           <Text style={styles.text}>
@@ -50,13 +54,13 @@ export default function RaiseTicketButton({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   button: {
     height: 60,
 
     borderRadius: 18,
 
-    backgroundColor: "#2563EB",
+    backgroundColor: colors.primary,
 
     flexDirection: "row",
 
@@ -84,7 +88,7 @@ const styles = StyleSheet.create({
   text: {
     marginLeft: 10,
 
-    color: "#FFFFFF",
+    color: colors.onPrimary,
 
     fontSize: 17,
 

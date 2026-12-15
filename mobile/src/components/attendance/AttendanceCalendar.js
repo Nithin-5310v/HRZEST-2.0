@@ -6,11 +6,15 @@ import {
 } from "react-native";
 import { Calendar } from "react-native-calendars";
 
+import { useTheme } from "../../store/ThemeContext";
+
 export default function AttendanceCalendar({
   records = [],
   month,
   year,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const markedDates = useMemo(() => {
     const marks = {};
 
@@ -18,33 +22,38 @@ export default function AttendanceCalendar({
       if (!item.date) return;
 
       const statusStr = (item.status || item.attendance_type || item.login_status || "").toLowerCase();
-      let color = "#D0D5DD";
+      // Status fills behind a white day number. Orange and the two purples
+      // have no fill token: these fixed shades keep white at 4.5:1 or more
+      // in both modes. An unknown status gets a neutral fill with main text.
+      let color = colors.borderStrong;
+      let textColor = colors.onPrimary;
 
       if (statusStr.includes("present") || statusStr.includes("full day")) {
-        color = "#22C55E";
+        color = colors.success;
       } else if (statusStr.includes("late")) {
-        color = "#F59E0B";
+        color = colors.warning;
       } else if (statusStr.includes("half")) {
-        color = "#FB923C";
+        color = "#C2410C";
       } else if (statusStr.includes("holiday") || statusStr.includes("week off")) {
-        color = "#8B5CF6";
+        color = "#7C3AED";
       } else if (statusStr.includes("absent")) {
-        color = "#EF4444";
+        color = colors.danger;
       } else if (statusStr.includes("leave")) {
-        color = "#A855F7";
+        color = "#9333EA";
       } else {
-        color = "#D0D5DD";
+        color = colors.borderStrong;
+        textColor = colors.text;
       }
 
       marks[item.date] = {
         selected: true,
         selectedColor: color,
-        selectedTextColor: "#FFFFFF",
+        selectedTextColor: textColor,
       };
     });
 
     return marks;
-  }, [records]);
+  }, [records, colors]);
 
   return (
     <View style={styles.card}>
@@ -59,15 +68,18 @@ export default function AttendanceCalendar({
       </View>
 
       <Calendar
+        // react-native-calendars builds its styles from `theme` once, on
+        // mount: remount it when light/dark changes.
+        key={colors.mode}
         current={`${year}-${String(month).padStart(2, "0")}-01`}
         markedDates={markedDates}
         enableSwipeMonths
         firstDay={1}
         hideExtraDays={false}
         theme={{
-          calendarBackground: "#FFFFFF",
+          calendarBackground: colors.card,
 
-          monthTextColor: "#2563EB",
+          monthTextColor: colors.primaryText,
           textMonthFontWeight: "800",
           textMonthFontSize: 18,
 
@@ -77,17 +89,17 @@ export default function AttendanceCalendar({
           textDayHeaderFontWeight: "700",
           textDayHeaderFontSize: 13,
 
-          textSectionTitleColor: "#667085",
+          textSectionTitleColor: colors.textLight,
 
-          dayTextColor: "#101828",
+          dayTextColor: colors.text,
 
-          todayTextColor: "#2563EB",
+          todayTextColor: colors.primaryText,
 
-          selectedDayTextColor: "#FFFFFF",
+          selectedDayTextColor: colors.onPrimary,
 
-          arrowColor: "#2563EB",
+          arrowColor: colors.primaryText,
 
-          textDisabledColor: "#D1D5DB",
+          textDisabledColor: colors.borderStrong,
         }}
         style={styles.calendar}
       />
@@ -95,9 +107,9 @@ export default function AttendanceCalendar({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   card: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 26,
 
@@ -125,12 +137,12 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 20,
     fontWeight: "800",
-    color: "#101828",
+    color: colors.text,
   },
 
   subtitle: {
     marginTop: 4,
-    color: "#475467",
+    color: colors.textSecondary,
     fontSize: 13,
     fontWeight: "600",
   },

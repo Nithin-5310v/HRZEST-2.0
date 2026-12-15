@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -7,7 +7,9 @@ import {
 } from "react-native";
 
 import { Ionicons } from "@expo/vector-icons";
+import { useTheme } from "../../store/ThemeContext";
 
+// color / bg name theme tokens (store/ThemeContext.js).
 const CARDS = [
 
   {
@@ -15,8 +17,8 @@ const CARDS = [
     title: "Hours",
     subtitle: "Worked Today",
     icon: "time-outline",
-    color: "#2563EB",
-    bg: "#EEF4FF",
+    color: "primaryText",
+    bg: "primaryLight",
     screen: "Attendance",
   },
 
@@ -25,8 +27,8 @@ const CARDS = [
     title: "Attendance",
     subtitle: "This Month",
     icon: "calendar-outline",
-    color: "#16A34A",
-    bg: "#ECFDF5",
+    color: "successText",
+    bg: "greenBg",
     screen: "Attendance",
   },
 
@@ -35,8 +37,8 @@ const CARDS = [
     title: "Leave",
     subtitle: "Remaining",
     icon: "leaf-outline",
-    color: "#EA580C",
-    bg: "#FFF7ED",
+    color: "analytics",
+    bg: "yellowBg",
     screen: "Leave",
   },
 
@@ -45,8 +47,8 @@ const CARDS = [
     title: "Attendance Grade",
     subtitle: "This Month",
     icon: "trending-up-outline",
-    color: "#7C3AED",
-    bg: "#F5F3FF",
+    color: "purple",
+    bg: "purpleBg",
     screen: "Attendance",
   },
 
@@ -59,6 +61,8 @@ export default function EmployeeSummaryCards({
   attendanceGrade = "N/A",
   navigation,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
 
   const values = {
 
@@ -103,7 +107,7 @@ export default function EmployeeSummaryCards({
                   style={[
                     styles.iconBox,
                     {
-                      backgroundColor: item.bg,
+                      backgroundColor: colors[item.bg],
                     },
                   ]}
                 >
@@ -111,7 +115,7 @@ export default function EmployeeSummaryCards({
                   <Ionicons
                     name={item.icon}
                     size={18}
-                    color={item.color}
+                    color={colors[item.color]}
                   />
 
                 </View>
@@ -119,7 +123,7 @@ export default function EmployeeSummaryCards({
                 <Ionicons
                   name="chevron-forward"
                   size={16}
-                  color="#D0D5DD"
+                  color={colors.borderStrong}
                 />
 
               </View>
@@ -150,7 +154,7 @@ export default function EmployeeSummaryCards({
 
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
 
   container: {
 
@@ -164,7 +168,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "700",
 
-    color: "#101828",
+    color: colors.text,
 
     marginBottom: 16,
 
@@ -184,7 +188,7 @@ const styles = StyleSheet.create({
 
     width: "48%",
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 20,
 
@@ -194,9 +198,9 @@ const styles = StyleSheet.create({
 
     borderWidth: 1,
 
-    borderColor: "#E6E9EF",
+    borderColor: colors.border,
 
-    shadowColor: "#101828",
+    shadowColor: colors.shadow,
 
     shadowOpacity: 0.05,
 
@@ -243,7 +247,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#101828",
+    color: colors.text,
 
     letterSpacing: -0.5,
 
@@ -257,7 +261,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "700",
 
-    color: "#344054",
+    color: colors.textSecondary,
 
   },
 
@@ -267,7 +271,7 @@ const styles = StyleSheet.create({
 
     fontSize: 12,
 
-    color: "#667085",
+    color: colors.textLight,
 
   },
 

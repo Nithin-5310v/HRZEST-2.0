@@ -157,8 +157,8 @@ export default function NotificationsScreen() {
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            colors={["#2563EB"]}
-            tintColor="#2563EB"
+            colors={[colors.primary]}
+            tintColor={colors.primaryText}
           />
         }
       >
@@ -168,14 +168,14 @@ export default function NotificationsScreen() {
         <View style={styles.actionRow}>
           {unreadCount > 0 && (
             <TouchableOpacity accessibilityRole="button" style={styles.markReadBtn} onPress={handleMarkAllRead}>
-              <Ionicons name="checkmark-done" size={16} color="#0284C7" style={{ marginRight: 4 }} />
+              <Ionicons name="checkmark-done" size={16} color={colors.infoText} style={{ marginRight: 4 }} />
               <Text style={styles.markReadText}>Mark all as read</Text>
             </TouchableOpacity>
           )}
 
           {canBroadcast && (
             <TouchableOpacity accessibilityRole="button" style={styles.broadcastBtn} onPress={() => setBroadcastVisible(true)}>
-              <Ionicons name="megaphone-outline" size={16} color="#FFFFFF" style={{ marginRight: 6 }} />
+              <Ionicons name="megaphone-outline" size={16} color={colors.onPrimary} style={{ marginRight: 6 }} />
               <Text style={styles.broadcastBtnText}>Send Broadcast</Text>
             </TouchableOpacity>
           )}
@@ -188,7 +188,7 @@ export default function NotificationsScreen() {
         />
 
         {loading ? (
-          <ActivityIndicator size="large" color="#2563EB" style={{ marginVertical: 30 }} />
+          <ActivityIndicator size="large" color={colors.primaryText} style={{ marginVertical: 30 }} />
         ) : filteredNotifications.length > 0 ? (
           filteredNotifications.map((notification) => (
             <NotificationCard
@@ -209,7 +209,7 @@ export default function NotificationsScreen() {
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
-              <Ionicons name="megaphone" size={22} color={colors.primary} style={{ marginRight: 8 }} />
+              <Ionicons name="megaphone" size={22} color={colors.primaryText} style={{ marginRight: 8 }} />
               <Text style={styles.modalTitle}>Broadcast Announcement</Text>
             </View>
 
@@ -217,6 +217,7 @@ export default function NotificationsScreen() {
             <TextInput
               style={styles.input}
               placeholder="e.g. Office Holiday Notice / Townhall"
+              placeholderTextColor={colors.placeholder}
               value={broadcastTitle}
               onChangeText={setBroadcastTitle}
             />
@@ -226,6 +227,7 @@ export default function NotificationsScreen() {
               style={[styles.input, { minHeight: 90, textAlignVertical: "top" }]}
               multiline
               placeholder="Enter announcement details for all employees..."
+              placeholderTextColor={colors.placeholder}
               value={broadcastMessage}
               onChangeText={setBroadcastMessage}
             />
@@ -244,7 +246,7 @@ export default function NotificationsScreen() {
                 onPress={handleSendBroadcast}
               >
                 {broadcasting ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
+                  <ActivityIndicator size="small" color={colors.onPrimary} />
                 ) : (
                   <Text style={styles.submitBtnText}>Broadcast Now</Text>
                 )}
@@ -260,7 +262,7 @@ export default function NotificationsScreen() {
 const makeStyles = (colors) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#F5F7FB",
+    backgroundColor: colors.background,
   },
   content: {
     paddingHorizontal: 20,
@@ -276,7 +278,7 @@ const makeStyles = (colors) => StyleSheet.create({
   markReadBtn: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#E0F2FE",
+    backgroundColor: colors.blueBg,
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 14,
@@ -284,7 +286,7 @@ const makeStyles = (colors) => StyleSheet.create({
   markReadText: {
     fontSize: 12,
     fontWeight: "700",
-    color: "#0284C7",
+    color: colors.infoText,
   },
   broadcastBtn: {
     flexDirection: "row",
@@ -298,11 +300,11 @@ const makeStyles = (colors) => StyleSheet.create({
   broadcastBtnText: {
     fontSize: 13,
     fontWeight: "800",
-    color: "#FFFFFF",
+    color: colors.onPrimary,
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: "rgba(15, 23, 42, 0.6)",
+    backgroundColor: colors.overlay,
     justifyContent: "center",
     alignItems: "center",
     paddingHorizontal: 20,
@@ -331,9 +333,9 @@ const makeStyles = (colors) => StyleSheet.create({
     marginBottom: 6,
   },
   input: {
-    backgroundColor: colors.background,
+    backgroundColor: colors.inputBg,
     borderWidth: 1,
-    borderColor: "#D0D5DD",
+    borderColor: colors.borderStrong,
     borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 10,
@@ -351,12 +353,12 @@ const makeStyles = (colors) => StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderRadius: 12,
-    backgroundColor: "#EEF1F5",
+    backgroundColor: colors.surfaceAlt,
   },
   cancelBtnText: {
     fontSize: 14,
     fontWeight: "700",
-    color: "#475467",
+    color: colors.textSecondary,
   },
   submitBtn: {
     paddingHorizontal: 18,
@@ -367,7 +369,7 @@ const makeStyles = (colors) => StyleSheet.create({
   submitBtnText: {
     fontSize: 14,
     fontWeight: "800",
-    color: "#FFFFFF",
+    color: colors.onPrimary,
   },
 });
 

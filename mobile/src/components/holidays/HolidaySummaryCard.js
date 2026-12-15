@@ -1,10 +1,12 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
   StyleSheet,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+
+import { useTheme } from "../../store/ThemeContext";
 
 // holidays has no type column on the backend (see HolidayHeaderCard's
 // note) -- holidayType default changed from a fabricated "Public Holiday"
@@ -16,6 +18,8 @@ export default function HolidaySummaryCard({
   holidayType = "Holiday",
   hasUpcoming = true,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.container}>
       <View style={styles.header}>
@@ -23,7 +27,7 @@ export default function HolidaySummaryCard({
           <Ionicons
             name="sparkles-outline"
             size={22}
-            color="#2563EB"
+            color={colors.primaryText}
           />
         </View>
 
@@ -48,7 +52,7 @@ export default function HolidaySummaryCard({
         <Ionicons
           name="calendar-outline"
           size={18}
-          color="#475467"
+          color={colors.textSecondary}
         />
 
         <Text style={styles.infoText}>
@@ -60,7 +64,7 @@ export default function HolidaySummaryCard({
         <Ionicons
           name="flag-outline"
           size={18}
-          color="#475467"
+          color={colors.textSecondary}
         />
 
         <Text style={styles.infoText}>
@@ -72,7 +76,7 @@ export default function HolidaySummaryCard({
         <Ionicons
           name="time-outline"
           size={26}
-          color="#FFFFFF"
+          color={colors.onPrimary}
         />
 
         <View style={styles.daysContent}>
@@ -89,18 +93,18 @@ export default function HolidaySummaryCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     marginTop: 22,
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 22,
 
     padding: 20,
 
     borderWidth: 1,
-    borderColor: "#E6E9EF",
+    borderColor: colors.border,
 
     shadowColor: "#101828",
     shadowOpacity: 0.05,
@@ -124,7 +128,7 @@ const styles = StyleSheet.create({
 
     borderRadius: 15,
 
-    backgroundColor: "#EEF4FF",
+    backgroundColor: colors.primaryLight,
 
     justifyContent: "center",
     alignItems: "center",
@@ -138,7 +142,7 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 18,
     fontWeight: "800",
-    color: "#101828",
+    color: colors.text,
   },
 
   subtitle: {
@@ -146,7 +150,7 @@ const styles = StyleSheet.create({
 
     fontSize: 13,
 
-    color: "#475467",
+    color: colors.textSecondary,
 
     fontWeight: "500",
   },
@@ -154,7 +158,7 @@ const styles = StyleSheet.create({
   divider: {
     height: 1,
 
-    backgroundColor: "#EEF1F5",
+    backgroundColor: colors.divider,
 
     marginVertical: 18,
   },
@@ -164,7 +168,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#2563EB",
+    color: colors.primaryText,
   },
 
   infoRow: {
@@ -179,7 +183,7 @@ const styles = StyleSheet.create({
 
     fontSize: 15,
 
-    color: "#475467",
+    color: colors.textSecondary,
 
     fontWeight: "600",
   },
@@ -187,7 +191,7 @@ const styles = StyleSheet.create({
   daysCard: {
     marginTop: 22,
 
-    backgroundColor: "#2563EB",
+    backgroundColor: colors.primary,
 
     borderRadius: 18,
 
@@ -207,13 +211,13 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#FFFFFF",
+    color: colors.onPrimary,
   },
 
   daysLabel: {
     marginTop: 2,
 
-    color: "rgba(255,255,255,0.85)",
+    color: colors.onPrimary,
 
     fontSize: 13,
 

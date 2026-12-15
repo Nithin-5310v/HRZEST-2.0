@@ -3,12 +3,14 @@ import { createDrawerNavigator } from "@react-navigation/drawer";
 import EmployeeNavigator from "./EmployeeNavigator";
 import useOfflineSync from "../utils/useOfflineSync";
 import EmployeeDrawerContent from "../screens/employee/EmployeeDrawerContent";
+import { useTheme } from "../store/ThemeContext";
 
 const Drawer = createDrawerNavigator();
 
 export default function EmployeeDrawerNavigator() {
   // Punches saved offline go out from anywhere in the app, not just the Dashboard.
   useOfflineSync();
+  const { colors } = useTheme();
   return (
     <Drawer.Navigator
       initialRouteName="EmployeeTabs"
@@ -18,15 +20,15 @@ export default function EmployeeDrawerNavigator() {
         drawerType: "slide",
         drawerPosition: "left",
         swipeEnabled: true,
-        overlayColor: "rgba(15, 23, 42, 0.4)",
+        overlayColor: colors.overlay,
         drawerStyle: {
           width: 310,
-          backgroundColor: "#F4F6F9",
+          backgroundColor: colors.surface,
           borderTopRightRadius: 24,
           borderBottomRightRadius: 24,
         },
         sceneContainerStyle: {
-          backgroundColor: "#F4F6F9",
+          backgroundColor: colors.background,
         },
       }}
     >

@@ -139,8 +139,8 @@ export default function AdminDashboard({ navigation }) {
             pending={pendingLeaves}
             subtitle={pendingLeaves > 0 ? "Requires your approval" : "No pending approvals"}
             icon="document-text-outline"
-            color={colors.warning}
-            background="#FEF3C7"
+            color={colors.warningText}
+            background={colors.yellowBg}
             onPress={() => navigation.navigate("LeaveRequests")}
           />
 
@@ -150,8 +150,8 @@ export default function AdminDashboard({ navigation }) {
             pending={pendingPayroll}
             subtitle={pendingPayroll > 0 ? "Waiting for verification" : "All payroll clear"}
             icon="wallet-outline"
-            color="#7C3AED"
-            background="#EDE9FE"
+            color={colors.purple}
+            background={colors.purpleBg}
             onPress={() => navigation.navigate("Payroll")}
           />
 
@@ -181,7 +181,7 @@ export default function AdminDashboard({ navigation }) {
             <View style={styles.modalContent}>
               <View style={styles.modalHeader}>
                 <View style={{ flexDirection: "row", alignItems: "center" }}>
-                  <Ionicons name="megaphone" size={22} color={colors.primary} />
+                  <Ionicons name="megaphone" size={22} color={colors.primaryText} />
                   <Text style={styles.modalTitle}>Company Announcements</Text>
                 </View>
                 <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close"
@@ -199,7 +199,7 @@ export default function AdminDashboard({ navigation }) {
                 ListEmptyComponent={
                   <View style={{ padding: 24, alignItems: "center" }}>
                     <Ionicons name="notifications-off-outline" size={36} color={colors.textLight} />
-                    <Text style={{ fontSize: 14, fontWeight: "600", color: "#475467", marginTop: 8 }}>
+                    <Text style={{ fontSize: 14, fontWeight: "600", color: colors.textSecondary, marginTop: 8 }}>
                       No Company Announcements Yet
                     </Text>
                   </View>
@@ -207,14 +207,14 @@ export default function AdminDashboard({ navigation }) {
                 renderItem={({ item }) => (
                   <View style={styles.announcementItem}>
                     <View style={[styles.itemIconBox, { backgroundColor: item.bg || colors.blueBg }]}>
-                      <Ionicons name={item.icon || "megaphone-outline"} size={22} color={item.color || "#2563EB"} />
+                      <Ionicons name={item.icon || "megaphone-outline"} size={22} color={item.color || colors.primaryText} />
                     </View>
                     <View style={{ flex: 1, marginLeft: 14 }}>
                       <View style={styles.itemMetaRow}>
                         <Text style={styles.itemTitle}>{item.title}</Text>
                         {item.category ? (
                           <View style={[styles.categoryBadge, { backgroundColor: item.bg || colors.blueBg }]}>
-                            <Text style={[styles.categoryText, { color: item.color || "#2563EB" }]}>
+                            <Text style={[styles.categoryText, { color: item.color || colors.primaryText }]}>
                               {item.category}
                             </Text>
                           </View>
@@ -241,7 +241,7 @@ export default function AdminDashboard({ navigation }) {
             <View style={styles.modalContent}>
               <View style={styles.modalHeader}>
                 <View style={{ flexDirection: "row", alignItems: "center" }}>
-                  <Ionicons name="time" size={22} color={colors.primary} />
+                  <Ionicons name="time" size={22} color={colors.primaryText} />
                   <Text style={styles.modalTitle}>System Activity & Audit Logs</Text>
                 </View>
                 <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close"
@@ -259,15 +259,15 @@ export default function AdminDashboard({ navigation }) {
                 ListEmptyComponent={
                   <View style={{ padding: 24, alignItems: "center" }}>
                     <Ionicons name="time-outline" size={36} color={colors.textLight} />
-                    <Text style={{ fontSize: 14, fontWeight: "600", color: "#475467", marginTop: 8 }}>
+                    <Text style={{ fontSize: 14, fontWeight: "600", color: colors.textSecondary, marginTop: 8 }}>
                       No System Activities Logged Yet
                     </Text>
                   </View>
                 }
                 renderItem={({ item }) => (
                   <View style={styles.announcementItem}>
-                    <View style={[styles.itemIconBox, { backgroundColor: "#EEF1F5" }]}>
-                      <Ionicons name={item.icon || "list"} size={20} color={item.color || "#2563EB"} />
+                    <View style={[styles.itemIconBox, { backgroundColor: colors.surfaceAlt }]}>
+                      <Ionicons name={item.icon || "list"} size={20} color={item.color || colors.primaryText} />
                     </View>
                     <View style={{ flex: 1, marginLeft: 14 }}>
                       <Text style={styles.itemTitle}>{item.title}</Text>
@@ -302,7 +302,7 @@ export default function AdminDashboard({ navigation }) {
           }}
           onPress={() => setShowAiModal(true)}
         >
-          <Ionicons name="sparkles" size={24} color="#FFFFFF" />
+          <Ionicons name="sparkles" size={24} color={colors.onPrimary} />
         </TouchableOpacity>
 
         <AiChatModal visible={showAiModal} onClose={() => setShowAiModal(false)} />
@@ -313,7 +313,7 @@ export default function AdminDashboard({ navigation }) {
 
 
 const makeStyles = (colors) => StyleSheet.create({
-  updatedText: { fontSize: 11, color: colors.textLight || "#667085", textAlign: "right", marginTop: 4, marginBottom: 2 },
+  updatedText: { fontSize: 11, color: colors.textLight, textAlign: "right", marginTop: 4, marginBottom: 2 },
   container: {
     flex: 1,
   },
@@ -329,7 +329,7 @@ const makeStyles = (colors) => StyleSheet.create({
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: "rgba(15, 23, 42, 0.5)",
+    backgroundColor: colors.overlay,
     justifyContent: "flex-end",
   },
   modalContent: {
@@ -358,7 +358,7 @@ const makeStyles = (colors) => StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: "#EEF1F5",
+    backgroundColor: colors.surfaceAlt,
     justifyContent: "center",
     alignItems: "center",
   },

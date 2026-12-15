@@ -1,7 +1,9 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
+
+import { useTheme } from "../../store/ThemeContext";
 
 export default function AttendanceOverviewCard({
   present = 0,
@@ -10,6 +12,8 @@ export default function AttendanceOverviewCard({
   onLeave = 0,
   navigation,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const [timeStr, setTimeStr] = useState("");
   const [dateStr, setDateStr] = useState("");
   const [countdown, setCountdown] = useState(30);
@@ -57,29 +61,29 @@ export default function AttendanceOverviewCard({
       label: "Present",
       value: present,
       icon: "checkmark-circle",
-      color: "#22C55E",
-      bg: "#ECFDF5",
+      color: colors.successText,
+      bg: colors.greenBg,
     },
     {
       label: "Absent",
       value: absent,
       icon: "close-circle",
-      color: "#EF4444",
-      bg: "#FEF2F2",
+      color: colors.dangerText,
+      bg: colors.redBg,
     },
     {
       label: "Late",
       value: late,
       icon: "time",
-      color: "#F59E0B",
-      bg: "#FFFBEB",
+      color: colors.warningText,
+      bg: colors.yellowBg,
     },
     {
       label: "On Leave",
       value: onLeave,
       icon: "airplane",
-      color: "#1D4ED8",
-      bg: "#EFF6FF",
+      color: colors.primaryText,
+      bg: colors.blueBg,
     },
   ];
 
@@ -93,7 +97,7 @@ export default function AttendanceOverviewCard({
     >
       {/* Real-time Clock Banner */}
       <LinearGradient
-        colors={["#1D4ED8", "#2563EB"]}
+        colors={colors.brandGradient}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={styles.clockBanner}
@@ -104,7 +108,7 @@ export default function AttendanceOverviewCard({
             <Text style={styles.clockBadgeText}>REAL-TIME ATTENDANCE CLOCK</Text>
           </View>
           <View style={styles.syncRing}>
-            <Ionicons name="refresh-circle-outline" size={14} color="rgba(255,255,255,0.85)" />
+            <Ionicons name="refresh-circle-outline" size={14} color={colors.onBrandMuted} />
             <Text style={styles.syncText}>Sync {countdown}s</Text>
           </View>
         </View>
@@ -147,14 +151,14 @@ export default function AttendanceOverviewCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   card: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
     borderRadius: 22,
     padding: 18,
     marginBottom: 20,
     borderWidth: 1,
-    borderColor: "#E4E7EC",
+    borderColor: colors.border,
     shadowColor: "#101828",
     shadowOpacity: 0.04,
     shadowRadius: 12,
@@ -199,7 +203,7 @@ const styles = StyleSheet.create({
   clockBadgeText: {
     fontSize: 10,
     fontWeight: "800",
-    color: "#FFFFFF",
+    color: colors.onBrand,
     letterSpacing: 0.6,
   },
   syncRing: {
@@ -213,19 +217,19 @@ const styles = StyleSheet.create({
   syncText: {
     fontSize: 10,
     fontWeight: "700",
-    color: "rgba(255,255,255,0.9)",
+    color: colors.onBrandMuted,
     marginLeft: 4,
   },
   liveTimeText: {
     fontSize: 28,
     fontWeight: "800",
-    color: "#FFFFFF",
+    color: colors.onBrand,
     letterSpacing: 1.5,
   },
   liveDateText: {
     fontSize: 11,
     fontWeight: "600",
-    color: "rgba(255,255,255,0.8)",
+    color: colors.onBrandMuted,
     marginTop: 4,
     letterSpacing: 0.5,
   },
@@ -240,12 +244,12 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 17,
     fontWeight: "800",
-    color: "#101828",
+    color: colors.text,
   },
   subtitle: {
     marginTop: 2,
     fontSize: 12,
-    color: "#475467",
+    color: colors.textSecondary,
   },
   scoreBox: {
     alignItems: "flex-end",
@@ -253,25 +257,25 @@ const styles = StyleSheet.create({
   score: {
     fontSize: 22,
     fontWeight: "800",
-    color: "#1D4ED8",
+    color: colors.primaryText,
     letterSpacing: -0.4,
   },
   scoreLabel: {
     fontSize: 10,
     fontWeight: "700",
-    color: "#475467",
+    color: colors.textSecondary,
     marginTop: 1,
   },
   progressTrack: {
     height: 8,
     borderRadius: 4,
-    backgroundColor: "#EEF1F5",
+    backgroundColor: colors.divider,
     overflow: "hidden",
     marginBottom: 16,
   },
   progressFill: {
     height: "100%",
-    backgroundColor: "#1D4ED8",
+    backgroundColor: colors.primary,
     borderRadius: 4,
   },
   list: {
@@ -297,11 +301,11 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 14,
     fontWeight: "600",
-    color: "#344054",
+    color: colors.textSecondary,
   },
   value: {
     fontSize: 16,
     fontWeight: "800",
-    color: "#101828",
+    color: colors.text,
   },
 });

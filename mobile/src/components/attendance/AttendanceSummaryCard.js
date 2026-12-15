@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -6,12 +6,16 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
+import { useTheme } from "../../store/ThemeContext";
+
 export default function AttendanceSummaryCard({
   percentage = 0,
   present = 0,
   absent = 0,
   late = 0,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.container}>
       {/* Attendance % */}
@@ -32,11 +36,11 @@ export default function AttendanceSummaryCard({
 
       <View style={styles.rightCard}>
         <View style={styles.row}>
-          <View style={[styles.iconBox, { backgroundColor: "#DCFCE7" }]}>
+          <View style={[styles.iconBox, { backgroundColor: colors.greenBg }]}>
             <Ionicons
               name="checkmark-circle"
               size={18}
-              color="#22C55E"
+              color={colors.successText}
             />
           </View>
 
@@ -54,11 +58,11 @@ export default function AttendanceSummaryCard({
         <View style={styles.divider} />
 
         <View style={styles.row}>
-          <View style={[styles.iconBox, { backgroundColor: "#FEF3C7" }]}>
+          <View style={[styles.iconBox, { backgroundColor: colors.yellowBg }]}>
             <Ionicons
               name="time"
               size={18}
-              color="#F59E0B"
+              color={colors.warningText}
             />
           </View>
 
@@ -76,11 +80,11 @@ export default function AttendanceSummaryCard({
         <View style={styles.divider} />
 
         <View style={styles.row}>
-          <View style={[styles.iconBox, { backgroundColor: "#FEE2E2" }]}>
+          <View style={[styles.iconBox, { backgroundColor: colors.redBg }]}>
             <Ionicons
               name="close-circle"
               size={18}
-              color="#EF4444"
+              color={colors.dangerText}
             />
           </View>
 
@@ -99,7 +103,7 @@ export default function AttendanceSummaryCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     flexDirection: "row",
     marginBottom: 22,
@@ -108,7 +112,7 @@ const styles = StyleSheet.create({
   leftCard: {
     flex: 1,
 
-    backgroundColor: "#2563EB",
+    backgroundColor: colors.primary,
 
     borderRadius: 24,
 
@@ -119,7 +123,7 @@ const styles = StyleSheet.create({
 
     paddingVertical: 24,
 
-    shadowColor: "#2563EB",
+    shadowColor: colors.primary,
     shadowOpacity: 0.18,
     shadowRadius: 12,
     shadowOffset: {
@@ -143,7 +147,7 @@ const styles = StyleSheet.create({
   },
 
   percent: {
-    color: "#FFFFFF",
+    color: colors.onPrimary,
     fontSize: 32,
     fontWeight: "800",
   },
@@ -157,7 +161,7 @@ const styles = StyleSheet.create({
   rightCard: {
     flex: 1,
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 24,
 
@@ -195,18 +199,18 @@ const styles = StyleSheet.create({
   value: {
     fontSize: 22,
     fontWeight: "800",
-    color: "#101828",
+    color: colors.text,
   },
 
   label: {
     marginTop: 2,
-    color: "#475467",
+    color: colors.textSecondary,
     fontWeight: "600",
   },
 
   divider: {
     height: 1,
-    backgroundColor: "#EEF1F5",
+    backgroundColor: colors.divider,
     marginVertical: 16,
   },
 });

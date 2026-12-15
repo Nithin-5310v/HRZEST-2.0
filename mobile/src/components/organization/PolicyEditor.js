@@ -125,7 +125,7 @@ export default function PolicyEditor({ policy, categories = [], templates = [], 
           <Text style={styles.btnGhostText}>Cancel</Text>
         </TouchableOpacity>
         <TouchableOpacity accessibilityRole="button" style={[styles.btn, styles.btnPrimary]} onPress={submit} disabled={saving}>
-          {saving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.btnPrimaryText}>Save policy</Text>}
+          {saving ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.btnPrimaryText}>Save policy</Text>}
         </TouchableOpacity>
       </View>
     </View>
@@ -146,8 +146,8 @@ const makeStyles = (colors) => StyleSheet.create({
     backgroundColor: colors.blueBg, borderWidth: 1, borderColor: "transparent",
   },
   chipActive: { backgroundColor: colors.primary },
-  chipText: { fontSize: 12, fontWeight: "700", color: colors.primary },
-  chipTextActive: { color: "#FFFFFF" },
+  chipText: { fontSize: 12, fontWeight: "700", color: colors.primaryText },
+  chipTextActive: { color: colors.onPrimary },
   input: {
     minHeight: 46, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.background,
     paddingHorizontal: 14, paddingVertical: 10, fontSize: 14, color: colors.text, marginBottom: 14,
@@ -156,11 +156,11 @@ const makeStyles = (colors) => StyleSheet.create({
   switchRow: { flexDirection: "row", alignItems: "center", marginBottom: 14 },
   switchTitle: { fontSize: 13.5, fontWeight: "700", color: colors.text },
   switchHint: { fontSize: 12, color: colors.textSecondary, marginTop: 2 },
-  error: { fontSize: 12.5, fontWeight: "600", color: colors.danger, marginBottom: 12 },
+  error: { fontSize: 12.5, fontWeight: "600", color: colors.dangerText, marginBottom: 12 },
   actions: { flexDirection: "row", justifyContent: "flex-end" },
   btn: { height: 44, borderRadius: 12, paddingHorizontal: 18, justifyContent: "center", alignItems: "center", marginLeft: 10 },
   btnGhost: { borderWidth: 1, borderColor: colors.border },
   btnGhostText: { fontSize: 13, fontWeight: "700", color: colors.textSecondary },
   btnPrimary: { backgroundColor: colors.primary, minWidth: 120 },
-  btnPrimaryText: { fontSize: 13, fontWeight: "800", color: "#FFFFFF" },
+  btnPrimaryText: { fontSize: 13, fontWeight: "800", color: colors.onPrimary },
 });

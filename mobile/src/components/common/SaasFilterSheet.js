@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   Modal,
   View,
@@ -8,7 +8,7 @@ import {
   ScrollView,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import THEME from "../../constants/theme";
+import { useTheme } from "../../store/ThemeContext";
 
 export default function SaasFilterSheet({
   visible = false,
@@ -29,6 +29,8 @@ export default function SaasFilterSheet({
   onReset,
   onClose,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <Modal
       visible={visible}
@@ -44,11 +46,11 @@ export default function SaasFilterSheet({
           {/* Header */}
           <View style={styles.header}>
             <View style={{ flexDirection: "row", alignItems: "center" }}>
-              <Ionicons name="options" size={22} color={THEME.colors.primary} />
+              <Ionicons name="options" size={22} color={colors.primaryText} />
               <Text style={styles.title}>{title}</Text>
             </View>
             <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={styles.closeBtn}>
-              <Ionicons name="close" size={20} color={THEME.colors.textPrimary || "#101828"} />
+              <Ionicons name="close" size={20} color={colors.text} />
             </TouchableOpacity>
           </View>
 
@@ -166,14 +168,14 @@ export default function SaasFilterSheet({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: "rgba(15, 23, 42, 0.45)",
+    backgroundColor: colors.overlay,
     justifyContent: "flex-end",
   },
   sheet: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.surface,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     paddingHorizontal: 22,
@@ -185,7 +187,7 @@ const styles = StyleSheet.create({
     width: 50,
     height: 5,
     borderRadius: 3,
-    backgroundColor: "#D0D5DD",
+    backgroundColor: colors.borderStrong,
     alignSelf: "center",
     marginBottom: 16,
   },
@@ -196,19 +198,19 @@ const styles = StyleSheet.create({
     marginBottom: 18,
     paddingBottom: 12,
     borderBottomWidth: 1,
-    borderBottomColor: "#E4E7EC",
+    borderBottomColor: colors.border,
   },
   title: {
     fontSize: 18,
     fontWeight: "800",
-    color: "#101828",
+    color: colors.text,
     marginLeft: 10,
   },
   closeBtn: {
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: "#EEF1F5",
+    backgroundColor: colors.surfaceAlt,
     justifyContent: "center",
     alignItems: "center",
   },
@@ -218,7 +220,7 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 14,
     fontWeight: "700",
-    color: "#475467",
+    color: colors.textSecondary,
     marginBottom: 10,
   },
   chipsContainer: {
@@ -229,23 +231,23 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 9,
     borderRadius: 24,
-    backgroundColor: "#F4F6F9",
+    backgroundColor: colors.surfaceAlt,
     borderWidth: 1,
-    borderColor: "#E4E7EC",
+    borderColor: colors.border,
     marginRight: 8,
     marginBottom: 8,
   },
   chipActive: {
-    backgroundColor: THEME.colors.primary,
-    borderColor: THEME.colors.primary,
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
   },
   chipText: {
     fontSize: 13,
     fontWeight: "600",
-    color: "#344054",
+    color: colors.textSecondary,
   },
   chipTextActive: {
-    color: "#FFFFFF",
+    color: colors.onPrimary,
     fontWeight: "700",
   },
   footer: {
@@ -254,32 +256,34 @@ const styles = StyleSheet.create({
     marginTop: 14,
     paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: "#E4E7EC",
+    borderTopColor: colors.border,
   },
   resetBtn: {
     width: "32%",
     height: 50,
     borderRadius: 14,
-    backgroundColor: "#EEF1F5",
+    backgroundColor: colors.surfaceAlt,
+    borderWidth: 1,
+    borderColor: colors.border,
     justifyContent: "center",
     alignItems: "center",
   },
   resetText: {
     fontSize: 14,
     fontWeight: "700",
-    color: "#344054",
+    color: colors.textSecondary,
   },
   applyBtn: {
     width: "64%",
     height: 50,
     borderRadius: 14,
-    backgroundColor: THEME.colors.primary,
+    backgroundColor: colors.primary,
     justifyContent: "center",
     alignItems: "center",
   },
   applyText: {
     fontSize: 15,
     fontWeight: "800",
-    color: "#FFFFFF",
+    color: colors.onPrimary,
   },
 });

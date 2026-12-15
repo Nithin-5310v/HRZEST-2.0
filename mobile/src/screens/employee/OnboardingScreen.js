@@ -125,7 +125,7 @@ export default function OnboardingScreen() {
                     <Ionicons
                       name={isDone ? "checkmark-circle" : "ellipse-outline"}
                       size={22}
-                      color={isDone ? "#16A34A" : colors.textLight}
+                      color={isDone ? colors.successText : colors.textLight}
                     />
                     <Text style={[styles.taskTitle, isDone && styles.taskTitleDone]}>{task.task_title}</Text>
                   </View>
@@ -141,6 +141,7 @@ export default function OnboardingScreen() {
                       <TextInput
                         style={styles.noteInput}
                         placeholder="Add a note (optional)"
+                        placeholderTextColor={colors.placeholder}
                         value={noteDrafts[task.id] || ""}
                         onChangeText={(t) => setNoteDrafts((prev) => ({ ...prev, [task.id]: t }))}
                       />
@@ -150,7 +151,7 @@ export default function OnboardingScreen() {
                         disabled={completingId === task.id}
                       >
                         {completingId === task.id ? (
-                          <ActivityIndicator color="#FFFFFF" size="small" />
+                          <ActivityIndicator color={colors.onPrimary} size="small" />
                         ) : (
                           <Text style={styles.doneBtnText}>Mark Done</Text>
                         )}
@@ -194,19 +195,19 @@ const makeStyles = (colors) => StyleSheet.create({
     borderColor: colors.border,
   },
   taskCardDone: {
-    backgroundColor: "#F0FDF4",
-    borderColor: "#BBF7D0",
+    backgroundColor: colors.greenBg,
+    borderColor: colors.greenBg,
   },
   taskHeader: { flexDirection: "row", alignItems: "center", gap: 10 },
   taskTitle: { fontSize: 14, fontWeight: "700", color: colors.text, flex: 1 },
-  taskTitleDone: { color: "#166534", textDecorationLine: "line-through" },
+  taskTitleDone: { color: colors.successText, textDecorationLine: "line-through" },
   taskDesc: { fontSize: 12.5, color: colors.textSecondary, marginTop: 6, marginLeft: 32 },
-  completedAt: { fontSize: 11.5, color: "#16A34A", marginTop: 8, marginLeft: 32, fontWeight: "600" },
+  completedAt: { fontSize: 11.5, color: colors.successText, marginTop: 8, marginLeft: 32, fontWeight: "600" },
   taskAction: { marginTop: 12, marginLeft: 32 },
   noteInput: {
-    backgroundColor: colors.background,
+    backgroundColor: colors.inputBg,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.borderStrong,
     borderRadius: 10,
     padding: 9,
     fontSize: 13,
@@ -219,5 +220,5 @@ const makeStyles = (colors) => StyleSheet.create({
     paddingVertical: 10,
     alignItems: "center",
   },
-  doneBtnText: { color: "#FFFFFF", fontWeight: "700", fontSize: 13 },
+  doneBtnText: { color: colors.onPrimary, fontWeight: "700", fontSize: 13 },
 });

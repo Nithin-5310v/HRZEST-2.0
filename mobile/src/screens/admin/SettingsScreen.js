@@ -44,7 +44,7 @@ const workingDaysCsvToLabel = (csv) => {
 
 export default function SettingsScreen({ navigation, route }) {
   const { signOut } = useAuth();
-  const { colors } = useTheme();
+  const { colors, isDark, toggleTheme } = useTheme();
   const styles = React.useMemo(() => makeStyles(colors), [colors]);
 
   // Tab State: 'company' | 'shifts' | 'attendance' | 'security' | 'notifications' | 'payroll' | 'profile'
@@ -357,6 +357,18 @@ export default function SettingsScreen({ navigation, route }) {
           onMenu={() => navigation.dispatch(DrawerActions.openDrawer())}
         />
 
+        {/* Dark mode: above the tabs, so it is there whichever tab is open */}
+        <View style={styles.appearanceRow}>
+          <Ionicons name={isDark ? "moon" : "sunny-outline"} size={18} color={colors.primaryText} />
+          <Text style={styles.appearanceText}>Dark Mode</Text>
+          <Switch
+            accessibilityLabel="Dark mode"
+            value={isDark}
+            onValueChange={toggleTheme}
+            trackColor={{ false: colors.borderStrong, true: colors.primary }}
+          />
+        </View>
+
         {/* Horizontal Navigation Tabs */}
         <View style={styles.tabBarContainer}>
           <ScrollView
@@ -376,7 +388,7 @@ export default function SettingsScreen({ navigation, route }) {
                   <Ionicons
                     name={tab.icon}
                     size={16}
-                    color={isActive ? "#FFFFFF" : "#475467"}
+                    color={isActive ? colors.onPrimary : colors.textSecondary}
                   />
                   <Text style={[styles.tabText, isActive && styles.tabTextActive]}>
                     {tab.label}
@@ -396,7 +408,7 @@ export default function SettingsScreen({ navigation, route }) {
           {activeTab === "company" && (
             <View style={styles.card}>
               <View style={styles.cardHeader}>
-                <Ionicons name="business" size={22} color={colors.primary} />
+                <Ionicons name="business" size={22} color={colors.primaryText} />
                 <Text style={styles.cardHeaderTitle}>Company & Organization Profile</Text>
               </View>
 
@@ -450,10 +462,10 @@ export default function SettingsScreen({ navigation, route }) {
                 disabled={savingCompany}
               >
                 {savingCompany ? (
-                  <ActivityIndicator color="#FFF" />
+                  <ActivityIndicator color={colors.onPrimary} />
                 ) : (
                   <>
-                    <Ionicons name="checkmark-circle-outline" size={18} color="#FFF" />
+                    <Ionicons name="checkmark-circle-outline" size={18} color={colors.onPrimary} />
                     <Text style={styles.saveButtonText}>Save Profile Settings</Text>
                   </>
                 )}
@@ -466,14 +478,14 @@ export default function SettingsScreen({ navigation, route }) {
             <View style={styles.card}>
               <View style={styles.cardHeaderBetween}>
                 <View style={{ flexDirection: "row", alignItems: "center" }}>
-                  <Ionicons name="time" size={22} color={colors.primary} />
+                  <Ionicons name="time" size={22} color={colors.primaryText} />
                   <Text style={[styles.cardHeaderTitle, { marginLeft: 8 }]}>Work Shifts & Grace Timings</Text>
                 </View>
                 <TouchableOpacity accessibilityRole="button"
                   style={styles.smallAddBtn}
                   onPress={() => setAddShiftModal(true)}
                 >
-                  <Ionicons name="add-circle" size={16} color={colors.primary} />
+                  <Ionicons name="add-circle" size={16} color={colors.primaryText} />
                   <Text style={styles.smallAddBtnText}>Add Shift</Text>
                 </TouchableOpacity>
               </View>
@@ -493,7 +505,7 @@ export default function SettingsScreen({ navigation, route }) {
               {shifts.map((s) => (
                 <View key={s.id} style={styles.shiftCardItem}>
                   <View style={styles.shiftIconBox}>
-                    <Ionicons name="alarm-outline" size={20} color={colors.primary} />
+                    <Ionicons name="alarm-outline" size={20} color={colors.primaryText} />
                   </View>
                   <View style={{ flex: 1, marginLeft: 12 }}>
                     <Text style={styles.shiftName}>{s.name}</Text>
@@ -514,10 +526,10 @@ export default function SettingsScreen({ navigation, route }) {
                 disabled={savingShiftRules}
               >
                 {savingShiftRules ? (
-                  <ActivityIndicator color="#FFF" />
+                  <ActivityIndicator color={colors.onPrimary} />
                 ) : (
                   <>
-                    <Ionicons name="checkmark-circle-outline" size={18} color="#FFF" />
+                    <Ionicons name="checkmark-circle-outline" size={18} color={colors.onPrimary} />
                     <Text style={styles.saveButtonText}>Update Shift Rules</Text>
                   </>
                 )}
@@ -529,7 +541,7 @@ export default function SettingsScreen({ navigation, route }) {
           {activeTab === "attendance" && (
             <View style={styles.card}>
               <View style={styles.cardHeader}>
-                <Ionicons name="location" size={22} color={colors.primary} />
+                <Ionicons name="location" size={22} color={colors.primaryText} />
                 <Text style={styles.cardHeaderTitle}>GPS Geofence & Facial Verification</Text>
               </View>
 
@@ -541,8 +553,8 @@ export default function SettingsScreen({ navigation, route }) {
                 <Switch
                   value={geofenceEnabled}
                   onValueChange={(v) => handleToggleFeature("geo_enabled", v, setGeofenceEnabled)}
-                  trackColor={{ false: "#D0D5DD", true: "#BFDBFE" }}
-                  thumbColor={geofenceEnabled ? colors.primary : "#EEF1F5"}
+                  trackColor={{ false: colors.borderStrong, true: colors.primary }}
+                  thumbColor={colors.onPrimary}
                 />
               </View>
 
@@ -589,8 +601,8 @@ export default function SettingsScreen({ navigation, route }) {
                 <Switch
                   value={faceRecog}
                   onValueChange={(v) => handleToggleFeature("face_auth_enabled", v, setFaceRecog)}
-                  trackColor={{ false: "#D0D5DD", true: "#BFDBFE" }}
-                  thumbColor={faceRecog ? colors.primary : "#EEF1F5"}
+                  trackColor={{ false: colors.borderStrong, true: colors.primary }}
+                  thumbColor={colors.onPrimary}
                 />
               </View>
 
@@ -601,10 +613,10 @@ export default function SettingsScreen({ navigation, route }) {
                 disabled={savingAttendance}
               >
                 {savingAttendance ? (
-                  <ActivityIndicator color="#FFF" />
+                  <ActivityIndicator color={colors.onPrimary} />
                 ) : (
                   <>
-                    <Ionicons name="checkmark-circle-outline" size={18} color="#FFF" />
+                    <Ionicons name="checkmark-circle-outline" size={18} color={colors.onPrimary} />
                     <Text style={styles.saveButtonText}>Save Geofence Radius & Location</Text>
                   </>
                 )}
@@ -616,7 +628,7 @@ export default function SettingsScreen({ navigation, route }) {
           {activeTab === "security" && (
             <View style={styles.card}>
               <View style={styles.cardHeader}>
-                <Ionicons name="shield-checkmark" size={22} color={colors.primary} />
+                <Ionicons name="shield-checkmark" size={22} color={colors.primaryText} />
                 <Text style={styles.cardHeaderTitle}>Security & Access Control</Text>
               </View>
 
@@ -642,6 +654,7 @@ export default function SettingsScreen({ navigation, route }) {
                   value={currentPass}
                   onChangeText={setCurrentPass}
                   placeholder="••••••••"
+                  placeholderTextColor={colors.placeholder}
                 />
               </View>
 
@@ -653,6 +666,7 @@ export default function SettingsScreen({ navigation, route }) {
                   value={newPass}
                   onChangeText={setNewPass}
                   placeholder="••••••••"
+                  placeholderTextColor={colors.placeholder}
                 />
               </View>
 
@@ -664,6 +678,7 @@ export default function SettingsScreen({ navigation, route }) {
                   value={confirmPass}
                   onChangeText={setConfirmPass}
                   placeholder="••••••••"
+                  placeholderTextColor={colors.placeholder}
                 />
               </View>
 
@@ -674,10 +689,10 @@ export default function SettingsScreen({ navigation, route }) {
                 disabled={changingPassword}
               >
                 {changingPassword ? (
-                  <ActivityIndicator color="#FFF" />
+                  <ActivityIndicator color={colors.onPrimary} />
                 ) : (
                   <>
-                    <Ionicons name="key-outline" size={18} color="#FFF" />
+                    <Ionicons name="key-outline" size={18} color={colors.onPrimary} />
                     <Text style={styles.saveButtonText}>Update Admin Password</Text>
                   </>
                 )}
@@ -689,11 +704,11 @@ export default function SettingsScreen({ navigation, route }) {
           {activeTab === "notifications" && (
             <View style={styles.card}>
               <View style={styles.cardHeader}>
-                <Ionicons name="notifications" size={22} color={colors.primary} />
+                <Ionicons name="notifications" size={22} color={colors.primaryText} />
                 <Text style={styles.cardHeaderTitle}>Notification Preferences & Alerts</Text>
               </View>
 
-              <Text style={{ fontSize: 12, color: "#475467", marginBottom: 4 }}>
+              <Text style={{ fontSize: 12, color: colors.textSecondary, marginBottom: 4 }}>
                 Choose which events send an email to admins. Each toggle saves immediately.
               </Text>
 
@@ -705,8 +720,8 @@ export default function SettingsScreen({ navigation, route }) {
                 <Switch
                   value={notifyLeave}
                   onValueChange={(v) => handleToggleFeature("notify_leave", v, setNotifyLeave)}
-                  trackColor={{ false: "#D0D5DD", true: "#BFDBFE" }}
-                  thumbColor={notifyLeave ? colors.primary : "#EEF1F5"}
+                  trackColor={{ false: colors.borderStrong, true: colors.primary }}
+                  thumbColor={colors.onPrimary}
                 />
               </View>
 
@@ -718,8 +733,8 @@ export default function SettingsScreen({ navigation, route }) {
                 <Switch
                   value={notifyPayslip}
                   onValueChange={(v) => handleToggleFeature("notify_payslip", v, setNotifyPayslip)}
-                  trackColor={{ false: "#D0D5DD", true: "#BFDBFE" }}
-                  thumbColor={notifyPayslip ? colors.primary : "#EEF1F5"}
+                  trackColor={{ false: colors.borderStrong, true: colors.primary }}
+                  thumbColor={colors.onPrimary}
                 />
               </View>
 
@@ -731,8 +746,8 @@ export default function SettingsScreen({ navigation, route }) {
                 <Switch
                   value={notifyResignation}
                   onValueChange={(v) => handleToggleFeature("notify_resignation", v, setNotifyResignation)}
-                  trackColor={{ false: "#D0D5DD", true: "#BFDBFE" }}
-                  thumbColor={notifyResignation ? colors.primary : "#EEF1F5"}
+                  trackColor={{ false: colors.borderStrong, true: colors.primary }}
+                  thumbColor={colors.onPrimary}
                 />
               </View>
 
@@ -744,8 +759,8 @@ export default function SettingsScreen({ navigation, route }) {
                 <Switch
                   value={notifyDocExpiry}
                   onValueChange={(v) => handleToggleFeature("notify_doc_expiry", v, setNotifyDocExpiry)}
-                  trackColor={{ false: "#D0D5DD", true: "#BFDBFE" }}
-                  thumbColor={notifyDocExpiry ? colors.primary : "#EEF1F5"}
+                  trackColor={{ false: colors.borderStrong, true: colors.primary }}
+                  thumbColor={colors.onPrimary}
                 />
               </View>
             </View>
@@ -755,7 +770,7 @@ export default function SettingsScreen({ navigation, route }) {
           {activeTab === "payroll" && (
             <View style={styles.card}>
               <View style={styles.cardHeader}>
-                <Ionicons name="wallet" size={22} color={colors.primary} />
+                <Ionicons name="wallet" size={22} color={colors.primaryText} />
                 <Text style={styles.cardHeaderTitle}>Payroll & Compensation Rules</Text>
               </View>
 
@@ -788,8 +803,8 @@ export default function SettingsScreen({ navigation, route }) {
                 <Switch
                   value={holidayPay === "paid"}
                   onValueChange={(v) => setHolidayPay(v ? "paid" : "unpaid")}
-                  trackColor={{ false: "#D0D5DD", true: "#BFDBFE" }}
-                  thumbColor={holidayPay === "paid" ? colors.primary : "#EEF1F5"}
+                  trackColor={{ false: colors.borderStrong, true: colors.primary }}
+                  thumbColor={colors.onPrimary}
                 />
               </View>
 
@@ -801,8 +816,8 @@ export default function SettingsScreen({ navigation, route }) {
                 <Switch
                   value={leavePay === "exclude"}
                   onValueChange={(v) => setLeavePay(v ? "exclude" : "absent")}
-                  trackColor={{ false: "#D0D5DD", true: "#BFDBFE" }}
-                  thumbColor={leavePay === "exclude" ? colors.primary : "#EEF1F5"}
+                  trackColor={{ false: colors.borderStrong, true: colors.primary }}
+                  thumbColor={colors.onPrimary}
                 />
               </View>
 
@@ -813,10 +828,10 @@ export default function SettingsScreen({ navigation, route }) {
                 disabled={savingPayrollRules}
               >
                 {savingPayrollRules ? (
-                  <ActivityIndicator color="#FFF" />
+                  <ActivityIndicator color={colors.onPrimary} />
                 ) : (
                   <>
-                    <Ionicons name="checkmark-circle-outline" size={18} color="#FFF" />
+                    <Ionicons name="checkmark-circle-outline" size={18} color={colors.onPrimary} />
                     <Text style={styles.saveButtonText}>Save Payroll Rules</Text>
                   </>
                 )}
@@ -830,11 +845,11 @@ export default function SettingsScreen({ navigation, route }) {
               {/* Profile Top Banner Card */}
               <View style={styles.profileCard}>
                 <LinearGradient
-                  colors={["#1D4ED8", "#1D4ED8"]}
+                  colors={colors.brandGradient}
                   style={styles.profileHeaderBanner}
                 >
                   <View style={styles.avatarLarge}>
-                    <Ionicons name="shield-checkmark-sharp" size={44} color="#FFF" />
+                    <Ionicons name="shield-checkmark-sharp" size={44} color={colors.onPrimary} />
                   </View>
                 </LinearGradient>
 
@@ -844,11 +859,11 @@ export default function SettingsScreen({ navigation, route }) {
 
                   <View style={styles.roleBadgeRow}>
                     <View style={styles.roleBadge}>
-                      <Ionicons name="star" size={12} color={colors.primary} />
+                      <Ionicons name="star" size={12} color={colors.primaryText} />
                       <Text style={styles.roleText}>{profileRole === "hr" ? "HR" : profileRole.toUpperCase()}</Text>
                     </View>
                     <View style={styles.verifiedBadge}>
-                      <Ionicons name="checkmark-circle" size={12} color="#10B981" />
+                      <Ionicons name="checkmark-circle" size={12} color={colors.successText} />
                       <Text style={styles.verifiedText}>ACTIVE</Text>
                     </View>
                   </View>
@@ -874,7 +889,7 @@ export default function SettingsScreen({ navigation, route }) {
                   onPress={() => setActiveTab("security")}
                 >
                   <View style={styles.actionIconBox}>
-                    <Ionicons name="key-outline" size={20} color={colors.primary} />
+                    <Ionicons name="key-outline" size={20} color={colors.primaryText} />
                   </View>
                   <View style={{ flex: 1, marginLeft: 12 }}>
                     <Text style={styles.actionTitle}>Change Password</Text>
@@ -889,7 +904,7 @@ export default function SettingsScreen({ navigation, route }) {
                   onPress={() => setActiveTab("company")}
                 >
                   <View style={styles.actionIconBox}>
-                    <Ionicons name="business-outline" size={20} color={colors.primary} />
+                    <Ionicons name="business-outline" size={20} color={colors.primaryText} />
                   </View>
                   <View style={{ flex: 1, marginLeft: 12 }}>
                     <Text style={styles.actionTitle}>Organization Info</Text>
@@ -904,7 +919,7 @@ export default function SettingsScreen({ navigation, route }) {
                   onPress={() => setActiveTab("notifications")}
                 >
                   <View style={styles.actionIconBox}>
-                    <Ionicons name="notifications-outline" size={20} color={colors.primary} />
+                    <Ionicons name="notifications-outline" size={20} color={colors.primaryText} />
                   </View>
                   <View style={{ flex: 1, marginLeft: 12 }}>
                     <Text style={styles.actionTitle}>Alert Preferences</Text>
@@ -918,7 +933,7 @@ export default function SettingsScreen({ navigation, route }) {
                   activeOpacity={0.8}
                   onPress={signOut}
                 >
-                  <Ionicons name="log-out-outline" size={18} color={colors.danger} />
+                  <Ionicons name="log-out-outline" size={18} color={colors.dangerText} />
                   <Text style={styles.logoutBtnText}>Sign Out of Admin Portal</Text>
                 </TouchableOpacity>
               </View>
@@ -940,7 +955,7 @@ export default function SettingsScreen({ navigation, route }) {
               <View style={styles.modalHeader}>
                 <Text style={styles.modalTitle}>Create New Work Shift</Text>
                 <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close" onPress={() => setAddShiftModal(false)}>
-                  <Ionicons name="close" size={22} color="#475467" />
+                  <Ionicons name="close" size={22} color={colors.textSecondary} />
                 </TouchableOpacity>
               </View>
 
@@ -949,6 +964,7 @@ export default function SettingsScreen({ navigation, route }) {
                 <TextInput
                   style={styles.input}
                   placeholder="e.g. Night Shift B"
+                  placeholderTextColor={colors.placeholder}
                   value={newShiftName}
                   onChangeText={setNewShiftName}
                 />
@@ -992,6 +1008,22 @@ const makeStyles = (colors) => StyleSheet.create({
   container: { flex: 1 },
 
   // Horizontal Tab Bar
+  appearanceRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 16,
+    paddingVertical: 6,
+    backgroundColor: colors.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.divider,
+  },
+  appearanceText: {
+    flex: 1,
+    marginLeft: 10,
+    fontSize: 14,
+    fontWeight: "600",
+    color: colors.text,
+  },
   tabBarContainer: {
     backgroundColor: colors.surface,
     borderBottomWidth: 1,
@@ -1010,7 +1042,7 @@ const makeStyles = (colors) => StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 20,
-    backgroundColor: "#EEF1F5",
+    backgroundColor: colors.surfaceAlt,
     marginRight: 8,
   },
   tabButtonActive: {
@@ -1019,11 +1051,11 @@ const makeStyles = (colors) => StyleSheet.create({
   tabText: {
     fontSize: 12,
     fontWeight: "700",
-    color: "#475467",
+    color: colors.textSecondary,
     marginLeft: 6,
   },
   tabTextActive: {
-    color: "#FFFFFF",
+    color: colors.onPrimary,
   },
 
   content: {
@@ -1040,7 +1072,7 @@ const makeStyles = (colors) => StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     elevation: 3,
-    shadowColor: "#101828",
+    shadowColor: colors.shadow,
     shadowOpacity: 0.06,
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 4 },
@@ -1070,14 +1102,14 @@ const makeStyles = (colors) => StyleSheet.create({
   label: {
     fontSize: 11,
     fontWeight: "800",
-    color: "#475467",
+    color: colors.textSecondary,
     letterSpacing: 0.6,
     marginBottom: 6,
   },
   input: {
-    backgroundColor: colors.background,
+    backgroundColor: colors.inputBg,
     borderWidth: 1.5,
-    borderColor: colors.border,
+    borderColor: colors.borderStrong,
     borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 10,
@@ -1097,10 +1129,10 @@ const makeStyles = (colors) => StyleSheet.create({
     flex: 1,
     paddingVertical: 10,
     borderRadius: 10,
-    backgroundColor: "#EEF1F5",
+    backgroundColor: colors.surfaceAlt,
     alignItems: "center",
     borderWidth: 1,
-    borderColor: "#D0D5DD",
+    borderColor: colors.borderStrong,
   },
   chipBtnActive: {
     backgroundColor: colors.primary,
@@ -1112,7 +1144,7 @@ const makeStyles = (colors) => StyleSheet.create({
     color: colors.textSecondary,
   },
   chipTextActive: {
-    color: "#FFFFFF",
+    color: colors.onPrimary,
   },
 
   // Buttons
@@ -1127,7 +1159,7 @@ const makeStyles = (colors) => StyleSheet.create({
     elevation: 3,
   },
   saveButtonText: {
-    color: "#FFFFFF",
+    color: colors.onPrimary,
     fontSize: 13,
     fontWeight: "800",
     marginLeft: 8,
@@ -1140,7 +1172,7 @@ const makeStyles = (colors) => StyleSheet.create({
     justifyContent: "space-between",
     paddingVertical: 12,
     borderBottomWidth: 1,
-    borderBottomColor: "#EEF1F5",
+    borderBottomColor: colors.divider,
   },
   settingRowTitle: {
     fontSize: 13,
@@ -1149,7 +1181,7 @@ const makeStyles = (colors) => StyleSheet.create({
   },
   settingRowSub: {
     fontSize: 12,
-    color: "#475467",
+    color: colors.textSecondary,
     marginTop: 2,
   },
   divider: {
@@ -1168,7 +1200,7 @@ const makeStyles = (colors) => StyleSheet.create({
     borderRadius: 12,
   },
   smallAddBtnText: {
-    color: colors.primary,
+    color: colors.primaryText,
     fontSize: 12,
     fontWeight: "700",
     marginLeft: 4,
@@ -1198,17 +1230,17 @@ const makeStyles = (colors) => StyleSheet.create({
   },
   shiftTiming: {
     fontSize: 12,
-    color: "#475467",
+    color: colors.textSecondary,
     marginTop: 2,
   },
   activeTag: {
-    backgroundColor: "#DCFCE7",
+    backgroundColor: colors.greenBg,
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 10,
   },
   activeTagText: {
-    color: "#15803D",
+    color: colors.successText,
     fontSize: 11,
     fontWeight: "700",
   },
@@ -1217,9 +1249,9 @@ const makeStyles = (colors) => StyleSheet.create({
   securityStatusBox: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#ECFDF5",
+    backgroundColor: colors.greenBg,
     borderWidth: 1,
-    borderColor: "#A7F3D0",
+    borderColor: colors.border,
     borderRadius: 16,
     padding: 14,
     marginBottom: 16,
@@ -1228,18 +1260,18 @@ const makeStyles = (colors) => StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 14,
-    backgroundColor: "#D1FAE5",
+    backgroundColor: colors.greenBg,
     justifyContent: "center",
     alignItems: "center",
   },
   securityStatusTitle: {
     fontSize: 13,
     fontWeight: "800",
-    color: "#065F46",
+    color: colors.successText,
   },
   securityStatusSub: {
     fontSize: 12,
-    color: "#047857",
+    color: colors.successText,
     marginTop: 2,
   },
 
@@ -1265,7 +1297,7 @@ const makeStyles = (colors) => StyleSheet.create({
     borderRadius: 38,
     backgroundColor: colors.primary,
     borderWidth: 4,
-    borderColor: "#FFFFFF",
+    borderColor: colors.card,
     justifyContent: "center",
     alignItems: "center",
     marginBottom: -38,
@@ -1284,7 +1316,7 @@ const makeStyles = (colors) => StyleSheet.create({
   },
   profileEmail: {
     fontSize: 13,
-    color: "#475467",
+    color: colors.textSecondary,
     marginTop: 2,
   },
   roleBadgeRow: {
@@ -1301,7 +1333,7 @@ const makeStyles = (colors) => StyleSheet.create({
     borderRadius: 14,
   },
   roleText: {
-    color: colors.primary,
+    color: colors.primaryText,
     fontSize: 11,
     fontWeight: "800",
     marginLeft: 4,
@@ -1309,13 +1341,13 @@ const makeStyles = (colors) => StyleSheet.create({
   verifiedBadge: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#ECFDF5",
+    backgroundColor: colors.greenBg,
     paddingHorizontal: 12,
     paddingVertical: 5,
     borderRadius: 14,
   },
   verifiedText: {
-    color: "#065F46",
+    color: colors.successText,
     fontSize: 11,
     fontWeight: "800",
     marginLeft: 4,
@@ -1339,24 +1371,24 @@ const makeStyles = (colors) => StyleSheet.create({
   statVal: {
     fontSize: 15,
     fontWeight: "800",
-    color: colors.primary,
+    color: colors.primaryText,
   },
   statLbl: {
     fontSize: 11,
-    color: "#475467",
+    color: colors.textSecondary,
     marginTop: 2,
   },
   statSep: {
     width: 1,
     height: 24,
-    backgroundColor: "#D0D5DD",
+    backgroundColor: colors.borderStrong,
   },
   actionRow: {
     flexDirection: "row",
     alignItems: "center",
     paddingVertical: 14,
     borderBottomWidth: 1,
-    borderBottomColor: "#EEF1F5",
+    borderBottomColor: colors.divider,
   },
   actionIconBox: {
     width: 38,
@@ -1373,7 +1405,7 @@ const makeStyles = (colors) => StyleSheet.create({
   },
   actionSub: {
     fontSize: 12,
-    color: "#475467",
+    color: colors.textSecondary,
     marginTop: 2,
   },
   logoutBtn: {
@@ -1382,13 +1414,13 @@ const makeStyles = (colors) => StyleSheet.create({
     alignItems: "center",
     backgroundColor: colors.redBg,
     borderWidth: 1,
-    borderColor: "#FECACA",
+    borderColor: colors.border,
     paddingVertical: 14,
     borderRadius: 14,
     marginTop: 16,
   },
   logoutBtnText: {
-    color: colors.danger,
+    color: colors.dangerText,
     fontSize: 14,
     fontWeight: "800",
     marginLeft: 8,
@@ -1397,7 +1429,7 @@ const makeStyles = (colors) => StyleSheet.create({
   // Modal
   modalOverlay: {
     flex: 1,
-    backgroundColor: "rgba(15, 23, 42, 0.5)",
+    backgroundColor: colors.overlay,
     justifyContent: "center",
     paddingHorizontal: 20,
   },

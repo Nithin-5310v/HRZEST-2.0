@@ -97,7 +97,7 @@ export default function SeatsBillingScreen() {
       <SafeAreaView style={styles.container}>
         <AdminHeader title="Seats & Billing" subtitle="ADMIN PORTAL" />
         <View style={styles.centerFill}>
-          <ActivityIndicator size="large" color={colors.primary} />
+          <ActivityIndicator size="large" color={colors.primaryText} />
         </View>
       </SafeAreaView>
     );
@@ -144,7 +144,7 @@ export default function SeatsBillingScreen() {
           )}
           {atCap && (
             <View style={styles.warnBanner}>
-              <Ionicons name="lock-closed" size={14} color="#991B1B" />
+              <Ionicons name="lock-closed" size={14} color={colors.dangerText} />
               <Text style={styles.warnText}>
                 Limit reached -- new employees need more seats before they can be registered.
               </Text>
@@ -157,10 +157,10 @@ export default function SeatsBillingScreen() {
               disabled={webviewLoading}
             >
               {webviewLoading ? (
-                <ActivityIndicator size="small" color="#fff" />
+                <ActivityIndicator size="small" color={colors.onPrimary} />
               ) : (
                 <>
-                  <Ionicons name="add-circle-outline" size={16} color="#fff" />
+                  <Ionicons name="add-circle-outline" size={16} color={colors.onPrimary} />
                   <Text style={styles.primaryBtnText}>
                     {atCap ? "Buy More Seats" : "Manage Seats"}
                   </Text>
@@ -188,7 +188,7 @@ export default function SeatsBillingScreen() {
                   : "ellipse-outline"
               }
               size={16}
-              color={autoDebitActive ? colors.success : autoDebit?.status === "pending" ? colors.warning : colors.textLight}
+              color={autoDebitActive ? colors.successText : autoDebit?.status === "pending" ? colors.warningText : colors.textLight}
             />
             <Text style={styles.statusText}>
               {autoDebitActive
@@ -203,10 +203,10 @@ export default function SeatsBillingScreen() {
 
           <TouchableOpacity accessibilityRole="button" style={styles.primaryBtn} onPress={openBillingWebView} disabled={webviewLoading}>
             {webviewLoading ? (
-              <ActivityIndicator size="small" color="#fff" />
+              <ActivityIndicator size="small" color={colors.onPrimary} />
             ) : (
               <>
-                <Ionicons name="repeat-outline" size={16} color="#fff" />
+                <Ionicons name="repeat-outline" size={16} color={colors.onPrimary} />
                 <Text style={styles.primaryBtnText}>
                   {autoDebitActive ? "Manage Auto-Debit" : "Enable Auto-Debit"}
                 </Text>
@@ -226,7 +226,7 @@ export default function SeatsBillingScreen() {
                 </Text>
                 <Text style={styles.invoiceEmployees}>{inv.employee_count} emp</Text>
                 <Text style={styles.invoiceAmount}>{inv.amount_display}</Text>
-                <Text style={[styles.invoiceStatus, inv.status !== "paid" && { color: colors.danger }]}>
+                <Text style={[styles.invoiceStatus, inv.status !== "paid" && { color: colors.dangerText }]}>
                   {inv.status}
                 </Text>
               </View>
@@ -246,7 +246,7 @@ export default function SeatsBillingScreen() {
           {webviewSource && (
             <WebView source={webviewSource} incognito startInLoadingState renderLoading={() => (
               <View style={styles.centerFill}>
-                <ActivityIndicator size="large" color={colors.primary} />
+                <ActivityIndicator size="large" color={colors.primaryText} />
               </View>
             )} />
           )}
@@ -278,13 +278,13 @@ const makeStyles = (colors) => StyleSheet.create({
   warnBanner: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#FEE2E2",
+    backgroundColor: colors.redBg,
     borderRadius: 10,
     padding: 10,
     marginBottom: 12,
     gap: 8,
   },
-  warnText: { flex: 1, fontSize: 12, color: "#991B1B", fontWeight: "600" },
+  warnText: { flex: 1, fontSize: 12, color: colors.dangerText, fontWeight: "600" },
   statusRow: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 14 },
   statusText: { fontSize: 13, fontWeight: "700", color: colors.text },
   primaryBtn: {
@@ -297,7 +297,7 @@ const makeStyles = (colors) => StyleSheet.create({
     paddingVertical: 12,
   },
   primaryBtnDanger: { backgroundColor: colors.danger },
-  primaryBtnText: { color: "#fff", fontWeight: "700", fontSize: 13 },
+  primaryBtnText: { color: colors.onPrimary, fontWeight: "700", fontSize: 13 },
   invoiceRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -308,7 +308,7 @@ const makeStyles = (colors) => StyleSheet.create({
   invoiceMonth: { flex: 1.2, fontSize: 12, color: colors.text, fontWeight: "600" },
   invoiceEmployees: { flex: 1, fontSize: 12, color: colors.textSecondary },
   invoiceAmount: { flex: 1, fontSize: 12, color: colors.text, fontWeight: "700" },
-  invoiceStatus: { flex: 1, fontSize: 12, color: colors.success, fontWeight: "700", textTransform: "capitalize" },
+  invoiceStatus: { flex: 1, fontSize: 12, color: colors.successText, fontWeight: "700", textTransform: "capitalize" },
   webviewContainer: { flex: 1, backgroundColor: colors.background },
   webviewHeader: {
     flexDirection: "row",

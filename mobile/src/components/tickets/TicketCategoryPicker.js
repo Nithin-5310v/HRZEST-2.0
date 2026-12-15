@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -8,34 +8,36 @@ import {
 
 import { Ionicons } from "@expo/vector-icons";
 
-const categories = [
+import { useTheme } from "../../store/ThemeContext";
+
+const categories = (colors) => [
   {
     id: "hr",
     title: "HR",
     icon: "people-outline",
-    color: "#2563EB",
-    background: "#EEF4FF",
+    color: colors.primaryText,
+    background: colors.primaryLight,
   },
   {
     id: "it",
     title: "IT",
     icon: "desktop-outline",
-    color: "#7C3AED",
-    background: "#F5F3FF",
+    color: colors.purple,
+    background: colors.purpleBg,
   },
   {
     id: "admin",
     title: "Admin",
     icon: "business-outline",
-    color: "#EA580C",
-    background: "#FFF7ED",
+    color: colors.analytics,
+    background: colors.yellowBg,
   },
   {
     id: "payroll",
     title: "Payroll",
     icon: "wallet-outline",
-    color: "#16A34A",
-    background: "#ECFDF5",
+    color: colors.successText,
+    background: colors.greenBg,
   },
 ];
 
@@ -43,6 +45,8 @@ export default function TicketCategoryPicker({
   selectedCategory,
   onSelectCategory,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.container}>
       <Text style={styles.label}>
@@ -50,7 +54,7 @@ export default function TicketCategoryPicker({
       </Text>
 
       <View style={styles.grid}>
-        {categories.map((item) => {
+        {categories(colors).map((item) => {
           const active =
             selectedCategory === item.id;
 
@@ -63,10 +67,10 @@ export default function TicketCategoryPicker({
                 {
                   backgroundColor: active
                     ? item.background
-                    : "#FFFFFF",
+                    : colors.card,
                   borderColor: active
                     ? item.color
-                    : "#E5E7EB",
+                    : colors.border,
                 },
               ]}
               onPress={() =>
@@ -116,7 +120,7 @@ export default function TicketCategoryPicker({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     marginBottom: 22,
   },
@@ -124,7 +128,7 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 16,
     fontWeight: "800",
-    color: "#101828",
+    color: colors.text,
     marginBottom: 14,
   },
 
@@ -149,7 +153,7 @@ const styles = StyleSheet.create({
 
     alignItems: "center",
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     shadowColor: "#000",
     shadowOpacity: 0.03,
@@ -177,7 +181,7 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 15,
     fontWeight: "700",
-    color: "#344054",
+    color: colors.textSecondary,
   },
 
   check: {

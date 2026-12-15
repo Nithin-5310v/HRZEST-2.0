@@ -97,7 +97,7 @@ export default function RegistrationCompanyScreen({ navigation }) {
         <View style={styles.card}>
           {portalUrl ? (
             <View style={styles.fact}>
-              <Ionicons name="globe-outline" size={15} color={colors.primary} />
+              <Ionicons name="globe-outline" size={15} color={colors.primaryText} />
               <Text style={styles.factText} numberOfLines={1}>{portalUrl}</Text>
             </View>
           ) : null}
@@ -106,7 +106,7 @@ export default function RegistrationCompanyScreen({ navigation }) {
           <TextInput
             style={styles.input}
             placeholder="27AAAAA0000A1Z5"
-            placeholderTextColor={colors.textLight}
+            placeholderTextColor={colors.placeholder}
             value={gstNumber}
             onChangeText={(v) => setGstNumber(v.toUpperCase().replace(/\s+/g, ""))}
             autoCapitalize="characters"
@@ -120,7 +120,7 @@ export default function RegistrationCompanyScreen({ navigation }) {
               <Image source={{ uri: logo.uri }} style={styles.logoPreview} accessibilityLabel="Chosen company logo" />
             ) : (
               <View style={styles.logoIcon}>
-                <Ionicons name="image-outline" size={22} color={colors.primary} />
+                <Ionicons name="image-outline" size={22} color={colors.primaryText} />
               </View>
             )}
             <Text style={styles.logoText}>{logo ? "Change logo" : "Choose a logo"}</Text>
@@ -128,7 +128,7 @@ export default function RegistrationCompanyScreen({ navigation }) {
           </TouchableOpacity>
 
           <TouchableOpacity accessibilityRole="button" style={styles.submitBtn} onPress={handleSave} disabled={saving} activeOpacity={0.85}>
-            {saving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.submitBtnText}>Save Company Details</Text>}
+            {saving ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.submitBtnText}>Save Company Details</Text>}
           </TouchableOpacity>
         </View>
       </ScrollView>
@@ -151,7 +151,7 @@ const makeStyles = (colors) => StyleSheet.create({
   factText: { flex: 1, marginLeft: 8, fontSize: 12.5, fontWeight: "600", color: colors.text },
   label: { fontSize: 10.5, fontWeight: "800", color: colors.textSecondary, letterSpacing: 0.6, marginBottom: 6 },
   input: {
-    height: 48, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.background,
+    height: 48, borderRadius: 12, borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: colors.inputBg,
     paddingHorizontal: 14, fontSize: 14, fontWeight: "600", color: colors.text, letterSpacing: 1, marginBottom: 16,
   },
   logoPick: {
@@ -165,5 +165,5 @@ const makeStyles = (colors) => StyleSheet.create({
     height: 48, borderRadius: 14, backgroundColor: colors.primary,
     justifyContent: "center", alignItems: "center",
   },
-  submitBtnText: { fontSize: 13, fontWeight: "800", color: "#FFFFFF" },
+  submitBtnText: { fontSize: 13, fontWeight: "800", color: colors.onPrimary },
 });

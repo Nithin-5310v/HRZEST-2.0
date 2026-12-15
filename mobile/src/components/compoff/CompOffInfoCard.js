@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -6,14 +6,18 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
+import { useTheme } from "../../store/ThemeContext";
+
 export default function CompOffInfoCard() {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.card}>
       <View style={styles.iconContainer}>
         <Ionicons
           name="information-circle"
           size={24}
-          color="#2563EB"
+          color={colors.primaryText}
         />
       </View>
 
@@ -37,7 +41,7 @@ export default function CompOffInfoCard() {
           <Ionicons
             name="checkmark-circle"
             size={16}
-            color="#16A34A"
+            color={colors.successText}
           />
 
           <Text style={styles.ruleText}>
@@ -56,7 +60,7 @@ export default function CompOffInfoCard() {
           <Ionicons
             name="time-outline"
             size={16}
-            color="#F59E0B"
+            color={colors.warningText}
           />
 
           <Text style={styles.ruleText}>
@@ -69,9 +73,9 @@ export default function CompOffInfoCard() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   card: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 24,
 
@@ -83,7 +87,7 @@ const styles = StyleSheet.create({
     alignItems: "flex-start",
 
     borderWidth: 1,
-    borderColor: "#E9EEF5",
+    borderColor: colors.border,
 
     shadowColor: "#101828",
     shadowOpacity: 0.05,
@@ -102,7 +106,7 @@ const styles = StyleSheet.create({
 
     borderRadius: 16,
 
-    backgroundColor: "#EEF4FF",
+    backgroundColor: colors.primaryLight,
 
     justifyContent: "center",
     alignItems: "center",
@@ -116,13 +120,13 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 18,
     fontWeight: "800",
-    color: "#101828",
+    color: colors.text,
   },
 
   description: {
     marginTop: 8,
 
-    color: "#475467",
+    color: colors.textSecondary,
 
     fontSize: 14,
 
@@ -130,14 +134,14 @@ const styles = StyleSheet.create({
   },
 
   highlight: {
-    color: "#2563EB",
+    color: colors.primaryText,
     fontWeight: "800",
   },
 
   divider: {
     height: 1,
 
-    backgroundColor: "#EEF1F5",
+    backgroundColor: colors.divider,
 
     marginVertical: 16,
   },
@@ -154,7 +158,7 @@ const styles = StyleSheet.create({
 
     marginLeft: 10,
 
-    color: "#475467",
+    color: colors.textSecondary,
 
     fontSize: 13,
 

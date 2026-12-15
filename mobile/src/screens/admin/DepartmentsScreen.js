@@ -77,7 +77,7 @@ export default function DepartmentsScreen() {
             value={String(departments.length)}
             subtitle="Total Departments"
             icon="business-outline"
-            iconColor={colors.primary}
+            iconColor={colors.primaryText}
             iconBackground={colors.blueBg}
           />
 
@@ -86,13 +86,13 @@ export default function DepartmentsScreen() {
             value={String(totalEmployees)}
             subtitle="Across Departments"
             icon="people-outline"
-            iconColor={colors.success}
+            iconColor={colors.successText}
             iconBackground={colors.greenBg}
           />
         </View>
 
         {loading ? (
-          <ActivityIndicator size="large" color={colors.primary} style={{ marginTop: 40 }} />
+          <ActivityIndicator size="large" color={colors.primaryText} style={{ marginTop: 40 }} />
         ) : filteredDepts.length === 0 ? (
           <View style={styles.emptyContainer}>
             <Text style={styles.emptyText}>No departments found.</Text>
@@ -107,7 +107,7 @@ export default function DepartmentsScreen() {
 
               <View style={styles.rightSection}>
                 <View style={[styles.statusBadge, { backgroundColor: colors.greenBg }]}>
-                  <Text style={[styles.statusText, { color: colors.success }]}>Active</Text>
+                  <Text style={[styles.statusText, { color: colors.successText }]}>Active</Text>
                 </View>
               </View>
             </View>
@@ -181,7 +181,7 @@ const makeStyles = (colors) => StyleSheet.create({
   departmentBudget: {
     marginTop: 8,
     ...THEME.typography.bodyMedium,
-    color: colors.primary,
+    color: colors.primaryText,
     fontWeight: "700",
   },
 

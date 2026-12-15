@@ -501,7 +501,7 @@ export default function EmployeesScreen({ navigation }) {
                   <Text style={styles.heroTitle}>Total Employees</Text>
                 </View>
                 <View style={styles.heroIconBadge}>
-                  <Ionicons name="people" size={28} color="#FFFFFF" />
+                  <Ionicons name="people" size={28} color={colors.onBrand} />
                 </View>
               </View>
               <Text style={styles.heroSubtitle}>
@@ -523,12 +523,12 @@ export default function EmployeesScreen({ navigation }) {
                 <Ionicons
                   name={billingStatus.employee_count >= billingStatus.paid_employee_slots ? "lock-closed" : "people"}
                   size={16}
-                  color={billingStatus.employee_count >= billingStatus.paid_employee_slots ? "#991B1B" : "#1D4ED8"}
+                  color={billingStatus.employee_count >= billingStatus.paid_employee_slots ? colors.dangerText : colors.primaryText}
                 />
                 <Text
                   style={[
                     styles.seatBannerText,
-                    billingStatus.employee_count >= billingStatus.paid_employee_slots && { color: "#991B1B" },
+                    billingStatus.employee_count >= billingStatus.paid_employee_slots && { color: colors.dangerText },
                   ]}
                 >
                   Seats: {billingStatus.employee_count} / {billingStatus.paid_employee_slots} used
@@ -579,21 +579,21 @@ export default function EmployeesScreen({ navigation }) {
           }
           ListEmptyComponent={
             loading ? (
-              <ActivityIndicator size="large" color="#2563EB" style={{ marginTop: 30 }} />
+              <ActivityIndicator size="large" color={colors.primaryText} style={{ marginTop: 30 }} />
             ) : (
               <View style={{ padding: 32, alignItems: "center", justifyContent: "center", backgroundColor: colors.card, borderRadius: 16, marginTop: 12, borderWidth: 1, borderColor: colors.border }}>
                 <Ionicons name="people-outline" size={48} color={colors.textLight} />
-                <Text style={{ fontSize: 16, fontWeight: "700", color: "#344054", marginTop: 12 }}>
+                <Text style={{ fontSize: 16, fontWeight: "700", color: colors.textSecondary, marginTop: 12 }}>
                   No Staff Members Found
                 </Text>
-                <Text style={{ fontSize: 13, color: "#475467", textAlign: "center", marginTop: 4, marginBottom: 16 }}>
+                <Text style={{ fontSize: 13, color: colors.textSecondary, textAlign: "center", marginTop: 4, marginBottom: 16 }}>
                   Your directory is currently empty. Tap below to register your first staff member.
                 </Text>
                 <TouchableOpacity accessibilityRole="button"
-                  style={{ backgroundColor: "#2563EB", paddingHorizontal: 20, paddingVertical: 11, borderRadius: 12 }}
+                  style={{ backgroundColor: colors.primary, paddingHorizontal: 20, paddingVertical: 11, borderRadius: 12 }}
                   onPress={() => setAddModalVisible(true)}
                 >
-                  <Text style={{ color: "#FFFFFF", fontWeight: "700", fontSize: 14 }}>+ Add First Staff Member</Text>
+                  <Text style={{ color: colors.onPrimary, fontWeight: "700", fontSize: 14 }}>+ Add First Staff Member</Text>
                 </TouchableOpacity>
               </View>
             )
@@ -609,7 +609,7 @@ export default function EmployeesScreen({ navigation }) {
                 {emp.photo || emp.has_photo ? (
                   <Image
                     source={{ uri: getPhotoUrl(emp.employee_id) }}
-                    style={{ width: 48, height: 48, borderRadius: 24, borderWidth: 1.5, borderColor: "#DBEAFE" }}
+                    style={{ width: 48, height: 48, borderRadius: 24, borderWidth: 1.5, borderColor: colors.border }}
                   />
                 ) : (
                   <View style={styles.avatar}>
@@ -664,8 +664,8 @@ export default function EmployeesScreen({ navigation }) {
               {selectedEmp && (
                 <>
                   <View style={styles.modalHeader}>
-                    <View style={[styles.modalAvatar, { backgroundColor: "#2563EB" }]}>
-                      <Text style={[styles.modalAvatarText, { color: "#FFFFFF", fontWeight: "900" }]}>
+                    <View style={[styles.modalAvatar, { backgroundColor: colors.primary }]}>
+                      <Text style={[styles.modalAvatarText, { color: colors.onPrimary, fontWeight: "900" }]}>
                         {(selectedEmp.name || "E").charAt(0).toUpperCase()}
                       </Text>
                     </View>
@@ -680,26 +680,26 @@ export default function EmployeesScreen({ navigation }) {
 
                   <View style={{ gap: 10, marginVertical: 6 }}>
                     <View style={{ flexDirection: "row", alignItems: "center" }}>
-                      <Ionicons name="mail-outline" size={16} color="#2563EB" />
-                      <Text style={{ fontSize: 13, color: "#475467", marginLeft: 8, fontWeight: "600" }}>Email:</Text>
+                      <Ionicons name="mail-outline" size={16} color={colors.primaryText} />
+                      <Text style={{ fontSize: 13, color: colors.textSecondary, marginLeft: 8, fontWeight: "600" }}>Email:</Text>
                       <Text style={{ fontSize: 13, color: colors.text, marginLeft: 6, fontWeight: "700" }}>
                         {selectedEmp.email || "Not set"}
                       </Text>
                     </View>
 
                     <View style={{ flexDirection: "row", alignItems: "center" }}>
-                      <Ionicons name="calendar-outline" size={16} color="#2563EB" />
-                      <Text style={{ fontSize: 13, color: "#475467", marginLeft: 8, fontWeight: "600" }}>Joined:</Text>
+                      <Ionicons name="calendar-outline" size={16} color={colors.primaryText} />
+                      <Text style={{ fontSize: 13, color: colors.textSecondary, marginLeft: 8, fontWeight: "600" }}>Joined:</Text>
                       <Text style={{ fontSize: 13, color: colors.text, marginLeft: 6, fontWeight: "700" }}>
                         {selectedEmp.joining_date || selectedEmp.date_of_joining || "Recently"}
                       </Text>
                     </View>
 
                     <View style={{ flexDirection: "row", alignItems: "center" }}>
-                      <Ionicons name="shield-checkmark-outline" size={16} color="#2563EB" />
-                      <Text style={{ fontSize: 13, color: "#475467", marginLeft: 8, fontWeight: "600" }}>Status:</Text>
-                      <View style={{ backgroundColor: selectedEmp.status === "Active" ? "#DCFCE7" : "#FEF3C7", paddingHorizontal: 8, paddingVertical: 2, borderRadius: 10, marginLeft: 6 }}>
-                        <Text style={{ fontSize: 12, fontWeight: "700", color: selectedEmp.status === "Active" ? "#16A34A" : "#D97706" }}>
+                      <Ionicons name="shield-checkmark-outline" size={16} color={colors.primaryText} />
+                      <Text style={{ fontSize: 13, color: colors.textSecondary, marginLeft: 8, fontWeight: "600" }}>Status:</Text>
+                      <View style={{ backgroundColor: selectedEmp.status === "Active" ? colors.greenBg : colors.yellowBg, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 10, marginLeft: 6 }}>
+                        <Text style={{ fontSize: 12, fontWeight: "700", color: selectedEmp.status === "Active" ? colors.successText : colors.warningText }}>
                           {selectedEmp.status || "Active"}
                         </Text>
                       </View>
@@ -708,21 +708,21 @@ export default function EmployeesScreen({ navigation }) {
 
                   <View style={{ flexDirection: "row", gap: 10, marginTop: 18 }}>
                     <TouchableOpacity accessibilityRole="button"
-                      style={{ flex: 1, backgroundColor: "#F0FDFA", borderWidth: 1, borderColor: "#99F6E4", borderRadius: 12, paddingVertical: 10, alignItems: "center" }}
+                      style={{ flex: 1, backgroundColor: colors.greenBg, borderWidth: 1, borderColor: colors.border, borderRadius: 12, paddingVertical: 10, alignItems: "center" }}
                       onPress={() => {
                         const emp = selectedEmp;
                         setSelectedEmp(null);
                         navigation.navigate("IdCard", { empId: emp.employee_id, empName: emp.name });
                       }}
                     >
-                      <Text style={{ color: "#0F766E", fontWeight: "700", fontSize: 13 }}>ID Card</Text>
+                      <Text style={{ color: colors.successText, fontWeight: "700", fontSize: 13 }}>ID Card</Text>
                     </TouchableOpacity>
 
                     <TouchableOpacity accessibilityRole="button"
-                      style={{ flex: 1, backgroundColor: colors.blueBg, borderWidth: 1, borderColor: "#BFDBFE", borderRadius: 12, paddingVertical: 10, alignItems: "center" }}
+                      style={{ flex: 1, backgroundColor: colors.blueBg, borderWidth: 1, borderColor: colors.border, borderRadius: 12, paddingVertical: 10, alignItems: "center" }}
                       onPress={() => openEditModal(selectedEmp)}
                     >
-                      <Text style={{ color: "#1E40AF", fontWeight: "700", fontSize: 13 }}>Edit</Text>
+                      <Text style={{ color: colors.primaryText, fontWeight: "700", fontSize: 13 }}>Edit</Text>
                     </TouchableOpacity>
 
                     <TouchableOpacity accessibilityRole="button"
@@ -731,17 +731,17 @@ export default function EmployeesScreen({ navigation }) {
                       disabled={deleting}
                     >
                       {deleting ? (
-                        <ActivityIndicator size="small" color="#FFFFFF" />
+                        <ActivityIndicator size="small" color={colors.onPrimary} />
                       ) : (
-                        <Text style={{ color: "#FFFFFF", fontWeight: "700", fontSize: 13 }}>Remove</Text>
+                        <Text style={{ color: colors.onPrimary, fontWeight: "700", fontSize: 13 }}>Remove</Text>
                       )}
                     </TouchableOpacity>
 
                     <TouchableOpacity accessibilityRole="button"
-                      style={{ flex: 1, backgroundColor: "#2563EB", borderRadius: 12, paddingVertical: 10, alignItems: "center" }}
+                      style={{ flex: 1, backgroundColor: colors.primary, borderRadius: 12, paddingVertical: 10, alignItems: "center" }}
                       onPress={() => setSelectedEmp(null)}
                     >
-                      <Text style={{ color: "#FFFFFF", fontWeight: "700", fontSize: 13 }}>Close</Text>
+                      <Text style={{ color: colors.onPrimary, fontWeight: "700", fontSize: 13 }}>Close</Text>
                     </TouchableOpacity>
                   </View>
                 </>
@@ -755,60 +755,60 @@ export default function EmployeesScreen({ navigation }) {
             (name/email/role/date_of_joining only -- no department/phone,
             since the backend column set for PUT differs from POST). */}
         <Modal visible={editModalVisible} transparent animationType="slide" onRequestClose={() => setEditModalVisible(false)}>
-          <View style={{ flex: 1, backgroundColor: "rgba(15, 23, 42, 0.8)", justifyContent: "flex-end" }}>
+          <View style={{ flex: 1, backgroundColor: colors.overlay, justifyContent: "flex-end" }}>
             <View style={{ backgroundColor: colors.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 20, maxHeight: "90%" }}>
-              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 14, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: "#EEF1F5" }}>
+              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 14, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: colors.divider }}>
                 <View style={{ flexDirection: "row", alignItems: "center" }}>
-                  <Ionicons name="create-outline" size={20} color="#2563EB" style={{ marginRight: 8 }} />
+                  <Ionicons name="create-outline" size={20} color={colors.primaryText} style={{ marginRight: 8 }} />
                   <Text style={{ fontSize: 18, fontWeight: "800", color: colors.text }}>Edit {editEmpId}</Text>
                 </View>
                 <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close" onPress={() => setEditModalVisible(false)}>
-                  <Ionicons name="close-circle" size={26} color="#475467" />
+                  <Ionicons name="close-circle" size={26} color={colors.textSecondary} />
                 </TouchableOpacity>
               </View>
 
               <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 30 }}>
-                <Text style={{ fontSize: 11, fontWeight: "700", color: "#475467", marginTop: 4 }}>FULL NAME *</Text>
+                <Text style={{ fontSize: 11, fontWeight: "700", color: colors.textSecondary, marginTop: 4 }}>FULL NAME *</Text>
                 <TextInput
-                  style={{ backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: 10, marginTop: 4 }}
+                  style={{ backgroundColor: colors.inputBg, borderWidth: 1, borderColor: colors.borderStrong, borderRadius: 10, padding: 10, marginTop: 4, color: colors.text }}
                   value={editEmpName}
                   onChangeText={setEditEmpName}
                 />
 
-                <Text style={{ fontSize: 11, fontWeight: "700", color: "#475467", marginTop: 10 }}>EMAIL ADDRESS</Text>
+                <Text style={{ fontSize: 11, fontWeight: "700", color: colors.textSecondary, marginTop: 10 }}>EMAIL ADDRESS</Text>
                 <TextInput
-                  style={{ backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: 10, marginTop: 4 }}
+                  style={{ backgroundColor: colors.inputBg, borderWidth: 1, borderColor: colors.borderStrong, borderRadius: 10, padding: 10, marginTop: 4, color: colors.text }}
                   value={editEmpEmail}
                   onChangeText={setEditEmpEmail}
                   keyboardType="email-address"
                   autoCapitalize="none"
                 />
 
-                <Text style={{ fontSize: 11, fontWeight: "700", color: "#475467", marginTop: 10 }}>JOB ROLE / DESIGNATION</Text>
+                <Text style={{ fontSize: 11, fontWeight: "700", color: colors.textSecondary, marginTop: 10 }}>JOB ROLE / DESIGNATION</Text>
                 <TextInput
-                  style={{ backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: 10, marginTop: 4 }}
+                  style={{ backgroundColor: colors.inputBg, borderWidth: 1, borderColor: colors.borderStrong, borderRadius: 10, padding: 10, marginTop: 4, color: colors.text }}
                   value={editEmpRole}
                   onChangeText={setEditEmpRole}
                 />
 
-                <Text style={{ fontSize: 11, fontWeight: "700", color: "#475467", marginTop: 10 }}>DATE OF JOINING</Text>
+                <Text style={{ fontSize: 11, fontWeight: "700", color: colors.textSecondary, marginTop: 10 }}>DATE OF JOINING</Text>
                 <TextInput
-                  style={{ backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: 10, marginTop: 4 }}
+                  style={{ backgroundColor: colors.inputBg, borderWidth: 1, borderColor: colors.borderStrong, borderRadius: 10, padding: 10, marginTop: 4, color: colors.text }}
                   placeholder="YYYY-MM-DD"
-                  placeholderTextColor={colors.textLight}
+                  placeholderTextColor={colors.placeholder}
                   value={editEmpDoj}
                   onChangeText={setEditEmpDoj}
                 />
 
                 <TouchableOpacity accessibilityRole="button"
-                  style={{ backgroundColor: "#2563EB", borderRadius: 14, paddingVertical: 14, alignItems: "center", marginTop: 20, marginBottom: 10 }}
+                  style={{ backgroundColor: colors.primary, borderRadius: 14, paddingVertical: 14, alignItems: "center", marginTop: 20, marginBottom: 10 }}
                   onPress={handleEditEmployeeSubmit}
                   disabled={editSubmitting}
                 >
                   {editSubmitting ? (
-                    <ActivityIndicator color="#FFFFFF" />
+                    <ActivityIndicator color={colors.onPrimary} />
                   ) : (
-                    <Text style={{ color: "#FFFFFF", fontWeight: "800", fontSize: 14 }}>Save Changes</Text>
+                    <Text style={{ color: colors.onPrimary, fontWeight: "800", fontSize: 14 }}>Save Changes</Text>
                   )}
                 </TouchableOpacity>
               </ScrollView>
@@ -823,21 +823,21 @@ export default function EmployeesScreen({ navigation }) {
             position: "absolute",
             right: 20,
             bottom: 75,
-            backgroundColor: "#2563EB",
+            backgroundColor: colors.primary,
             width: 56,
             height: 56,
             borderRadius: 28,
             justifyContent: "center",
             alignItems: "center",
             elevation: 8,
-            shadowColor: "#2563EB",
+            shadowColor: colors.primary,
             shadowOpacity: 0.4,
             shadowRadius: 10,
             shadowOffset: { width: 0, height: 4 },
           }}
           onPress={() => setAddModalVisible(true)}
         >
-          <Ionicons name="person-add" size={24} color="#FFFFFF" />
+          <Ionicons name="person-add" size={24} color={colors.onPrimary} />
         </TouchableOpacity>
 
         {/* Floating Email Blast Button */}
@@ -847,34 +847,34 @@ export default function EmployeesScreen({ navigation }) {
             position: "absolute",
             right: 20,
             bottom: 141,
-            backgroundColor: "#0EA5E9",
+            backgroundColor: colors.info,
             width: 48,
             height: 48,
             borderRadius: 24,
             justifyContent: "center",
             alignItems: "center",
             elevation: 8,
-            shadowColor: "#0EA5E9",
+            shadowColor: colors.info,
             shadowOpacity: 0.4,
             shadowRadius: 10,
             shadowOffset: { width: 0, height: 4 },
           }}
           onPress={() => setBlastModalVisible(true)}
         >
-          <Ionicons name="mail" size={20} color="#FFFFFF" />
+          <Ionicons name="mail" size={20} color={colors.onPrimary} />
         </TouchableOpacity>
 
         {/* Add Employee Modal */}
         <Modal visible={addModalVisible} transparent animationType="slide" onRequestClose={() => setAddModalVisible(false)}>
-          <View style={{ flex: 1, backgroundColor: "rgba(15, 23, 42, 0.8)", justifyContent: "flex-end" }}>
+          <View style={{ flex: 1, backgroundColor: colors.overlay, justifyContent: "flex-end" }}>
             <View style={{ backgroundColor: colors.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 20, maxHeight: "90%" }}>
-              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 14, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: "#EEF1F5" }}>
+              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 14, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: colors.divider }}>
                 <View style={{ flexDirection: "row", alignItems: "center" }}>
-                  <Ionicons name="person-add" size={20} color="#2563EB" style={{ marginRight: 8 }} />
+                  <Ionicons name="person-add" size={20} color={colors.primaryText} style={{ marginRight: 8 }} />
                   <Text style={{ fontSize: 18, fontWeight: "800", color: colors.text }}>Add New Staff Member</Text>
                 </View>
                 <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close" onPress={() => setAddModalVisible(false)}>
-                  <Ionicons name="close-circle" size={26} color="#475467" />
+                  <Ionicons name="close-circle" size={26} color={colors.textSecondary} />
                 </TouchableOpacity>
               </View>
 
@@ -882,146 +882,149 @@ export default function EmployeesScreen({ navigation }) {
                 {/* 1-Tap Quick Fill Demo Preset -- dev convenience only */}
                 {__DEV__ && (
                   <TouchableOpacity accessibilityRole="button"
-                    style={{ flexDirection: "row", justifyContent: "center", alignItems: "center", backgroundColor: "#FEF3C7", borderWidth: 1, borderColor: "#FDE68A", paddingVertical: 10, borderRadius: 12, marginBottom: 14 }}
+                    style={{ flexDirection: "row", justifyContent: "center", alignItems: "center", backgroundColor: colors.yellowBg, borderWidth: 1, borderColor: colors.border, paddingVertical: 10, borderRadius: 12, marginBottom: 14 }}
                     onPress={handleQuickFill}
                   >
-                    <Ionicons name="flash" size={15} color="#D97706" style={{ marginRight: 6 }} />
-                    <Text style={{ fontSize: 12, fontWeight: "800", color: "#B45309" }}>⚡ Quick Fill Demo Staff Preset (dev only)</Text>
+                    <Ionicons name="flash" size={15} color={colors.warningText} style={{ marginRight: 6 }} />
+                    <Text style={{ fontSize: 12, fontWeight: "800", color: colors.warningText }}>⚡ Quick Fill Demo Staff Preset (dev only)</Text>
                   </TouchableOpacity>
                 )}
 
                 {/* Face Photo Registration Box */}
-                <View style={{ alignItems: "center", marginBottom: 16, backgroundColor: colors.background, padding: 16, borderRadius: 18, borderWidth: 2, borderColor: "#BFDBFE", borderStyle: "dashed" }}>
-                  <Text style={{ fontSize: 11, fontWeight: "800", color: "#1D4ED8", letterSpacing: 0.8, marginBottom: 10, alignSelf: "flex-start" }}>
+                <View style={{ alignItems: "center", marginBottom: 16, backgroundColor: colors.background, padding: 16, borderRadius: 18, borderWidth: 2, borderColor: colors.border, borderStyle: "dashed" }}>
+                  <Text style={{ fontSize: 11, fontWeight: "800", color: colors.primaryText, letterSpacing: 0.8, marginBottom: 10, alignSelf: "flex-start" }}>
                     FACE PHOTO REGISTRATION *
                   </Text>
                   
                   {newEmpPhoto ? (
                     <View style={{ position: "relative" }}>
                       <Image source={{ uri: newEmpPhoto }} style={{ width: 84, height: 84, borderRadius: 42, borderWidth: 3, borderColor: colors.success }} />
-                      <View style={{ position: "absolute", bottom: 0, right: 0, backgroundColor: colors.success, width: 22, height: 22, borderRadius: 11, justifyContent: "center", alignItems: "center", borderWidth: 2, borderColor: "#FFFFFF" }}>
-                        <Ionicons name="checkmark" size={14} color="#FFFFFF" />
+                      <View style={{ position: "absolute", bottom: 0, right: 0, backgroundColor: colors.success, width: 22, height: 22, borderRadius: 11, justifyContent: "center", alignItems: "center", borderWidth: 2, borderColor: colors.card }}>
+                        <Ionicons name="checkmark" size={14} color={colors.onPrimary} />
                       </View>
                     </View>
                   ) : (
-                    <View style={{ width: 84, height: 84, borderRadius: 42, backgroundColor: colors.blueBg, borderWidth: 2, borderColor: "#DBEAFE", justifyContent: "center", alignItems: "center" }}>
-                      <Ionicons name="camera" size={32} color="#1E40AF" />
+                    <View style={{ width: 84, height: 84, borderRadius: 42, backgroundColor: colors.blueBg, borderWidth: 2, borderColor: colors.border, justifyContent: "center", alignItems: "center" }}>
+                      <Ionicons name="camera" size={32} color={colors.primaryText} />
                     </View>
                   )}
 
-                  <Text style={{ fontSize: 11, fontWeight: "600", color: "#475467", marginTop: 8 }}>
+                  <Text style={{ fontSize: 11, fontWeight: "600", color: colors.textSecondary, marginTop: 8 }}>
                     {newEmpPhoto ? "Photo Attached Successfully" : "No face photo selected yet"}
                   </Text>
 
                   <View style={{ flexDirection: "row", gap: 12, marginTop: 12 }}>
                     <TouchableOpacity accessibilityRole="button"
-                      style={{ flexDirection: "row", alignItems: "center", backgroundColor: "#2563EB", paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12, elevation: 2 }}
+                      style={{ flexDirection: "row", alignItems: "center", backgroundColor: colors.primary, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12, elevation: 2 }}
                       onPress={handleTakePhoto}
                     >
-                      <Ionicons name="camera-outline" size={16} color="#FFFFFF" style={{ marginRight: 6 }} />
-                      <Text style={{ fontSize: 12, fontWeight: "800", color: "#FFFFFF" }}>📷 Camera</Text>
+                      <Ionicons name="camera-outline" size={16} color={colors.onPrimary} style={{ marginRight: 6 }} />
+                      <Text style={{ fontSize: 12, fontWeight: "800", color: colors.onPrimary }}>📷 Camera</Text>
                     </TouchableOpacity>
                     <TouchableOpacity accessibilityRole="button"
-                      style={{ flexDirection: "row", alignItems: "center", backgroundColor: colors.blueBg, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12, borderWidth: 1, borderColor: "#BFDBFE" }}
+                      style={{ flexDirection: "row", alignItems: "center", backgroundColor: colors.blueBg, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12, borderWidth: 1, borderColor: colors.border }}
                       onPress={handlePickPhoto}
                     >
-                      <Ionicons name="image-outline" size={16} color="#1E40AF" style={{ marginRight: 6 }} />
-                      <Text style={{ fontSize: 12, fontWeight: "800", color: "#1E40AF" }}>🖼 Upload</Text>
+                      <Ionicons name="image-outline" size={16} color={colors.primaryText} style={{ marginRight: 6 }} />
+                      <Text style={{ fontSize: 12, fontWeight: "800", color: colors.primaryText }}>🖼 Upload</Text>
                     </TouchableOpacity>
                   </View>
                 </View>
 
-                <Text style={{ fontSize: 11, fontWeight: "700", color: "#475467", marginTop: 4 }}>FULL NAME *</Text>
+                <Text style={{ fontSize: 11, fontWeight: "700", color: colors.textSecondary, marginTop: 4 }}>FULL NAME *</Text>
                 <TextInput
-                  style={{ backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: 10, marginTop: 4 }}
+                  style={{ backgroundColor: colors.inputBg, borderWidth: 1, borderColor: colors.borderStrong, borderRadius: 10, padding: 10, marginTop: 4, color: colors.text }}
                   placeholder="Ravi Kumar"
+                  placeholderTextColor={colors.placeholder}
                   value={newEmpName}
                   onChangeText={setNewEmpName}
                 />
 
-                <Text style={{ fontSize: 11, fontWeight: "700", color: "#475467", marginTop: 10 }}>EMPLOYEE ID *</Text>
+                <Text style={{ fontSize: 11, fontWeight: "700", color: colors.textSecondary, marginTop: 10 }}>EMPLOYEE ID *</Text>
                 <View style={{ flexDirection: "row", gap: 8, alignItems: "center", marginTop: 4 }}>
                   <TextInput
-                    style={{ flex: 1, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: 10, fontWeight: "800", letterSpacing: 0.5 }}
+                    style={{ flex: 1, backgroundColor: colors.inputBg, borderWidth: 1, borderColor: colors.borderStrong, borderRadius: 10, padding: 10, fontWeight: "800", letterSpacing: 0.5, color: colors.text }}
                     placeholder="EMP-1006"
+                    placeholderTextColor={colors.placeholder}
                     value={newEmpId}
                     onChangeText={setNewEmpId}
                     autoCapitalize="characters"
                   />
                   <TouchableOpacity accessibilityRole="button"
-                    style={{ backgroundColor: colors.blueBg, borderWidth: 1, borderColor: "#DBEAFE", paddingHorizontal: 12, paddingVertical: 11, borderRadius: 10 }}
+                    style={{ backgroundColor: colors.blueBg, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 12, paddingVertical: 11, borderRadius: 10 }}
                     onPress={handleAutoGenerateId}
                   >
-                    <Text style={{ fontSize: 12, fontWeight: "700", color: "#1E40AF" }}>🔄 Generate</Text>
+                    <Text style={{ fontSize: 12, fontWeight: "700", color: colors.primaryText }}>🔄 Generate</Text>
                   </TouchableOpacity>
                 </View>
 
-                <Text style={{ fontSize: 11, fontWeight: "700", color: "#475467", marginTop: 10 }}>EMAIL ADDRESS *</Text>
+                <Text style={{ fontSize: 11, fontWeight: "700", color: colors.textSecondary, marginTop: 10 }}>EMAIL ADDRESS *</Text>
                 <TextInput
-                  style={{ backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: 10, marginTop: 4 }}
+                  style={{ backgroundColor: colors.inputBg, borderWidth: 1, borderColor: colors.borderStrong, borderRadius: 10, padding: 10, marginTop: 4, color: colors.text }}
                   placeholder="employee@company.com"
-                  placeholderTextColor={colors.textLight}
+                  placeholderTextColor={colors.placeholder}
                   value={newEmpEmail}
                   onChangeText={setNewEmpEmail}
                   keyboardType="email-address"
                   autoCapitalize="none"
                 />
 
-                <Text style={{ fontSize: 11, fontWeight: "700", color: "#475467", marginTop: 10 }}>PHONE NUMBER</Text>
+                <Text style={{ fontSize: 11, fontWeight: "700", color: colors.textSecondary, marginTop: 10 }}>PHONE NUMBER</Text>
                 <TextInput
-                  style={{ backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: 10, marginTop: 4 }}
+                  style={{ backgroundColor: colors.inputBg, borderWidth: 1, borderColor: colors.borderStrong, borderRadius: 10, padding: 10, marginTop: 4, color: colors.text }}
                   placeholder="9876543210"
-                  placeholderTextColor={colors.textLight}
+                  placeholderTextColor={colors.placeholder}
                   value={newEmpPhone}
                   onChangeText={setNewEmpPhone}
                   keyboardType="phone-pad"
                 />
 
-                <Text style={{ fontSize: 11, fontWeight: "700", color: "#475467", marginTop: 10 }}>DATE OF JOINING</Text>
+                <Text style={{ fontSize: 11, fontWeight: "700", color: colors.textSecondary, marginTop: 10 }}>DATE OF JOINING</Text>
                 <TextInput
-                  style={{ backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: 10, marginTop: 4 }}
+                  style={{ backgroundColor: colors.inputBg, borderWidth: 1, borderColor: colors.borderStrong, borderRadius: 10, padding: 10, marginTop: 4, color: colors.text }}
                   placeholder="YYYY-MM-DD"
+                  placeholderTextColor={colors.placeholder}
                   value={newEmpDoj}
                   onChangeText={setNewEmpDoj}
                 />
 
-                <Text style={{ fontSize: 11, fontWeight: "700", color: "#475467", marginTop: 10 }}>DEPARTMENT</Text>
+                <Text style={{ fontSize: 11, fontWeight: "700", color: colors.textSecondary, marginTop: 10 }}>DEPARTMENT</Text>
                 <TextInput
-                  style={{ backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: 10, marginTop: 4 }}
+                  style={{ backgroundColor: colors.inputBg, borderWidth: 1, borderColor: colors.borderStrong, borderRadius: 10, padding: 10, marginTop: 4, color: colors.text }}
                   placeholder="Engineering"
-                  placeholderTextColor={colors.textLight}
+                  placeholderTextColor={colors.placeholder}
                   value={newEmpDept}
                   onChangeText={setNewEmpDept}
                 />
 
-                <Text style={{ fontSize: 11, fontWeight: "700", color: "#475467", marginTop: 10 }}>JOB ROLE / DESIGNATION</Text>
+                <Text style={{ fontSize: 11, fontWeight: "700", color: colors.textSecondary, marginTop: 10 }}>JOB ROLE / DESIGNATION</Text>
                 <TextInput
-                  style={{ backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: 10, marginTop: 4 }}
+                  style={{ backgroundColor: colors.inputBg, borderWidth: 1, borderColor: colors.borderStrong, borderRadius: 10, padding: 10, marginTop: 4, color: colors.text }}
                   placeholder="Software Engineer"
-                  placeholderTextColor={colors.textLight}
+                  placeholderTextColor={colors.placeholder}
                   value={newEmpRole}
                   onChangeText={setNewEmpRole}
                 />
 
-                <Text style={{ fontSize: 11, fontWeight: "700", color: "#475467", marginTop: 10 }}>INITIAL PASSWORD</Text>
+                <Text style={{ fontSize: 11, fontWeight: "700", color: colors.textSecondary, marginTop: 10 }}>INITIAL PASSWORD</Text>
                 <TextInput
-                  style={{ backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: 10, marginTop: 4 }}
+                  style={{ backgroundColor: colors.inputBg, borderWidth: 1, borderColor: colors.borderStrong, borderRadius: 10, padding: 10, marginTop: 4, color: colors.text }}
                   placeholder="At least 12 characters"
-                  placeholderTextColor={colors.textLight}
+                  placeholderTextColor={colors.placeholder}
                   value={newEmpPassword}
                   onChangeText={setNewEmpPassword}
                   secureTextEntry
                 />
 
                 <TouchableOpacity accessibilityRole="button"
-                  style={{ backgroundColor: "#2563EB", borderRadius: 14, paddingVertical: 14, alignItems: "center", marginTop: 20, marginBottom: 10 }}
+                  style={{ backgroundColor: colors.primary, borderRadius: 14, paddingVertical: 14, alignItems: "center", marginTop: 20, marginBottom: 10 }}
                   onPress={handleAddEmployeeSubmit}
                   disabled={submitting}
                 >
                   {submitting ? (
-                    <ActivityIndicator color="#FFFFFF" />
+                    <ActivityIndicator color={colors.onPrimary} />
                   ) : (
-                    <Text style={{ color: "#FFFFFF", fontWeight: "800", fontSize: 15 }}>Create Staff Profile</Text>
+                    <Text style={{ color: colors.onPrimary, fontWeight: "800", fontSize: 15 }}>Create Staff Profile</Text>
                   )}
                 </TouchableOpacity>
               </ScrollView>
@@ -1032,17 +1035,17 @@ export default function EmployeesScreen({ navigation }) {
         {/* Email Blast Compose Modal -- Bearer twin of blueprints/email_blast.py's
             api_email_blast, previously session-only and unreachable from mobile. */}
         <Modal visible={blastModalVisible} transparent animationType="slide" onRequestClose={() => setBlastModalVisible(false)}>
-          <View style={{ flex: 1, backgroundColor: "rgba(15, 23, 42, 0.5)", justifyContent: "flex-end" }}>
+          <View style={{ flex: 1, backgroundColor: colors.overlay, justifyContent: "flex-end" }}>
             <View style={{ backgroundColor: colors.card, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, maxHeight: "85%" }}>
               <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
                 <Text style={{ fontSize: 17, fontWeight: "800", color: colors.text }}>Broadcast Email</Text>
                 <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close" onPress={() => setBlastModalVisible(false)}>
-                  <Ionicons name="close" size={22} color="#475467" />
+                  <Ionicons name="close" size={22} color={colors.textSecondary} />
                 </TouchableOpacity>
               </View>
 
               <ScrollView showsVerticalScrollIndicator={false}>
-                <Text style={{ fontSize: 11, fontWeight: "800", color: "#475467", letterSpacing: 0.6, marginBottom: 8 }}>SEND TO</Text>
+                <Text style={{ fontSize: 11, fontWeight: "800", color: colors.textSecondary, letterSpacing: 0.6, marginBottom: 8 }}>SEND TO</Text>
                 <View style={{ flexDirection: "row", gap: 8, marginBottom: 14 }}>
                   {[
                     { key: "all", label: "All Staff" },
@@ -1053,12 +1056,12 @@ export default function EmployeesScreen({ navigation }) {
                       key={opt.key}
                       style={{
                         flex: 1, paddingVertical: 10, borderRadius: 10, alignItems: "center",
-                        backgroundColor: blastTargetType === opt.key ? colors.primary : "#EEF1F5",
+                        backgroundColor: blastTargetType === opt.key ? colors.primary : colors.surfaceAlt,
                         borderWidth: 1, borderColor: blastTargetType === opt.key ? colors.primary : colors.border,
                       }}
                       onPress={() => { setBlastTargetType(opt.key); setBlastTargetValue(""); }}
                     >
-                      <Text style={{ fontSize: 11, fontWeight: "700", color: blastTargetType === opt.key ? "#FFFFFF" : colors.textSecondary }}>
+                      <Text style={{ fontSize: 11, fontWeight: "700", color: blastTargetType === opt.key ? colors.onPrimary : colors.textSecondary }}>
                         {opt.label}
                       </Text>
                     </TouchableOpacity>
@@ -1067,19 +1070,19 @@ export default function EmployeesScreen({ navigation }) {
 
                 {blastTargetType === "department" && (
                   <View style={{ marginBottom: 14 }}>
-                    <Text style={{ fontSize: 11, fontWeight: "800", color: "#475467", letterSpacing: 0.6, marginBottom: 8 }}>DEPARTMENT</Text>
+                    <Text style={{ fontSize: 11, fontWeight: "800", color: colors.textSecondary, letterSpacing: 0.6, marginBottom: 8 }}>DEPARTMENT</Text>
                     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                       {[...new Set(employees.map((e) => e.department).filter(Boolean))].map((dept) => (
                         <TouchableOpacity accessibilityRole="button"
                           key={dept}
                           style={{
                             paddingHorizontal: 14, paddingVertical: 8, borderRadius: 10,
-                            backgroundColor: blastTargetValue === dept ? colors.primary : "#EEF1F5",
+                            backgroundColor: blastTargetValue === dept ? colors.primary : colors.surfaceAlt,
                             borderWidth: 1, borderColor: blastTargetValue === dept ? colors.primary : colors.border,
                           }}
                           onPress={() => setBlastTargetValue(dept)}
                         >
-                          <Text style={{ fontSize: 12, fontWeight: "700", color: blastTargetValue === dept ? "#FFFFFF" : colors.textSecondary }}>
+                          <Text style={{ fontSize: 12, fontWeight: "700", color: blastTargetValue === dept ? colors.onPrimary : colors.textSecondary }}>
                             {dept}
                           </Text>
                         </TouchableOpacity>
@@ -1090,10 +1093,11 @@ export default function EmployeesScreen({ navigation }) {
 
                 {blastTargetType === "individual" && (
                   <View style={{ marginBottom: 14 }}>
-                    <Text style={{ fontSize: 11, fontWeight: "800", color: "#475467", letterSpacing: 0.6, marginBottom: 8 }}>EMPLOYEE ID</Text>
+                    <Text style={{ fontSize: 11, fontWeight: "800", color: colors.textSecondary, letterSpacing: 0.6, marginBottom: 8 }}>EMPLOYEE ID</Text>
                     <TextInput
-                      style={{ backgroundColor: colors.background, borderWidth: 1.5, borderColor: colors.border, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10, fontSize: 13, fontWeight: "600", color: colors.text }}
+                      style={{ backgroundColor: colors.inputBg, borderWidth: 1.5, borderColor: colors.borderStrong, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10, fontSize: 13, fontWeight: "600", color: colors.text }}
                       placeholder="e.g. GZT001"
+                      placeholderTextColor={colors.placeholder}
                       value={blastTargetValue}
                       onChangeText={setBlastTargetValue}
                       autoCapitalize="characters"
@@ -1101,18 +1105,20 @@ export default function EmployeesScreen({ navigation }) {
                   </View>
                 )}
 
-                <Text style={{ fontSize: 11, fontWeight: "800", color: "#475467", letterSpacing: 0.6, marginBottom: 8 }}>SUBJECT</Text>
+                <Text style={{ fontSize: 11, fontWeight: "800", color: colors.textSecondary, letterSpacing: 0.6, marginBottom: 8 }}>SUBJECT</Text>
                 <TextInput
-                  style={{ backgroundColor: colors.background, borderWidth: 1.5, borderColor: colors.border, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10, fontSize: 13, fontWeight: "600", color: colors.text, marginBottom: 14 }}
+                  style={{ backgroundColor: colors.inputBg, borderWidth: 1.5, borderColor: colors.borderStrong, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10, fontSize: 13, fontWeight: "600", color: colors.text, marginBottom: 14 }}
                   placeholder="Announcement subject"
+                  placeholderTextColor={colors.placeholder}
                   value={blastSubject}
                   onChangeText={setBlastSubject}
                 />
 
-                <Text style={{ fontSize: 11, fontWeight: "800", color: "#475467", letterSpacing: 0.6, marginBottom: 8 }}>MESSAGE</Text>
+                <Text style={{ fontSize: 11, fontWeight: "800", color: colors.textSecondary, letterSpacing: 0.6, marginBottom: 8 }}>MESSAGE</Text>
                 <TextInput
-                  style={{ backgroundColor: colors.background, borderWidth: 1.5, borderColor: colors.border, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10, fontSize: 13, fontWeight: "600", color: colors.text, minHeight: 100, textAlignVertical: "top", marginBottom: 18 }}
+                  style={{ backgroundColor: colors.inputBg, borderWidth: 1.5, borderColor: colors.borderStrong, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10, fontSize: 13, fontWeight: "600", color: colors.text, minHeight: 100, textAlignVertical: "top", marginBottom: 18 }}
                   placeholder="Write your message..."
+                  placeholderTextColor={colors.placeholder}
                   value={blastBody}
                   onChangeText={setBlastBody}
                   multiline
@@ -1124,11 +1130,11 @@ export default function EmployeesScreen({ navigation }) {
                   disabled={sendingBlast}
                 >
                   {sendingBlast ? (
-                    <ActivityIndicator color="#FFF" />
+                    <ActivityIndicator color={colors.onPrimary} />
                   ) : (
                     <>
-                      <Ionicons name="send" size={16} color="#FFF" />
-                      <Text style={{ color: "#FFFFFF", fontSize: 13, fontWeight: "800", marginLeft: 8 }}>Send Broadcast</Text>
+                      <Ionicons name="send" size={16} color={colors.onPrimary} />
+                      <Text style={{ color: colors.onPrimary, fontSize: 13, fontWeight: "800", marginLeft: 8 }}>Send Broadcast</Text>
                     </>
                   )}
                 </TouchableOpacity>
@@ -1167,30 +1173,30 @@ const makeStyles = (colors) => StyleSheet.create({
   container: { flex: 1 },
   content: { paddingHorizontal: 20, paddingTop: 10 },
   heroCard: {
-    backgroundColor: "#2563EB",
+    backgroundColor: colors.primaryDark,
     borderRadius: 24,
     padding: 20,
     marginBottom: 16,
     elevation: 4,
   },
   heroRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  heroNumber: { fontSize: 22, fontWeight: "800", color: "#FFFFFF" },
-  heroTitle: { fontSize: 14, fontWeight: "700", color: "rgba(255,255,255,0.85)", marginTop: 2 },
-  heroSubtitle: { fontSize: 12, color: "rgba(255,255,255,0.7)", marginTop: 8 },
+  heroNumber: { fontSize: 22, fontWeight: "800", color: colors.onBrand },
+  heroTitle: { fontSize: 14, fontWeight: "700", color: colors.onBrandMuted, marginTop: 2 },
+  heroSubtitle: { fontSize: 12, color: colors.onBrandMuted, marginTop: 8 },
   seatBanner: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
     backgroundColor: colors.blueBg,
     borderWidth: 1,
-    borderColor: "#BFDBFE",
+    borderColor: colors.border,
     borderRadius: 12,
     paddingVertical: 10,
     paddingHorizontal: 12,
     marginTop: 12,
   },
-  seatBannerDanger: { backgroundColor: "#FEE2E2", borderColor: "#FCA5A5" },
-  seatBannerText: { flex: 1, fontSize: 12, fontWeight: "700", color: "#1D4ED8" },
+  seatBannerDanger: { backgroundColor: colors.redBg, borderColor: colors.border },
+  seatBannerText: { flex: 1, fontSize: 12, fontWeight: "700", color: colors.primaryText },
   heroIconBadge: {
     width: 48,
     height: 48,
@@ -1209,12 +1215,12 @@ const makeStyles = (colors) => StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
   },
-  chipActive: { backgroundColor: "#2563EB", borderColor: "#2563EB" },
-  chipText: { fontSize: 12, fontWeight: "600", color: "#475467" },
-  chipTextActive: { color: "#FFFFFF", fontWeight: "700" },
+  chipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+  chipText: { fontSize: 12, fontWeight: "600", color: colors.textSecondary },
+  chipTextActive: { color: colors.onPrimary, fontWeight: "700" },
   sectionHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginVertical: 12 },
   sectionTitle: { fontSize: 14, fontWeight: "800", color: colors.text },
-  sectionBadge: { fontSize: 12, fontWeight: "700", color: "#2563EB" },
+  sectionBadge: { fontSize: 12, fontWeight: "700", color: colors.primaryText },
   employeeCard: {
     flexDirection: "row",
     alignItems: "center",
@@ -1234,32 +1240,32 @@ const makeStyles = (colors) => StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
   },
-  avatarText: { fontSize: 15, fontWeight: "800", color: "#2563EB" },
+  avatarText: { fontSize: 15, fontWeight: "800", color: colors.primaryText },
   employeeInfo: { flex: 1, marginLeft: 14 },
   employeeName: { fontSize: 13, fontWeight: "700", color: colors.text },
   employeeId: { fontSize: 11, color: colors.textLight, marginTop: 2 },
-  employeeRole: { fontSize: 12, color: "#475467", marginTop: 2 },
+  employeeRole: { fontSize: 12, color: colors.textSecondary, marginTop: 2 },
   rightSection: { alignItems: "flex-end" },
   statusBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12 },
-  statusActive: { backgroundColor: "#DCFCE7" },
-  statusInactive: { backgroundColor: "#FEE2E2" },
-  statusLeave: { backgroundColor: "#FEF3C7" },
+  statusActive: { backgroundColor: colors.greenBg },
+  statusInactive: { backgroundColor: colors.redBg },
+  statusLeave: { backgroundColor: colors.yellowBg },
   statusText: { fontSize: 11, fontWeight: "700" },
-  statusTextActive: { color: "#166534" },
-  statusTextInactive: { color: "#991B1B" },
-  statusTextLeave: { color: "#B45309" },
-  modalOverlay: { flex: 1, backgroundColor: "rgba(15,23,42,0.5)", justifyContent: "center", alignItems: "center", padding: 20 },
+  statusTextActive: { color: colors.successText },
+  statusTextInactive: { color: colors.dangerText },
+  statusTextLeave: { color: colors.warningText },
+  modalOverlay: { flex: 1, backgroundColor: colors.overlay, justifyContent: "center", alignItems: "center", padding: 20 },
   modalCard: { width: "100%", backgroundColor: colors.card, borderRadius: 24, padding: 24, alignItems: "center", elevation: 10 },
   modalHeader: { alignItems: "center" },
   modalAvatar: { width: 64, height: 64, borderRadius: 32, backgroundColor: colors.primaryLight, justifyContent: "center", alignItems: "center", marginBottom: 12 },
-  modalAvatarText: { fontSize: 24, fontWeight: "800", color: "#2563EB" },
+  modalAvatarText: { fontSize: 24, fontWeight: "800", color: colors.primaryText },
   modalName: { fontSize: 20, fontWeight: "800", color: colors.text },
-  modalRole: { fontSize: 14, color: "#475467", marginTop: 4 },
+  modalRole: { fontSize: 14, color: colors.textSecondary, marginTop: 4 },
   modalEmpId: { fontSize: 12, color: colors.textLight, marginTop: 2 },
-  modalDivider: { width: "100%", height: 1, backgroundColor: "#EEF1F5", marginVertical: 16 },
+  modalDivider: { width: "100%", height: 1, backgroundColor: colors.divider, marginVertical: 16 },
   modalRow: { flexDirection: "row", alignItems: "center", marginBottom: 16 },
-  modalLabel: { fontSize: 14, fontWeight: "600", color: "#475467", marginLeft: 8 },
+  modalLabel: { fontSize: 14, fontWeight: "600", color: colors.textSecondary, marginLeft: 8 },
   modalValue: { fontSize: 14, fontWeight: "700", color: colors.text, marginLeft: 6 },
-  closeBtn: { width: "100%", backgroundColor: "#2563EB", paddingVertical: 14, borderRadius: 16, alignItems: "center", marginTop: 10 },
-  closeBtnText: { color: "#FFFFFF", fontSize: 15, fontWeight: "700" },
+  closeBtn: { width: "100%", backgroundColor: colors.primary, paddingVertical: 14, borderRadius: 16, alignItems: "center", marginTop: 10 },
+  closeBtnText: { color: colors.onPrimary, fontSize: 15, fontWeight: "700" },
 });

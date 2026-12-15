@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   ScrollView,
   TouchableOpacity,
@@ -6,11 +6,15 @@ import {
   StyleSheet,
 } from "react-native";
 
+import { useTheme } from "../../store/ThemeContext";
+
 export default function NotificationFilter({
   filters = [],
   selectedFilter,
   onSelectFilter,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <ScrollView
       horizontal
@@ -49,7 +53,7 @@ export default function NotificationFilter({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     paddingBottom: 18,
     paddingRight: 18,
@@ -61,12 +65,12 @@ const styles = StyleSheet.create({
 
     borderRadius: 24,
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     marginRight: 12,
 
     borderWidth: 1,
-    borderColor: "#E4E7EC",
+    borderColor: colors.border,
 
     shadowColor: "#000",
     shadowOpacity: 0.03,
@@ -80,17 +84,17 @@ const styles = StyleSheet.create({
   },
 
   activeChip: {
-    backgroundColor: "#2563EB",
-    borderColor: "#2563EB",
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
   },
 
   chipText: {
     fontSize: 14,
     fontWeight: "700",
-    color: "#475467",
+    color: colors.textSecondary,
   },
 
   activeChipText: {
-    color: "#FFFFFF",
+    color: colors.onPrimary,
   },
 });

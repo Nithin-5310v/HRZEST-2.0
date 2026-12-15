@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   TextInput,
@@ -7,6 +7,7 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import THEME from "../../constants/theme";
+import { useTheme } from "../../store/ThemeContext";
 
 export default function AdminSearchBar({
   value,
@@ -16,6 +17,8 @@ export default function AdminSearchBar({
   hasActiveFilter = false,
   onClear,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.container}>
       {/* Search Box */}
@@ -23,18 +26,18 @@ export default function AdminSearchBar({
         <Ionicons
           name="search"
           size={20}
-          color={THEME.colors.textLight}
+          color={colors.textLight}
         />
         <TextInput
           value={value}
           onChangeText={onChangeText}
           placeholder={placeholder}
-          placeholderTextColor={THEME.colors.textLight}
+          placeholderTextColor={colors.placeholder}
           style={styles.input}
         />
         {value ? (
           <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close" onPress={onClear || (() => onChangeText && onChangeText(""))}>
-            <Ionicons name="close-circle" size={18} color={THEME.colors.textLight} />
+            <Ionicons name="close-circle" size={18} color={colors.textLight} />
           </TouchableOpacity>
         ) : null}
       </View>
@@ -49,7 +52,7 @@ export default function AdminSearchBar({
           <Ionicons
             name="options-outline"
             size={22}
-            color={hasActiveFilter ? "#FFFFFF" : THEME.colors.primary}
+            color={hasActiveFilter ? colors.onPrimary : colors.primaryText}
           />
           {hasActiveFilter && <View style={styles.activeDot} />}
         </TouchableOpacity>
@@ -58,7 +61,7 @@ export default function AdminSearchBar({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     flexDirection: "row",
     alignItems: "center",
@@ -69,17 +72,17 @@ const styles = StyleSheet.create({
     height: 54,
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: THEME.colors.surface,
+    backgroundColor: colors.inputBg,
     borderRadius: THEME.radius.input,
     borderWidth: 1,
-    borderColor: THEME.colors.border,
+    borderColor: colors.borderStrong,
     paddingHorizontal: 16,
     ...THEME.shadows.sm,
   },
   input: {
     flex: 1,
     marginLeft: 12,
-    color: THEME.colors.text,
+    color: colors.text,
     ...THEME.typography.body,
   },
   filterButton: {
@@ -87,17 +90,17 @@ const styles = StyleSheet.create({
     height: 54,
     marginLeft: 12,
     borderRadius: THEME.radius.input,
-    backgroundColor: THEME.colors.surface,
+    backgroundColor: colors.card,
     borderWidth: 1,
-    borderColor: THEME.colors.border,
+    borderColor: colors.border,
     justifyContent: "center",
     alignItems: "center",
     position: "relative",
     ...THEME.shadows.sm,
   },
   filterButtonActive: {
-    backgroundColor: THEME.colors.primary,
-    borderColor: THEME.colors.primary,
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
   },
   activeDot: {
     position: "absolute",
@@ -106,8 +109,8 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: "#22C55E",
+    backgroundColor: colors.success,
     borderWidth: 1.5,
-    borderColor: "#FFFFFF",
+    borderColor: colors.onPrimary,
   },
 });

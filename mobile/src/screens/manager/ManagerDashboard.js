@@ -68,7 +68,7 @@ export default function ManagerDashboard({ navigation }) {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
       >
         {loading ? (
-          <ActivityIndicator size="large" color={colors.primary} style={{ marginTop: 40 }} />
+          <ActivityIndicator size="large" color={colors.primaryText} style={{ marginTop: 40 }} />
         ) : (
           <>
             {lastUpdated && (
@@ -82,8 +82,8 @@ export default function ManagerDashboard({ navigation }) {
               pending={counts.leaves}
               subtitle="Requires your approval"
               icon="document-text-outline"
-              color="#F59E0B"
-              background="#FEF3C7"
+              color={colors.warningText}
+              background={colors.yellowBg}
               onPress={() => navigation.navigate("LeaveRequests")}
             />
             <PendingApprovalCard
@@ -91,8 +91,8 @@ export default function ManagerDashboard({ navigation }) {
               pending={counts.resignations}
               subtitle="Requires your review"
               icon="exit-outline"
-              color="#EF4444"
-              background="#FEE2E2"
+              color={colors.dangerText}
+              background={colors.redBg}
               onPress={() => navigation.navigate("Resignations")}
             />
             <PendingApprovalCard
@@ -100,8 +100,8 @@ export default function ManagerDashboard({ navigation }) {
               pending={counts.overtime}
               subtitle="Requires your approval"
               icon="time-outline"
-              color="#2563EB"
-              background="#DBEAFE"
+              color={colors.primaryText}
+              background={colors.blueBg}
               onPress={() => navigation.navigate("CompOff")}
             />
             {counts.total === 0 && (
@@ -118,7 +118,7 @@ export default function ManagerDashboard({ navigation }) {
 
 const makeStyles = (colors) =>
   StyleSheet.create({
-    updatedText: { fontSize: 11, color: colors.textLight || "#667085", textAlign: "right", marginTop: 4, marginBottom: 2 },
+    updatedText: { fontSize: 11, color: colors.textLight, textAlign: "right", marginTop: 4, marginBottom: 2 },
     container: { flex: 1, backgroundColor: colors.background },
     content: { padding: 16, paddingBottom: 32 },
     sectionTitle: {

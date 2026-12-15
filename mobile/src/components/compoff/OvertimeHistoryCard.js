@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -7,18 +7,24 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
-const STATUS_COLORS = {
-  Approved: "#16A34A",
-  Pending: "#F59E0B",
-  Rejected: "#DC2626",
-};
+import { useTheme } from "../../store/ThemeContext";
+
+// Status text colours; the badge behind each is the same colour, faint.
+const statusColors = (colors) => ({
+  Approved: colors.successText,
+  Pending: colors.warningText,
+  Rejected: colors.dangerText,
+});
 
 export default function OvertimeHistoryCard({
   records = [],
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const STATUS_COLORS = statusColors(colors);
   const renderItem = ({ item }) => {
     const color =
-      STATUS_COLORS[item.status] || "#475467";
+      STATUS_COLORS[item.status] || colors.textSecondary;
 
     return (
       <View style={styles.card}>
@@ -65,7 +71,7 @@ export default function OvertimeHistoryCard({
             <Ionicons
               name="time-outline"
               size={18}
-              color="#2563EB"
+              color={colors.primaryText}
             />
 
             <Text style={styles.label}>
@@ -83,7 +89,7 @@ export default function OvertimeHistoryCard({
             <Ionicons
               name="calendar-outline"
               size={18}
-              color="#2563EB"
+              color={colors.primaryText}
             />
 
             <Text style={styles.label}>
@@ -102,7 +108,7 @@ export default function OvertimeHistoryCard({
               <Ionicons
                 name="chatbox-ellipses-outline"
                 size={18}
-                color="#2563EB"
+                color={colors.primaryText}
               />
 
               <Text style={styles.label}>
@@ -117,7 +123,7 @@ export default function OvertimeHistoryCard({
         ) : null}
 
         {item.status === "Rejected" && item.notes ? (
-          <Text style={{ color: "#DC2626", fontSize: 12.5, fontWeight: "600" }}>{item.notes}</Text>
+          <Text style={{ color: colors.dangerText, fontSize: 12.5, fontWeight: "600" }}>{item.notes}</Text>
         ) : null}
       </View>
     );
@@ -144,14 +150,14 @@ export default function OvertimeHistoryCard({
           <View style={{ height: 16 }} />
         )}
         ListEmptyComponent={() => (
-          <View style={{ backgroundColor: "#FFFFFF", borderRadius: 18, padding: 22, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "#E4E7EC" }}>
-            <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: "#EEF1F5", justifyContent: "center", alignItems: "center", marginBottom: 8 }}>
-              <Ionicons name="time-outline" size={24} color="#2563EB" />
+          <View style={{ backgroundColor: colors.card, borderRadius: 18, padding: 22, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: colors.border }}>
+            <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: colors.surfaceAlt, justifyContent: "center", alignItems: "center", marginBottom: 8 }}>
+              <Ionicons name="time-outline" size={24} color={colors.primaryText} />
             </View>
-            <Text style={{ fontSize: 15, fontWeight: "700", color: "#101828" }}>
+            <Text style={{ fontSize: 15, fontWeight: "700", color: colors.text }}>
               No Overtime Records Found
             </Text>
-            <Text style={{ fontSize: 13, fontWeight: "500", color: "#475467", marginTop: 4, textAlign: "center" }}>
+            <Text style={{ fontSize: 13, fontWeight: "500", color: colors.textSecondary, marginTop: 4, textAlign: "center" }}>
               Requests you send and overtime found at check-out are listed here.
             </Text>
           </View>
@@ -161,7 +167,7 @@ export default function OvertimeHistoryCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     marginBottom: 24,
   },
@@ -169,19 +175,19 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 16,
     fontWeight: "800",
-    color: "#101828",
+    color: colors.text,
   },
 
   subtitle: {
     marginTop: 2,
     marginBottom: 12,
-    color: "#475467",
+    color: colors.textSecondary,
     fontSize: 13,
     fontWeight: "600",
   },
 
   card: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 22,
 
@@ -189,7 +195,7 @@ const styles = StyleSheet.create({
 
     borderWidth: 1,
 
-    borderColor: "#E9EEF5",
+    borderColor: colors.border,
 
     shadowColor: "#000",
 
@@ -218,13 +224,13 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#101828",
+    color: colors.text,
   },
 
   day: {
     marginTop: 4,
 
-    color: "#475467",
+    color: colors.textSecondary,
 
     fontSize: 13,
   },
@@ -246,7 +252,7 @@ const styles = StyleSheet.create({
   divider: {
     height: 1,
 
-    backgroundColor: "#EEF1F5",
+    backgroundColor: colors.divider,
 
     marginVertical: 18,
   },
@@ -270,7 +276,7 @@ const styles = StyleSheet.create({
   label: {
     marginLeft: 10,
 
-    color: "#475467",
+    color: colors.textSecondary,
 
     fontSize: 14,
 
@@ -282,6 +288,6 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#101828",
+    color: colors.text,
   },
 });

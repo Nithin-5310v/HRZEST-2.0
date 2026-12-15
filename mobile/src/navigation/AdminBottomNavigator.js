@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { materialTabOptions, MaterialTabIcon, TabRoots } from "./materialTabs";
 import { showsMeTab } from "./roleRouting";
 import { useAuth } from "../store/AuthContext";
+import { useTheme } from "../store/ThemeContext";
 import { fetchAdminMe } from "../api/client";
 
 import AdminDashboard from "../screens/admin/AdminDashboard";
@@ -83,6 +84,7 @@ function useOwnProfileLink() {
 
 export default function AdminBottomNavigator() {
   const insets = useSafeAreaInsets();
+  const { colors } = useTheme();
   const bottomInset = Math.max(insets.bottom, 16);
   const { user } = useAuth();
   useOwnProfileLink();
@@ -92,7 +94,7 @@ export default function AdminBottomNavigator() {
       <Tab.Navigator
         backBehavior="history"
         screenOptions={({ route }) => ({
-          ...materialTabOptions(bottomInset),
+          ...materialTabOptions(bottomInset, colors),
           tabBarIcon: ({ focused, color }) => (
             <MaterialTabIcon name={TAB_ICONS[route.name] || "ellipse"} focused={focused} color={color} />
           ),

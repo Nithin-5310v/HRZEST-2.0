@@ -1,50 +1,69 @@
-const SALARY_THEME = {
-  colors: {
-    background: "#F4F6F9",
+import { THEMES } from "../store/ThemeContext";
 
-    surface: "#FFFFFF",
+// Sizes, type and the card shadow for the salary screens. Colours come from
+// the theme's tokens (store/ThemeContext.js): components read
+// useTheme().colors directly; salaryTheme(colors) keeps this file's names for
+// code that still uses them:
+//   const theme = useMemo(() => salaryTheme(colors), [colors]);
+// primary / success / warning / danger are FILLS behind white text; the
+// *Text colours are for text and icons on a surface or a *Light tint.
+export function salaryColors(colors) {
+  return {
+    background: colors.background,
 
-    border: "#E4E7EC",
+    surface: colors.card,
 
-    divider: "#EEF1F5",
+    border: colors.border,
 
-    primary: "#1D4ED8",
+    divider: colors.divider,
 
-    primaryLight: "#EEF4FF",
+    primary: colors.primary,
 
-    success: "#16A34A",
+    primaryText: colors.primaryText,
 
-    successLight: "#DCFCE7",
+    primaryLight: colors.primaryLight,
 
-    warning: "#F59E0B",
+    success: colors.success,
 
-    warningLight: "#FEF3C7",
+    successText: colors.successText,
 
-    danger: "#DC2626",
+    successLight: colors.greenBg,
 
-    dangerLight: "#FEE2E2",
+    warning: colors.warning,
 
-    purple: "#7C3AED",
+    warningText: colors.warningText,
 
-    purpleLight: "#EDE9FE",
+    warningLight: colors.yellowBg,
 
-    textPrimary: "#101828",
+    danger: colors.danger,
 
-    textSecondary: "#475467",
+    dangerText: colors.dangerText,
 
-    textMuted: "#475467",
+    dangerLight: colors.redBg,
 
-    textLight: "#667085",
+    purple: colors.purple,
 
-    white: "#FFFFFF",
+    purpleLight: colors.purpleBg,
 
-    black: "#000000",
+    textPrimary: colors.text,
 
-    chipBackground: "#EEF1F5",
+    textSecondary: colors.textSecondary,
 
-    iconBackground: "#F4F6F9",
-  },
+    textMuted: colors.textSecondary,
 
+    textLight: colors.textLight,
+
+    white: colors.onPrimary,
+
+    black: colors.black,
+
+    chipBackground: colors.surfaceAlt,
+
+    iconBackground: colors.surfaceAlt,
+  };
+}
+
+const LAYOUT = {
   typography: {
     screenTitle: {
       fontSize: 28,
@@ -162,5 +181,19 @@ const SALARY_THEME = {
     padding: 18,
   },
 };
+
+export function salaryTheme(colors) {
+  return {
+    ...LAYOUT,
+
+    colors: salaryColors(colors),
+
+    shadow: { ...LAYOUT.shadow, shadowColor: colors.shadow },
+  };
+}
+
+// The light theme's values, for code that still imports the object (its
+// colours do not follow dark mode: call salaryTheme(colors) instead).
+const SALARY_THEME = salaryTheme(THEMES.light);
 
 export default SALARY_THEME;

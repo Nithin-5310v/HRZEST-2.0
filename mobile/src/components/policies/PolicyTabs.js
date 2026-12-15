@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   ScrollView,
   TouchableOpacity,
@@ -7,6 +7,7 @@ import {
 } from "react-native";
 
 import { Ionicons } from "@expo/vector-icons";
+import { useTheme } from "../../store/ThemeContext";
 
 const TAB_ICONS = {
   Terms: "document-text-outline",
@@ -22,6 +23,8 @@ export default function PolicyTabs({
   selectedTab,
   onSelectTab,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <ScrollView
       horizontal
@@ -44,7 +47,7 @@ export default function PolicyTabs({
             <Ionicons
               name={TAB_ICONS[tab] || "document-outline"}
               size={18}
-              color={active ? "#FFFFFF" : "#2563EB"}
+              color={active ? colors.onPrimary : colors.primaryText}
             />
 
             <Text
@@ -62,7 +65,7 @@ export default function PolicyTabs({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     paddingBottom: 18,
     paddingRight: 20,
@@ -73,11 +76,11 @@ const styles = StyleSheet.create({
 
     alignItems: "center",
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderWidth: 1,
 
-    borderColor: "#DCE6F2",
+    borderColor: colors.border,
 
     paddingHorizontal: 18,
 
@@ -87,7 +90,7 @@ const styles = StyleSheet.create({
 
     marginRight: 12,
 
-    shadowColor: "#000",
+    shadowColor: colors.shadow,
 
     shadowOpacity: 0.04,
 
@@ -102,9 +105,9 @@ const styles = StyleSheet.create({
   },
 
   activeTab: {
-    backgroundColor: "#2563EB",
+    backgroundColor: colors.primary,
 
-    borderColor: "#2563EB",
+    borderColor: colors.primary,
   },
 
   text: {
@@ -114,10 +117,10 @@ const styles = StyleSheet.create({
 
     fontWeight: "700",
 
-    color: "#2563EB",
+    color: colors.primaryText,
   },
 
   activeText: {
-    color: "#FFFFFF",
+    color: colors.onPrimary,
   },
 });

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -6,46 +6,49 @@ import {
 } from "react-native";
 
 import { Ionicons } from "@expo/vector-icons";
+import { useTheme } from "../../store/ThemeContext";
 
 export default function PolicyBullet({
   text,
   type = "normal",
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const getTheme = () => {
     switch (type) {
       case "success":
         return {
           icon: "checkmark-circle",
-          color: "#16A34A",
-          background: "#ECFDF5",
+          color: colors.successText,
+          background: colors.greenBg,
         };
 
       case "warning":
         return {
           icon: "warning",
-          color: "#EA580C",
-          background: "#FFF7ED",
+          color: colors.analytics,
+          background: colors.yellowBg,
         };
 
       case "danger":
         return {
           icon: "close-circle",
-          color: "#DC2626",
-          background: "#FEF2F2",
+          color: colors.dangerText,
+          background: colors.redBg,
         };
 
       case "info":
         return {
           icon: "information-circle",
-          color: "#2563EB",
-          background: "#EEF4FF",
+          color: colors.primaryText,
+          background: colors.primaryLight,
         };
 
       default:
         return {
           icon: "ellipse",
-          color: "#2563EB",
-          background: "#EEF4FF",
+          color: colors.primaryText,
+          background: colors.primaryLight,
         };
     }
   };
@@ -76,7 +79,7 @@ export default function PolicyBullet({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     flexDirection: "row",
 
@@ -106,7 +109,7 @@ const styles = StyleSheet.create({
 
     lineHeight: 24,
 
-    color: "#475467",
+    color: colors.textSecondary,
 
     fontWeight: "500",
   },

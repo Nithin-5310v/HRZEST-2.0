@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -8,10 +8,14 @@ import {
 
 import { Ionicons } from "@expo/vector-icons";
 
+import { useTheme } from "../../store/ThemeContext";
+
 export default function DescriptionInput({
   value,
   onChangeText,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.container}>
       <Text style={styles.label}>
@@ -23,7 +27,7 @@ export default function DescriptionInput({
           <Ionicons
             name="create-outline"
             size={22}
-            color="#475467"
+            color={colors.textSecondary}
           />
         </View>
 
@@ -31,7 +35,7 @@ export default function DescriptionInput({
           value={value}
           onChangeText={onChangeText}
           placeholder="Describe your issue in detail..."
-          placeholderTextColor="#667085"
+          placeholderTextColor={colors.placeholder}
           multiline
           textAlignVertical="top"
           numberOfLines={7}
@@ -53,7 +57,7 @@ export default function DescriptionInput({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     marginBottom: 24,
   },
@@ -61,17 +65,17 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 16,
     fontWeight: "800",
-    color: "#101828",
+    color: colors.text,
     marginBottom: 12,
   },
 
   inputContainer: {
     flexDirection: "row",
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.inputBg,
 
     borderWidth: 1,
-    borderColor: "#E4E7EC",
+    borderColor: colors.borderStrong,
 
     borderRadius: 20,
 
@@ -100,7 +104,7 @@ const styles = StyleSheet.create({
 
     fontSize: 15,
 
-    color: "#101828",
+    color: colors.text,
 
     fontWeight: "500",
 
@@ -124,7 +128,7 @@ const styles = StyleSheet.create({
 
     fontSize: 12,
 
-    color: "#667085",
+    color: colors.textLight,
 
     fontWeight: "500",
   },
@@ -134,6 +138,6 @@ const styles = StyleSheet.create({
 
     fontWeight: "700",
 
-    color: "#475467",
+    color: colors.textSecondary,
   },
 });

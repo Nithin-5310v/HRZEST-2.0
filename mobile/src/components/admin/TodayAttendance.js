@@ -34,18 +34,19 @@ export const sortForToday = (list) => [...list].sort((a, b) => {
     || (a.name || "").localeCompare(b.name || "");
 });
 
-const TONES = {
-  good: { bg: "#DCFCE7", text: "#15803D" },
-  warn: { bg: "#FEF3C7", text: "#B45309" },
-  done: { bg: "#E0E7FF", text: "#3730A3" },
-  bad: { bg: "#FEE2E2", text: "#B91C1C" },
-  neutral: { bg: "#F2F4F7", text: "#475467" },
-  none: { bg: "#F2F4F7", text: "#98A2B3" },
-};
+const tones = (colors) => ({
+  good: { bg: colors.greenBg, text: colors.successText },
+  warn: { bg: colors.yellowBg, text: colors.warningText },
+  done: { bg: colors.primaryLight, text: colors.primaryText },
+  bad: { bg: colors.redBg, text: colors.dangerText },
+  neutral: { bg: colors.surfaceAlt, text: colors.textSecondary },
+  none: { bg: colors.surfaceAlt, text: colors.textLight },
+});
 
 export default function TodayAttendance({ navigation, search = "" }) {
   const { colors } = useTheme();
   const styles = React.useMemo(() => makeStyles(colors), [colors]);
+  const TONES = React.useMemo(() => tones(colors), [colors]);
   const [rows, setRows] = useState(null);
   const today = localISODate();
 
@@ -78,14 +79,14 @@ export default function TodayAttendance({ navigation, search = "" }) {
           <Text style={styles.sub}>{lastUpdated ? formatUpdated(lastUpdated) : "Loading…"}</Text>
         </View>
         <View style={styles.counts}>
-          <Text style={[styles.count, { color: "#15803D" }]}>{inCount} in</Text>
-          <Text style={[styles.count, { color: "#3730A3" }]}>{outCount} out</Text>
-          <Text style={[styles.count, { color: "#98A2B3" }]}>{notYet} not yet</Text>
+          <Text style={[styles.count, { color: colors.successText }]}>{inCount} in</Text>
+          <Text style={[styles.count, { color: colors.primaryText }]}>{outCount} out</Text>
+          <Text style={[styles.count, { color: colors.textLight }]}>{notYet} not yet</Text>
         </View>
       </View>
 
       {rows === null ? (
-        <ActivityIndicator color={colors.primary} style={{ marginVertical: 16 }} />
+        <ActivityIndicator color={colors.primaryText} style={{ marginVertical: 16 }} />
       ) : list.length === 0 ? (
         <Text style={styles.empty}>No employees found.</Text>
       ) : (
@@ -110,7 +111,7 @@ export default function TodayAttendance({ navigation, search = "" }) {
                 accessibilityLabel={`Edit today's attendance for ${emp.name}`}
                 testID={`todayEdit-${emp.employee_id}`}
               >
-                <Ionicons name="create-outline" size={18} color={colors.primary} />
+                <Ionicons name="create-outline" size={18} color={colors.primaryText} />
               </TouchableOpacity>
             </View>
           );

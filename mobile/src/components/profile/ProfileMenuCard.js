@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -6,16 +6,19 @@ import {
   StyleSheet,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { useTheme } from "../../store/ThemeContext";
 
 export default function ProfileMenuCard({
   icon = "person-outline",
-  iconColor = "#2563EB",
-  iconBackground = "#EEF4FF",
+  iconColor,
+  iconBackground,
   title = "Personal Information",
   subtitle = "Manage your personal details",
   badge = "",
   onPress,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <TouchableOpacity accessibilityRole="button"
       activeOpacity={0.85}
@@ -29,14 +32,14 @@ export default function ProfileMenuCard({
           style={[
             styles.iconContainer,
             {
-              backgroundColor: iconBackground,
+              backgroundColor: iconBackground || colors.primaryLight,
             },
           ]}
         >
           <Ionicons
             name={icon}
             size={22}
-            color={iconColor}
+            color={iconColor || colors.primaryText}
           />
         </View>
 
@@ -65,16 +68,16 @@ export default function ProfileMenuCard({
         <Ionicons
           name="chevron-forward"
           size={20}
-          color="#667085"
+          color={colors.textLight}
         />
       </View>
     </TouchableOpacity>
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   card: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 18,
 
@@ -84,7 +87,7 @@ const styles = StyleSheet.create({
     marginBottom: 14,
 
     borderWidth: 1,
-    borderColor: "#E6E9EF",
+    borderColor: colors.border,
 
     flexDirection: "row",
 
@@ -92,7 +95,7 @@ const styles = StyleSheet.create({
 
     justifyContent: "space-between",
 
-    shadowColor: "#101828",
+    shadowColor: colors.shadow,
     shadowOpacity: 0.04,
     shadowRadius: 10,
     shadowOffset: {
@@ -127,13 +130,13 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 16,
     fontWeight: "700",
-    color: "#101828",
+    color: colors.text,
   },
 
   subtitle: {
     marginTop: 4,
     fontSize: 13,
-    color: "#475467",
+    color: colors.textSecondary,
     lineHeight: 18,
   },
 
@@ -143,7 +146,7 @@ const styles = StyleSheet.create({
   },
 
   badge: {
-    backgroundColor: "#ECFDF5",
+    backgroundColor: colors.greenBg,
 
     paddingHorizontal: 10,
     paddingVertical: 5,
@@ -154,7 +157,7 @@ const styles = StyleSheet.create({
   },
 
   badgeText: {
-    color: "#16A34A",
+    color: colors.successText,
     fontSize: 11,
     fontWeight: "700",
   },

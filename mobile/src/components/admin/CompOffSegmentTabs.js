@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 
 import {
   View,
@@ -9,7 +9,7 @@ import {
 
 import { Ionicons } from "@expo/vector-icons";
 
-import COMPOFF_THEME from "../../constants/compOffTheme";
+import { useTheme } from "../../store/ThemeContext";
 
 const TABS = [
   {
@@ -33,6 +33,8 @@ export default function CompOffSegmentTabs({
   selectedTab,
   onChangeTab,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.container}>
       {TABS.map((tab) => {
@@ -53,8 +55,8 @@ export default function CompOffSegmentTabs({
               size={18}
               color={
                 active
-                  ? "#FFFFFF"
-                  : COMPOFF_THEME.colors.textMuted
+                  ? colors.onPrimary
+                  : colors.textSecondary
               }
             />
 
@@ -73,12 +75,12 @@ export default function CompOffSegmentTabs({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
 
   container: {
     flexDirection: "row",
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 18,
 
@@ -88,9 +90,7 @@ const styles = StyleSheet.create({
 
     borderWidth: 1,
 
-    borderColor: COMPOFF_THEME.colors.border,
-
-    ...COMPOFF_THEME.shadow,
+    borderColor: colors.border,
   },
 
   tab: {
@@ -109,7 +109,7 @@ const styles = StyleSheet.create({
 
   activeTab: {
     backgroundColor:
-      COMPOFF_THEME.colors.primary,
+      colors.primary,
   },
 
   title: {
@@ -120,11 +120,11 @@ const styles = StyleSheet.create({
     fontWeight: "700",
 
     color:
-      COMPOFF_THEME.colors.textMuted,
+      colors.textSecondary,
   },
 
   activeTitle: {
-    color: "#FFFFFF",
+    color: colors.onPrimary,
   },
 
 });

@@ -87,10 +87,10 @@ export default function IdCardScreen({ navigation, route }) {
 
       <ScrollView contentContainerStyle={styles.content}>
         {loading ? (
-          <ActivityIndicator size="large" color={colors.primary} style={{ marginTop: 60 }} />
+          <ActivityIndicator size="large" color={colors.primaryText} style={{ marginTop: 60 }} />
         ) : error ? (
           <View style={styles.errorBox}>
-            <Ionicons name="alert-circle-outline" size={40} color={colors.danger} />
+            <Ionicons name="alert-circle-outline" size={40} color={colors.dangerText} />
             <Text style={styles.errorText}>{error}</Text>
             <TouchableOpacity accessibilityRole="button" style={styles.retryButton} onPress={load}>
               <Text style={styles.retryButtonText}>Try Again</Text>
@@ -105,10 +105,10 @@ export default function IdCardScreen({ navigation, route }) {
             />
             <TouchableOpacity accessibilityRole="button" style={styles.saveButton} onPress={handleSave} disabled={saving}>
               {saving ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
+                <ActivityIndicator size="small" color={colors.onPrimary} />
               ) : (
                 <>
-                  <Ionicons name="share-outline" size={18} color="#FFFFFF" />
+                  <Ionicons name="share-outline" size={18} color={colors.onPrimary} />
                   <Text style={styles.saveButtonText}>Save / Share</Text>
                 </>
               )}
@@ -136,7 +136,7 @@ const makeStyles = (colors) =>
       paddingVertical: 14,
       paddingHorizontal: 28,
     },
-    saveButtonText: { color: "#FFFFFF", fontWeight: "700", fontSize: 14 },
+    saveButtonText: { color: colors.onPrimary, fontWeight: "700", fontSize: 14 },
     errorBox: { alignItems: "center", marginTop: 60, paddingHorizontal: 24 },
     errorText: {
       marginTop: 12,
@@ -152,5 +152,5 @@ const makeStyles = (colors) =>
       paddingVertical: 10,
       paddingHorizontal: 24,
     },
-    retryButtonText: { color: "#FFFFFF", fontWeight: "700", fontSize: 13 },
+    retryButtonText: { color: colors.onPrimary, fontWeight: "700", fontSize: 13 },
   });

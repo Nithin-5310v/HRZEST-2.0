@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 
 import {
   Modal,
@@ -11,7 +11,7 @@ import {
 
 import { Ionicons } from "@expo/vector-icons";
 
-import COMPOFF_THEME from "../../constants/compOffTheme";
+import { useTheme } from "../../store/ThemeContext";
 import CompOffStatusChip from "./CompOffStatusChip";
 
 export default function CompOffBottomSheet({
@@ -22,6 +22,8 @@ export default function CompOffBottomSheet({
   onReject,
   actionLoading,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   if (!record) return null;
   const isPending = record.status === "Pending";
 
@@ -61,7 +63,7 @@ export default function CompOffBottomSheet({
               <Ionicons
                 name="close"
                 size={24}
-                color={COMPOFF_THEME.colors.textPrimary}
+                color={colors.text}
               />
 
             </TouchableOpacity>
@@ -81,7 +83,7 @@ export default function CompOffBottomSheet({
                 <Ionicons
                   name="person"
                   size={28}
-                  color={COMPOFF_THEME.colors.primary}
+                  color={colors.primaryText}
                 />
 
               </View>
@@ -188,7 +190,7 @@ export default function CompOffBottomSheet({
                   <Ionicons
                     name="checkmark-circle-outline"
                     size={18}
-                    color="#FFFFFF"
+                    color={colors.onPrimary}
                   />
                   <Text style={styles.primaryText}>
                     Approve
@@ -212,6 +214,8 @@ function InfoRow({
   label,
   value,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.row}>
 
@@ -220,7 +224,7 @@ function InfoRow({
         <Ionicons
           name={icon}
           size={20}
-          color={COMPOFF_THEME.colors.primary}
+          color={colors.primaryText}
         />
 
         <Text style={styles.label}>
@@ -237,16 +241,16 @@ function InfoRow({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
 
   overlay: {
     flex: 1,
     justifyContent: "flex-end",
-    backgroundColor: "rgba(15,23,42,0.35)",
+    backgroundColor: colors.overlay,
   },
 
   sheet: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.surface,
 
     borderTopLeftRadius: 30,
     borderTopRightRadius: 30,
@@ -260,7 +264,7 @@ const styles = StyleSheet.create({
     width: 60,
     height: 5,
     borderRadius: 10,
-    backgroundColor: "#D0D5DD",
+    backgroundColor: colors.borderStrong,
     alignSelf: "center",
     marginBottom: 18,
   },
@@ -275,19 +279,19 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 22,
     fontWeight: "800",
-    color: COMPOFF_THEME.colors.textPrimary,
+    color: colors.text,
   },
 
   subtitle: {
     marginTop: 4,
-    color: COMPOFF_THEME.colors.textMuted,
+    color: colors.textSecondary,
     fontSize: 13,
   },
 
   employeeCard: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#F4F6F9",
+    backgroundColor: colors.surfaceAlt,
     borderRadius: 20,
     padding: 18,
     marginBottom: 20,
@@ -297,7 +301,7 @@ const styles = StyleSheet.create({
     width: 58,
     height: 58,
     borderRadius: 18,
-    backgroundColor: COMPOFF_THEME.colors.primaryLight,
+    backgroundColor: colors.primaryLight,
     justifyContent: "center",
     alignItems: "center",
     marginRight: 14,
@@ -306,20 +310,20 @@ const styles = StyleSheet.create({
   employeeName: {
     fontSize: 18,
     fontWeight: "800",
-    color: COMPOFF_THEME.colors.textPrimary,
+    color: colors.text,
   },
 
   department: {
     marginTop: 4,
-    color: COMPOFF_THEME.colors.textMuted,
+    color: colors.textSecondary,
     fontSize: 13,
   },
 
   infoCard: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: COMPOFF_THEME.colors.border,
+    borderColor: colors.border,
     padding: 18,
     marginBottom: 20,
   },
@@ -330,7 +334,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     paddingVertical: 14,
     borderBottomWidth: 1,
-    borderBottomColor: "#EEF1F5",
+    borderBottomColor: colors.divider,
   },
 
   left: {
@@ -342,17 +346,17 @@ const styles = StyleSheet.create({
     marginLeft: 10,
     fontSize: 14,
     fontWeight: "600",
-    color: COMPOFF_THEME.colors.textSecondary,
+    color: colors.textSecondary,
   },
 
   value: {
     fontSize: 14,
     fontWeight: "700",
-    color: COMPOFF_THEME.colors.textPrimary,
+    color: colors.text,
   },
 
   reasonCard: {
-    backgroundColor: "#F4F6F9",
+    backgroundColor: colors.surfaceAlt,
     borderRadius: 20,
     padding: 18,
     marginBottom: 24,
@@ -361,14 +365,14 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 16,
     fontWeight: "800",
-    color: COMPOFF_THEME.colors.textPrimary,
+    color: colors.text,
     marginBottom: 10,
   },
 
   reason: {
     fontSize: 14,
     lineHeight: 22,
-    color: COMPOFF_THEME.colors.textSecondary,
+    color: colors.textSecondary,
   },
 
   footer: {
@@ -382,7 +386,7 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 54,
     borderRadius: 16,
-    backgroundColor: "#EEF1F5",
+    backgroundColor: colors.divider,
     justifyContent: "center",
     alignItems: "center",
   },
@@ -391,35 +395,35 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 54,
     borderRadius: 16,
-    backgroundColor: "#EEF1F5",
+    backgroundColor: colors.divider,
     justifyContent: "center",
     alignItems: "center",
   },
 
   secondaryText: {
     fontWeight: "700",
-    color: COMPOFF_THEME.colors.textPrimary,
+    color: colors.text,
   },
 
   rejectButton: {
     flex: 1,
     height: 54,
     borderRadius: 16,
-    backgroundColor: "#FEE2E2",
+    backgroundColor: colors.redBg,
     justifyContent: "center",
     alignItems: "center",
   },
 
   rejectText: {
     fontWeight: "700",
-    color: "#DC2626",
+    color: colors.dangerText,
   },
 
   primaryButton: {
     flex: 1.4,
     height: 54,
     borderRadius: 16,
-    backgroundColor: COMPOFF_THEME.colors.primary,
+    backgroundColor: colors.primary,
     flexDirection: "row",
     justifyContent: "center",
     alignItems: "center",
@@ -427,7 +431,7 @@ const styles = StyleSheet.create({
 
   primaryText: {
     marginLeft: 8,
-    color: "#FFFFFF",
+    color: colors.onPrimary,
     fontWeight: "800",
     fontSize: 15,
   },

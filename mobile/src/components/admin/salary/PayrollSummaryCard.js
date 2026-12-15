@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 
 import {
   View,
@@ -10,6 +10,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 
 import SALARY_THEME from "../../../constants/salaryTheme";
+import { useTheme } from "../../../store/ThemeContext";
 
 export default function PayrollSummaryCard({
   month,
@@ -21,6 +22,8 @@ export default function PayrollSummaryCard({
   payrollStatus,
   onGeneratePayroll,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.card}>
 
@@ -57,11 +60,11 @@ export default function PayrollSummaryCard({
               payrollStatus === "Completed"
                 ? {
                     backgroundColor:
-                      SALARY_THEME.colors.success,
+                      colors.successText,
                   }
                 : {
                     backgroundColor:
-                      SALARY_THEME.colors.warning,
+                      colors.warningText,
                   },
             ]}
           />
@@ -73,11 +76,11 @@ export default function PayrollSummaryCard({
               payrollStatus === "Completed"
                 ? {
                     color:
-                      SALARY_THEME.colors.success,
+                      colors.successText,
                   }
                 : {
                     color:
-                      SALARY_THEME.colors.warning,
+                      colors.warningText,
                   },
             ]}
           >
@@ -118,7 +121,7 @@ export default function PayrollSummaryCard({
             name="people-outline"
             size={20}
             color={
-              SALARY_THEME.colors.primary
+              colors.primaryText
             }
           />
 
@@ -140,7 +143,7 @@ export default function PayrollSummaryCard({
             name="wallet-outline"
             size={20}
             color={
-              SALARY_THEME.colors.success
+              colors.successText
             }
           />
 
@@ -162,7 +165,7 @@ export default function PayrollSummaryCard({
             name="remove-circle-outline"
             size={20}
             color={
-              SALARY_THEME.colors.danger
+              colors.dangerText
             }
           />
 
@@ -190,7 +193,7 @@ export default function PayrollSummaryCard({
         <Ionicons
           name="flash-outline"
           size={20}
-          color="#FFFFFF"
+          color={colors.onPrimary}
         />
 
         <Text style={styles.buttonText}>
@@ -203,10 +206,10 @@ export default function PayrollSummaryCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   card: {
     backgroundColor:
-      SALARY_THEME.colors.surface,
+      colors.card,
 
     borderRadius:
       SALARY_THEME.radius.lg,
@@ -216,7 +219,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
 
     borderColor:
-      SALARY_THEME.colors.border,
+      colors.border,
 
     marginBottom: 20,
 
@@ -237,7 +240,7 @@ const styles = StyleSheet.create({
     fontWeight: "700",
 
     color:
-      SALARY_THEME.colors.textPrimary,
+      colors.text,
   },
 
   subTitle: {
@@ -246,7 +249,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
 
     color:
-      SALARY_THEME.colors.textMuted,
+      colors.textSecondary,
   },
 
   statusChip: {
@@ -263,12 +266,12 @@ const styles = StyleSheet.create({
 
   draftChip: {
     backgroundColor:
-      SALARY_THEME.colors.warningLight,
+      colors.yellowBg,
   },
 
   completedChip: {
     backgroundColor:
-      SALARY_THEME.colors.successLight,
+      colors.greenBg,
   },
 
   statusDot: {
@@ -293,7 +296,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
 
     color:
-      SALARY_THEME.colors.textMuted,
+      colors.textSecondary,
   },
 
   netSalary: {
@@ -304,7 +307,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
 
     color:
-      SALARY_THEME.colors.textPrimary,
+      colors.text,
   },
 
   progressBackground: {
@@ -313,7 +316,7 @@ const styles = StyleSheet.create({
     height: 8,
 
     backgroundColor:
-      SALARY_THEME.colors.divider,
+      colors.divider,
 
     borderRadius: 10,
 
@@ -326,7 +329,7 @@ const styles = StyleSheet.create({
     height: "100%",
 
     backgroundColor:
-      SALARY_THEME.colors.primary,
+      colors.primary,
 
     borderRadius: 10,
   },
@@ -353,7 +356,7 @@ const styles = StyleSheet.create({
     height: 58,
 
     backgroundColor:
-      SALARY_THEME.colors.divider,
+      colors.divider,
   },
 
   statValue: {
@@ -364,7 +367,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
 
     color:
-      SALARY_THEME.colors.textPrimary,
+      colors.text,
   },
 
   statLabel: {
@@ -373,7 +376,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
 
     color:
-      SALARY_THEME.colors.textMuted,
+      colors.textSecondary,
   },
 
   button: {
@@ -385,7 +388,7 @@ const styles = StyleSheet.create({
       SALARY_THEME.radius.md,
 
     backgroundColor:
-      SALARY_THEME.colors.primary,
+      colors.primary,
 
     flexDirection: "row",
 
@@ -401,6 +404,6 @@ const styles = StyleSheet.create({
 
     fontWeight: "700",
 
-    color: "#FFFFFF",
+    color: colors.onPrimary,
   },
 });

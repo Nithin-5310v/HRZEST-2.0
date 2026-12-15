@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 
 import {
   View,
@@ -8,11 +8,13 @@ import {
 
 import { Ionicons } from "@expo/vector-icons";
 
-import COMPOFF_THEME from "../../constants/compOffTheme";
+import { useTheme } from "../../store/ThemeContext";
 
 export default function CompOffInfoCard({
   policies = [],
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.card}>
 
@@ -27,7 +29,7 @@ export default function CompOffInfoCard({
             <Ionicons
               name="information-circle"
               size={22}
-              color={COMPOFF_THEME.colors.primary}
+              color={colors.primaryText}
             />
 
           </View>
@@ -91,7 +93,7 @@ export default function CompOffInfoCard({
         <Ionicons
           name="shield-checkmark"
           size={20}
-          color={COMPOFF_THEME.colors.success}
+          color={colors.successText}
         />
 
         <Text style={styles.note}>
@@ -107,11 +109,11 @@ export default function CompOffInfoCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
 
   card: {
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 24,
 
@@ -122,9 +124,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
 
     borderColor:
-      COMPOFF_THEME.colors.border,
-
-    ...COMPOFF_THEME.shadow,
+      colors.border,
   },
 
   header: {
@@ -148,7 +148,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
 
     backgroundColor:
-      COMPOFF_THEME.colors.primaryLight,
+      colors.primaryLight,
 
     justifyContent: "center",
 
@@ -164,7 +164,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
 
     color:
-      COMPOFF_THEME.colors.textPrimary,
+      colors.text,
   },
 
   subtitle: {
@@ -174,12 +174,12 @@ const styles = StyleSheet.create({
     fontSize: 13,
 
     color:
-      COMPOFF_THEME.colors.textMuted,
+      colors.textSecondary,
   },
 
   policyContainer: {
 
-    backgroundColor: "#F4F6F9",
+    backgroundColor: colors.surfaceAlt,
 
     borderRadius: 18,
 
@@ -199,7 +199,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
 
     borderBottomColor:
-      COMPOFF_THEME.colors.divider,
+      colors.divider,
   },
 
   leftSection: {
@@ -220,7 +220,7 @@ const styles = StyleSheet.create({
     borderRadius: 5,
 
     backgroundColor:
-      COMPOFF_THEME.colors.primary,
+      colors.primary,
 
     marginRight: 12,
   },
@@ -232,7 +232,7 @@ const styles = StyleSheet.create({
     fontWeight: "700",
 
     color:
-      COMPOFF_THEME.colors.textPrimary,
+      colors.text,
   },
 
   policyValue: {
@@ -242,7 +242,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
 
     color:
-      COMPOFF_THEME.colors.primary,
+      colors.primaryText,
   },
 
   noteCard: {
@@ -254,7 +254,7 @@ const styles = StyleSheet.create({
     alignItems: "flex-start",
 
     backgroundColor:
-      COMPOFF_THEME.colors.successLight,
+      colors.greenBg,
 
     borderRadius: 18,
 
@@ -272,7 +272,7 @@ const styles = StyleSheet.create({
     lineHeight: 22,
 
     color:
-      COMPOFF_THEME.colors.textSecondary,
+      colors.textSecondary,
   },
 
 });

@@ -3,6 +3,7 @@ import { createDrawerNavigator } from "@react-navigation/drawer";
 import AdminBottomNavigator from "./AdminBottomNavigator";
 import AdminDrawerContent from "../screens/admin/AdminDrawerContent";
 import useOfflineSync from "../utils/useOfflineSync";
+import { useTheme } from "../store/ThemeContext";
 
 const Drawer = createDrawerNavigator();
 
@@ -10,6 +11,7 @@ export default function AdminDrawerNavigator() {
   // The admin's own check-ins (Me tab) saved offline; nothing to send for
   // an admin without an employee profile.
   useOfflineSync();
+  const { colors } = useTheme();
   return (
     <Drawer.Navigator
       initialRouteName="AdminTabs"
@@ -19,15 +21,15 @@ export default function AdminDrawerNavigator() {
         drawerType: "slide",
         drawerPosition: "left",
         swipeEnabled: true,
-        overlayColor: "rgba(15, 23, 42, 0.4)",
+        overlayColor: colors.overlay,
         drawerStyle: {
           width: 320,
-          backgroundColor: "#F4F6F9",
+          backgroundColor: colors.surface,
           borderTopRightRadius: 24,
           borderBottomRightRadius: 24,
         },
         sceneContainerStyle: {
-          backgroundColor: "#F4F6F9",
+          backgroundColor: colors.background,
         },
       }}
     >

@@ -160,7 +160,8 @@ export default function AttendanceScreen() {
               setRefreshing(true);
               loadAttendance();
             }}
-            colors={["#2563EB"]}
+            colors={[colors.primary]}
+            tintColor={colors.primaryText}
           />
         }
       >
@@ -214,7 +215,7 @@ export default function AttendanceScreen() {
 }
 
 const makeStyles = (colors) => StyleSheet.create({
-  updatedText: { fontSize: 11, color: colors.textLight || "#667085", textAlign: "right", marginTop: 4, marginBottom: 2 },
+  updatedText: { fontSize: 11, color: colors.textLight, textAlign: "right", marginTop: 4, marginBottom: 2 },
   container: {
     flex: 1,
   },
@@ -241,7 +242,7 @@ const makeStyles = (colors) => StyleSheet.create({
 
     elevation: 4,
 
-    shadowColor: "#000",
+    shadowColor: colors.shadow,
     shadowOpacity: 0.05,
     shadowRadius: 8,
     shadowOffset: {
@@ -262,7 +263,7 @@ const makeStyles = (colors) => StyleSheet.create({
 
     elevation: 4,
 
-    shadowColor: "#000",
+    shadowColor: colors.shadow,
     shadowOpacity: 0.05,
     shadowRadius: 8,
     shadowOffset: {

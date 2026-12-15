@@ -1,16 +1,19 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
   StyleSheet,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { useTheme } from "../../store/ThemeContext";
 
 export default function ProfileCompletionCard({
   percentage = 82,
   completed = 18,
   total = 22,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.card}>
       {/* Header */}
@@ -54,7 +57,7 @@ export default function ProfileCompletionCard({
             <Ionicons
               name="checkmark-circle"
               size={18}
-              color="#16A34A"
+              color={colors.successText}
             />
           </View>
 
@@ -72,16 +75,16 @@ export default function ProfileCompletionCard({
         <Ionicons
           name="chevron-forward"
           size={18}
-          color="#667085"
+          color={colors.textLight}
         />
       </View>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   card: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 22,
 
@@ -90,9 +93,9 @@ const styles = StyleSheet.create({
     marginBottom: 20,
 
     borderWidth: 1,
-    borderColor: "#E6E9EF",
+    borderColor: colors.border,
 
-    shadowColor: "#101828",
+    shadowColor: colors.shadow,
     shadowOpacity: 0.05,
     shadowRadius: 12,
     shadowOffset: {
@@ -116,7 +119,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "700",
 
-    color: "#101828",
+    color: colors.text,
   },
 
   subtitle: {
@@ -124,7 +127,7 @@ const styles = StyleSheet.create({
 
     fontSize: 13,
 
-    color: "#475467",
+    color: colors.textSecondary,
 
     lineHeight: 18,
   },
@@ -135,7 +138,7 @@ const styles = StyleSheet.create({
 
     borderRadius: 18,
 
-    backgroundColor: "#EEF4FF",
+    backgroundColor: colors.primaryLight,
 
     justifyContent: "center",
 
@@ -147,7 +150,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#2563EB",
+    color: colors.primaryText,
   },
 
   progressTrack: {
@@ -157,7 +160,7 @@ const styles = StyleSheet.create({
 
     borderRadius: 20,
 
-    backgroundColor: "#E4E7EC",
+    backgroundColor: colors.border,
 
     overflow: "hidden",
   },
@@ -165,7 +168,7 @@ const styles = StyleSheet.create({
   progressFill: {
     height: "100%",
 
-    backgroundColor: "#2563EB",
+    backgroundColor: colors.primary,
 
     borderRadius: 20,
   },
@@ -194,7 +197,7 @@ const styles = StyleSheet.create({
 
     borderRadius: 14,
 
-    backgroundColor: "#ECFDF5",
+    backgroundColor: colors.greenBg,
 
     justifyContent: "center",
 
@@ -208,7 +211,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "700",
 
-    color: "#101828",
+    color: colors.text,
   },
 
   remaining: {
@@ -216,6 +219,6 @@ const styles = StyleSheet.create({
 
     fontSize: 12,
 
-    color: "#475467",
+    color: colors.textSecondary,
   },
 });

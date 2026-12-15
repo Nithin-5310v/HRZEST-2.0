@@ -16,7 +16,6 @@ import { DrawerActions } from "@react-navigation/native";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
-import THEME from "../../constants/theme";
 import { useTheme } from "../../store/ThemeContext";
 import AdminHeader from "../../components/admin/AdminHeader";
 import ExpiryDateField from "../../components/documents/ExpiryDateField";
@@ -156,12 +155,12 @@ export default function DocumentsScreen({ navigation }) {
         <ScrollView
           showsVerticalScrollIndicator={false}
           contentContainerStyle={styles.content}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[THEME.colors.primary]} />}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colors.primary]} tintColor={colors.primaryText} />}
         >
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>{selectedEmpId ? `Documents for ${selectedEmpId}` : `All Documents (${docs.length})`}</Text>
             <TouchableOpacity accessibilityRole="button" style={styles.addBtn} onPress={openUploadModal}>
-              <Ionicons name="add" size={18} color="#FFFFFF" />
+              <Ionicons name="add" size={18} color={colors.onPrimary} />
               <Text style={styles.addBtnText}>Upload</Text>
             </TouchableOpacity>
           </View>
@@ -188,7 +187,7 @@ export default function DocumentsScreen({ navigation }) {
           </ScrollView>
 
           {loading ? (
-            <ActivityIndicator size="large" color="#2563EB" style={{ marginTop: 24 }} />
+            <ActivityIndicator size="large" color={colors.primaryText} style={{ marginTop: 24 }} />
           ) : docs.length === 0 ? (
             <View style={styles.emptyCard}>
               <Ionicons name="document-text-outline" size={44} color={colors.textLight} />
@@ -199,7 +198,7 @@ export default function DocumentsScreen({ navigation }) {
             docs.map((doc) => (
               <View key={doc.id} style={styles.docCard}>
                 <View style={styles.docIcon}>
-                  <Ionicons name="document-text" size={22} color="#2563EB" />
+                  <Ionicons name="document-text" size={22} color={colors.primaryText} />
                 </View>
                 <View style={{ flex: 1, marginLeft: 12 }}>
                   <Text style={styles.docType}>{doc.doc_type} — {doc.employee_name}</Text>
@@ -210,7 +209,7 @@ export default function DocumentsScreen({ navigation }) {
                   </Text>
                 </View>
                 <TouchableOpacity accessibilityRole="button" accessibilityLabel="Delete" onPress={() => handleDelete(doc)} disabled={deletingId === doc.id} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                  {deletingId === doc.id ? <ActivityIndicator size="small" color={colors.danger} /> : <Ionicons name="trash-outline" size={20} color={colors.danger} />}
+                  {deletingId === doc.id ? <ActivityIndicator size="small" color={colors.dangerText} /> : <Ionicons name="trash-outline" size={20} color={colors.dangerText} />}
                 </TouchableOpacity>
               </View>
             ))
@@ -220,34 +219,35 @@ export default function DocumentsScreen({ navigation }) {
         </ScrollView>
 
         <Modal visible={uploadModalVisible} transparent animationType="slide" onRequestClose={() => setUploadModalVisible(false)}>
-          <View style={{ flex: 1, backgroundColor: "rgba(15, 23, 42, 0.8)", justifyContent: "flex-end" }}>
+          <View style={{ flex: 1, backgroundColor: colors.overlay, justifyContent: "flex-end" }}>
             <View style={{ backgroundColor: colors.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 20, maxHeight: "85%" }}>
-              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 14, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: "#EEF1F5" }}>
+              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 14, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: colors.divider }}>
                 <Text style={{ fontSize: 18, fontWeight: "800", color: colors.text }}>Upload Document</Text>
                 <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close" onPress={() => setUploadModalVisible(false)}>
-                  <Ionicons name="close-circle" size={26} color="#475467" />
+                  <Ionicons name="close-circle" size={26} color={colors.textSecondary} />
                 </TouchableOpacity>
               </View>
 
               <ScrollView showsVerticalScrollIndicator={false}>
-                <Text style={{ fontSize: 11, fontWeight: "700", color: "#475467", marginBottom: 6 }}>EMPLOYEE ID *</Text>
+                <Text style={{ fontSize: 11, fontWeight: "700", color: colors.textSecondary, marginBottom: 6 }}>EMPLOYEE ID *</Text>
                 <TextInput
-                  style={{ backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: 10, marginBottom: 16 }}
+                  style={{ backgroundColor: colors.inputBg, borderWidth: 1, borderColor: colors.borderStrong, color: colors.text, borderRadius: 10, padding: 10, marginBottom: 16 }}
                   placeholder="EMP-1001"
+                  placeholderTextColor={colors.placeholder}
                   value={uploadEmpId}
                   onChangeText={setUploadEmpId}
                   autoCapitalize="characters"
                 />
 
-                <Text style={{ fontSize: 11, fontWeight: "700", color: "#475467", marginBottom: 6 }}>DOCUMENT TYPE</Text>
+                <Text style={{ fontSize: 11, fontWeight: "700", color: colors.textSecondary, marginBottom: 6 }}>DOCUMENT TYPE</Text>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
                   {DOC_TYPES.map((t) => (
                     <TouchableOpacity accessibilityRole="button"
                       key={t}
                       onPress={() => setDocType(t)}
-                      style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, backgroundColor: docType === t ? "#2563EB" : "#EEF1F5" }}
+                      style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, backgroundColor: docType === t ? colors.primary : colors.surfaceAlt }}
                     >
-                      <Text style={{ fontSize: 12, fontWeight: "700", color: docType === t ? "#FFFFFF" : "#344054" }}>{t}</Text>
+                      <Text style={{ fontSize: 12, fontWeight: "700", color: docType === t ? colors.onPrimary : colors.textSecondary }}>{t}</Text>
                     </TouchableOpacity>
                   ))}
                 </View>
@@ -256,20 +256,20 @@ export default function DocumentsScreen({ navigation }) {
 
                 <TouchableOpacity accessibilityRole="button"
                   onPress={handlePickPhoto}
-                  style={{ backgroundColor: colors.background, borderWidth: 2, borderColor: "#BFDBFE", borderStyle: "dashed", borderRadius: 14, padding: 20, alignItems: "center", marginBottom: 16 }}
+                  style={{ backgroundColor: colors.background, borderWidth: 2, borderColor: colors.borderStrong, borderStyle: "dashed", borderRadius: 14, padding: 20, alignItems: "center", marginBottom: 16 }}
                 >
-                  <Ionicons name={photoUri ? "checkmark-circle" : "image-outline"} size={32} color={photoUri ? "#16A34A" : "#1E40AF"} />
-                  <Text style={{ fontSize: 12, fontWeight: "700", color: "#344054", marginTop: 8 }}>
+                  <Ionicons name={photoUri ? "checkmark-circle" : "image-outline"} size={32} color={photoUri ? colors.successText : colors.primaryText} />
+                  <Text style={{ fontSize: 12, fontWeight: "700", color: colors.textSecondary, marginTop: 8 }}>
                     {photoUri ? "Photo Attached — Tap to Change" : "Tap to Attach a Photo"}
                   </Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity accessibilityRole="button"
-                  style={{ backgroundColor: "#2563EB", borderRadius: 14, paddingVertical: 14, alignItems: "center", marginBottom: 10 }}
+                  style={{ backgroundColor: colors.primary, borderRadius: 14, paddingVertical: 14, alignItems: "center", marginBottom: 10 }}
                   onPress={handleUpload}
                   disabled={uploading}
                 >
-                  {uploading ? <ActivityIndicator color="#FFFFFF" /> : <Text style={{ color: "#FFFFFF", fontWeight: "800", fontSize: 14 }}>Upload</Text>}
+                  {uploading ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={{ color: colors.onPrimary, fontWeight: "800", fontSize: 14 }}>Upload</Text>}
                 </TouchableOpacity>
               </ScrollView>
             </View>
@@ -285,15 +285,15 @@ const makeStyles = (colors) => StyleSheet.create({
   content: { paddingHorizontal: 20, paddingTop: 10 },
   sectionHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 14 },
   sectionTitle: { fontSize: 15, fontWeight: "800", color: colors.text },
-  addBtn: { flexDirection: "row", alignItems: "center", backgroundColor: "#2563EB", paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10 },
-  addBtnText: { color: "#FFFFFF", fontWeight: "700", fontSize: 12, marginLeft: 4 },
-  filterChip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, backgroundColor: "#EEF1F5", marginRight: 8 },
+  addBtn: { flexDirection: "row", alignItems: "center", backgroundColor: colors.primary, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10 },
+  addBtnText: { color: colors.onPrimary, fontWeight: "700", fontSize: 12, marginLeft: 4 },
+  filterChip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, backgroundColor: colors.card, marginRight: 8 },
   filterChipActive: { backgroundColor: colors.primary },
-  filterChipText: { fontSize: 12, fontWeight: "700", color: "#475467" },
-  filterChipTextActive: { color: "#FFFFFF" },
+  filterChipText: { fontSize: 12, fontWeight: "700", color: colors.textSecondary },
+  filterChipTextActive: { color: colors.onPrimary },
   emptyCard: { backgroundColor: colors.card, borderRadius: 20, padding: 32, alignItems: "center", borderWidth: 1, borderColor: colors.border },
-  emptyTitle: { fontSize: 15, fontWeight: "700", color: "#344054", marginTop: 10 },
-  emptySub: { fontSize: 12, color: "#475467", textAlign: "center", marginTop: 4 },
+  emptyTitle: { fontSize: 15, fontWeight: "700", color: colors.textSecondary, marginTop: 10 },
+  emptySub: { fontSize: 12, color: colors.textSecondary, textAlign: "center", marginTop: 4 },
   docCard: { flexDirection: "row", alignItems: "center", backgroundColor: colors.card, borderRadius: 16, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: colors.border },
   docIcon: { width: 40, height: 40, borderRadius: 12, backgroundColor: colors.primaryLight, justifyContent: "center", alignItems: "center" },
   docType: { fontSize: 13, fontWeight: "700", color: colors.text },

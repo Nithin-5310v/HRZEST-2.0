@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 
 import {
   View,
@@ -8,7 +8,7 @@ import {
 
 import { Ionicons } from "@expo/vector-icons";
 
-
+import { useTheme } from "../../store/ThemeContext";
 
 export default function CompOffStatsGrid({
   approvedRequests,
@@ -16,6 +16,8 @@ export default function CompOffStatsGrid({
   rejectedRequests,
   averageHours,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
 
   const stats = [
 
@@ -30,15 +32,15 @@ export default function CompOffStatsGrid({
 
       icon: "checkmark-circle",
 
-      color: "#10B981",
+      color: colors.successText,
 
-      background: "#ECFDF5",
+      background: colors.greenBg,
 
       badge: "Live",
 
-      badgeColor: "#DCFCE7",
+      badgeColor: colors.greenBg,
 
-      badgeText: "#15803D",
+      badgeText: colors.successText,
     },
 
     {
@@ -52,15 +54,15 @@ export default function CompOffStatsGrid({
 
       icon: "time",
 
-      color: "#F59E0B",
+      color: colors.warningText,
 
-      background: "#FEF3C7",
+      background: colors.yellowBg,
 
       badge: "Review",
 
-      badgeColor: "#FEF3C7",
+      badgeColor: colors.yellowBg,
 
-      badgeText: "#B45309",
+      badgeText: colors.warningText,
     },
 
     {
@@ -74,15 +76,15 @@ export default function CompOffStatsGrid({
 
       icon: "close-circle",
 
-      color: "#EF4444",
+      color: colors.dangerText,
 
-      background: "#FEE2E2",
+      background: colors.redBg,
 
       badge: "Closed",
 
-      badgeColor: "#FEE2E2",
+      badgeColor: colors.redBg,
 
-      badgeText: "#B91C1C",
+      badgeText: colors.dangerText,
     },
 
     {
@@ -96,15 +98,15 @@ export default function CompOffStatsGrid({
 
       icon: "analytics",
 
-      color: "#2563EB",
+      color: colors.primaryText,
 
-      background: "#DBEAFE",
+      background: colors.primaryLight,
 
       badge: "Monthly",
 
-      badgeColor: "#DBEAFE",
+      badgeColor: colors.primaryLight,
 
-      badgeText: "#1E40AF",
+      badgeText: colors.primaryText,
     },
 
   ];
@@ -239,7 +241,7 @@ export default function CompOffStatsGrid({
   );
 
 }
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
 
   container: {
     flexDirection: "row",
@@ -254,7 +256,7 @@ const styles = StyleSheet.create({
   card: {
     width: "48.8%",
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 24,
 
@@ -270,7 +272,7 @@ const styles = StyleSheet.create({
 
     borderWidth: 1,
 
-    borderColor: "#EEF1F5",
+    borderColor: colors.border,
 
     shadowColor: "#101828",
 
@@ -351,7 +353,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#101828",
+    color: colors.text,
 
     letterSpacing: -0.4,
   },
@@ -363,7 +365,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "800",
 
-    color: "#101828",
+    color: colors.text,
   },
 
   subtitle: {
@@ -373,12 +375,12 @@ const styles = StyleSheet.create({
 
     fontWeight: "600",
 
-    color: "#475467",
+    color: colors.textSecondary,
   },
     divider: {
     height: 1,
 
-    backgroundColor: "#EEF1F5",
+    backgroundColor: colors.divider,
 
     marginTop: 18,
 
@@ -408,7 +410,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "700",
 
-    color: "#475467",
+    color: colors.textSecondary,
   },
 
   dot: {

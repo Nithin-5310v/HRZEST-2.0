@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -7,12 +7,14 @@ import {
 } from "react-native";
 
 import { Ionicons } from "@expo/vector-icons";
-import THEME from "../../constants/theme";
+import { useTheme } from "../../store/ThemeContext";
 
 export default function RecentActivityList({
   activities = [],
   onViewAll = () => {},
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.container}>
       <View style={styles.header}>
@@ -31,9 +33,9 @@ export default function RecentActivityList({
       </View>
 
       {activities.length === 0 ? (
-        <View style={{ backgroundColor: "#FFFFFF", borderRadius: 16, padding: 24, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "#E4E7EC" }}>
-          <Ionicons name="time-outline" size={36} color="#667085" />
-          <Text style={{ fontSize: 14, fontWeight: "600", color: "#475467", marginTop: 8 }}>
+        <View style={{ backgroundColor: colors.card, borderRadius: 16, padding: 24, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: colors.border }}>
+          <Ionicons name="time-outline" size={36} color={colors.textLight} />
+          <Text style={{ fontSize: 14, fontWeight: "600", color: colors.textSecondary, marginTop: 8 }}>
             No Recent System Activity
           </Text>
         </View>
@@ -83,7 +85,7 @@ export default function RecentActivityList({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     marginBottom: 28,
   },
@@ -98,12 +100,12 @@ const styles = StyleSheet.create({
   heading: {
     fontSize: 22,
     fontWeight: "800",
-    color: "#101828",
+    color: colors.text,
   },
 
   viewAll: {
     fontSize: 14,
-    color: THEME.colors.primary,
+    color: colors.primaryText,
     fontWeight: "700",
   },
 
@@ -111,7 +113,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
 
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
 
     borderRadius: 20,
 
@@ -121,7 +123,7 @@ const styles = StyleSheet.create({
 
     borderWidth: 1,
 
-    borderColor: "#E6E9EF",
+    borderColor: colors.border,
 
     shadowColor: "#000",
 
@@ -160,7 +162,7 @@ const styles = StyleSheet.create({
 
     fontWeight: "700",
 
-    color: "#101828",
+    color: colors.text,
   },
 
   description: {
@@ -168,7 +170,7 @@ const styles = StyleSheet.create({
 
     fontSize: 13,
 
-    color: "#475467",
+    color: colors.textSecondary,
 
     lineHeight: 18,
   },
@@ -178,7 +180,7 @@ const styles = StyleSheet.create({
 
     fontSize: 12,
 
-    color: "#667085",
+    color: colors.textLight,
 
     fontWeight: "600",
   },

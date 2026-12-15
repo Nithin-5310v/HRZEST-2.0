@@ -1,19 +1,29 @@
-import React from "react";
+import React, { useMemo } from "react";
 import { View, Text, StyleSheet } from "react-native";
+import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
+
+import { useTheme } from "../../store/ThemeContext";
 
 export default function NotificationHeaderCard({
   total = 0,
   unread = 0,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
-    <View style={styles.card}>
+    <LinearGradient
+      colors={colors.brandGradient}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 1, y: 1 }}
+      style={styles.card}
+    >
       <View style={styles.leftContainer}>
         <View style={styles.iconContainer}>
           <Ionicons
             name="notifications"
             size={28}
-            color="#FFFFFF"
+            color={colors.onBrand}
           />
         </View>
 
@@ -51,13 +61,12 @@ export default function NotificationHeaderCard({
           </Text>
         </View>
       </View>
-    </View>
+    </LinearGradient>
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   card: {
-    backgroundColor: "#2563EB",
     borderRadius: 22,
     padding: 22,
     marginBottom: 22,
@@ -93,14 +102,14 @@ const styles = StyleSheet.create({
   },
 
   title: {
-    color: "#FFFFFF",
+    color: colors.onBrand,
     fontSize: 22,
     fontWeight: "800",
   },
 
   subtitle: {
     marginTop: 5,
-    color: "rgba(255,255,255,0.82)",
+    color: colors.onBrandMuted,
     fontSize: 14,
     lineHeight: 20,
   },
@@ -126,7 +135,7 @@ const styles = StyleSheet.create({
   },
 
   statValue: {
-    color: "#FFFFFF",
+    color: colors.onBrand,
     fontSize: 24,
     fontWeight: "800",
   },
@@ -139,7 +148,7 @@ const styles = StyleSheet.create({
 
   statLabel: {
     marginTop: 5,
-    color: "#FFFFFF",
+    color: colors.onBrand,
     fontSize: 13,
     fontWeight: "600",
   },

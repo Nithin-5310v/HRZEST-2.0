@@ -58,7 +58,7 @@ export default function EarningsScreen() {
   if (loading) {
     return (
       <SafeAreaView style={[styles.container, { justifyContent: "center", alignItems: "center" }]}>
-        <ActivityIndicator size="large" color={colors.primary} />
+        <ActivityIndicator size="large" color={colors.primaryText} />
         <Text style={{ marginTop: 12, color: colors.textSecondary, fontWeight: "600" }}>Loading salary data…</Text>
       </SafeAreaView>
     );
@@ -80,8 +80,8 @@ export default function EarningsScreen() {
         }
       >
         {error ? (
-          <View style={{ backgroundColor: colors.redBg, borderRadius: 12, padding: 16, marginBottom: 20, borderWidth: 1, borderColor: "#FECACA" }}>
-            <Text style={{ color: colors.danger, fontWeight: "600", textAlign: "center" }}>{error}</Text>
+          <View style={{ backgroundColor: colors.redBg, borderRadius: 12, padding: 16, marginBottom: 20, borderWidth: 1, borderColor: colors.redBg }}>
+            <Text style={{ color: colors.dangerText, fontWeight: "600", textAlign: "center" }}>{error}</Text>
           </View>
         ) : null}
 
@@ -98,25 +98,25 @@ export default function EarningsScreen() {
 
             <View style={styles.chipContainer}>
               {/* A live estimate (/api/employee/salary), not a payment record. */}
-              <StatChip label="Estimated from attendance" color="#B45309" background="#FEF3C7" />
-              <StatChip label="Payslip Available" color={colors.primary} background={colors.primaryLight} />
+              <StatChip label="Estimated from attendance" color={colors.warningText} background={colors.yellowBg} />
+              <StatChip label="Payslip Available" color={colors.primaryText} background={colors.primaryLight} />
             </View>
 
             <Text style={styles.sectionTitle}>Salary Summary</Text>
 
-            <SummaryCard icon="wallet-outline" title="Gross Pay" value={earnings.gross ?? 0} color={colors.primary} background={colors.primaryLight} />
-            <SummaryCard icon="trophy-outline" title="Deductions" value={earnings.deduction ?? 0} color={colors.danger} background={colors.redBg} />
-            <SummaryCard icon="cash-outline" title="Net Pay" value={earnings.net ?? 0} color="#16A34A" background="#DCFCE7" />
+            <SummaryCard icon="wallet-outline" title="Gross Pay" value={earnings.gross ?? 0} color={colors.primaryText} background={colors.primaryLight} />
+            <SummaryCard icon="trophy-outline" title="Deductions" value={earnings.deduction ?? 0} color={colors.dangerText} background={colors.redBg} />
+            <SummaryCard icon="cash-outline" title="Net Pay" value={earnings.net ?? 0} color={colors.successText} background={colors.greenBg} />
 
             <Text style={styles.sectionTitle}>Monthly Breakdown</Text>
 
             <View style={styles.breakdownCard}>
-              <BreakdownRow icon="checkmark-circle-outline" label="Full Days" value={`${earnings.full_days ?? "--"} Days`} color="#16A34A" background="#DCFCE7" valueColor="#16A34A" />
-              <BreakdownRow icon="remove-circle-outline" label="Half Days" value={`${earnings.half_days ?? "--"} Days`} color="#F59E0B" background="#FFF7ED" valueColor="#D97706" />
-              <BreakdownRow icon="alarm-outline" label="Late Days" value={`${earnings.late_days ?? "--"} Days`} color="#EA580C" background="#FFF7ED" valueColor="#EA580C" />
-              <BreakdownRow icon="close-circle-outline" label="Absent" value={`${earnings.absent ?? "--"} Days`} color={colors.danger} background={colors.redBg} valueColor={colors.danger} />
-              <BreakdownRow icon="calendar-outline" label="Approved Leaves" value={`${earnings.leave_days ?? "--"} Days`} color="#8B5CF6" background="#EDE9FE" valueColor="#7C3AED" />
-              <BreakdownRow icon="cash-outline" label="Daily Rate" value={earnings.spd ? `₹${Number(earnings.spd).toLocaleString()}` : "--"} color={colors.primary} background={colors.primaryLight} valueColor={colors.primary} />
+              <BreakdownRow icon="checkmark-circle-outline" label="Full Days" value={`${earnings.full_days ?? "--"} Days`} color={colors.successText} background={colors.greenBg} valueColor={colors.successText} />
+              <BreakdownRow icon="remove-circle-outline" label="Half Days" value={`${earnings.half_days ?? "--"} Days`} color={colors.warningText} background={colors.yellowBg} valueColor={colors.warningText} />
+              <BreakdownRow icon="alarm-outline" label="Late Days" value={`${earnings.late_days ?? "--"} Days`} color={colors.analytics} background={colors.yellowBg} valueColor={colors.analytics} />
+              <BreakdownRow icon="close-circle-outline" label="Absent" value={`${earnings.absent ?? "--"} Days`} color={colors.dangerText} background={colors.redBg} valueColor={colors.dangerText} />
+              <BreakdownRow icon="calendar-outline" label="Approved Leaves" value={`${earnings.leave_days ?? "--"} Days`} color={colors.purple} background={colors.purpleBg} valueColor={colors.purple} />
+              <BreakdownRow icon="cash-outline" label="Daily Rate" value={earnings.spd ? `₹${Number(earnings.spd).toLocaleString()}` : "--"} color={colors.primaryText} background={colors.primaryLight} valueColor={colors.primaryText} />
             </View>
 
             <PayslipCard onViewPayslip={() => navigation.navigate("Payslips")} />
@@ -172,7 +172,7 @@ const makeStyles = (colors) => StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
 
-    shadowColor: "#101828",
+    shadowColor: colors.shadow,
     shadowOpacity: 0.04,
     shadowRadius: 10,
     shadowOffset: {
@@ -197,7 +197,7 @@ const makeStyles = (colors) => StyleSheet.create({
 
     marginBottom: 18,
 
-    shadowColor: "#101828",
+    shadowColor: colors.shadow,
     shadowOpacity: 0.04,
     shadowRadius: 10,
     shadowOffset: {
@@ -241,7 +241,7 @@ const makeStyles = (colors) => StyleSheet.create({
   rowValue: {
     fontSize: 16,
     fontWeight: "800",
-    color: colors.primary,
+    color: colors.primaryText,
   },
 
   infoCard: {
@@ -261,7 +261,7 @@ const makeStyles = (colors) => StyleSheet.create({
   infoTitle: {
     fontSize: 16,
     fontWeight: "800",
-    color: colors.primary,
+    color: colors.primaryText,
     marginBottom: 8,
   },
 
@@ -290,7 +290,7 @@ const makeStyles = (colors) => StyleSheet.create({
 
     marginTop: 20,
 
-    shadowColor: "#101828",
+    shadowColor: colors.shadow,
     shadowOpacity: 0.04,
     shadowRadius: 10,
     shadowOffset: {

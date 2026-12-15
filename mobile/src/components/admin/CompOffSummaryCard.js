@@ -1,14 +1,7 @@
-import React from "react";
+import React, { useMemo } from "react";
 import { View, Text, StyleSheet } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import COMPOFF_THEME from "../../constants/compOffTheme";
-
-const theme = COMPOFF_THEME || {
-  colors: {
-    textPrimary: "#101828",
-    textMuted: "#475467",
-  },
-};
+import { useTheme } from "../../store/ThemeContext";
 
 export default function CompOffSummaryCard({
   totalHours = 0,
@@ -16,6 +9,8 @@ export default function CompOffSummaryCard({
   pendingApproval = 0,
   availableCompOff = 0,
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const cards = [
     {
       id: 1,
@@ -23,11 +18,11 @@ export default function CompOffSummaryCard({
       subtitle: "All Records",
       value: `${Number(totalHours).toFixed(1)}h`,
       icon: "time-outline",
-      color: "#2563EB",
-      background: "#EEF4FF",
+      color: colors.primaryText,
+      background: colors.primaryLight,
       badge: "Live",
-      badgeColor: "#DCFCE7",
-      badgeText: "#16A34A",
+      badgeColor: colors.greenBg,
+      badgeText: colors.successText,
     },
     {
       id: 2,
@@ -35,11 +30,11 @@ export default function CompOffSummaryCard({
       subtitle: "Total Entries",
       value: totalRecords,
       icon: "document-text-outline",
-      color: "#10B981",
-      background: "#ECFDF5",
+      color: colors.successText,
+      background: colors.greenBg,
       badge: "All Time",
-      badgeColor: "#DCFCE7",
-      badgeText: "#16A34A",
+      badgeColor: colors.greenBg,
+      badgeText: colors.successText,
     },
     {
       id: 3,
@@ -47,11 +42,11 @@ export default function CompOffSummaryCard({
       subtitle: "Approval",
       value: pendingApproval,
       icon: "hourglass-outline",
-      color: "#F59E0B",
-      background: "#FEF3C7",
+      color: colors.warningText,
+      background: colors.yellowBg,
       badge: "Waiting",
-      badgeColor: "#FEF3C7",
-      badgeText: "#B45309",
+      badgeColor: colors.yellowBg,
+      badgeText: colors.warningText,
     },
     {
       id: 4,
@@ -59,11 +54,11 @@ export default function CompOffSummaryCard({
       subtitle: "Available",
       value: availableCompOff,
       icon: "calendar-clear-outline",
-      color: "#7C3AED",
-      background: "#F3E8FF",
+      color: colors.purple,
+      background: colors.purpleBg,
       badge: "Balance",
-      badgeColor: "#EDE9FE",
-      badgeText: "#7C3AED",
+      badgeColor: colors.purpleBg,
+      badgeText: colors.purple,
     },
   ];
 
@@ -132,7 +127,7 @@ export default function CompOffSummaryCard({
             <Ionicons
               name="chevron-forward"
               size={18}
-              color="#667085"
+              color={colors.textLight}
             />
           </View>
         </View>
@@ -141,7 +136,7 @@ export default function CompOffSummaryCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -151,7 +146,7 @@ const styles = StyleSheet.create({
 
   card: {
     width: "48%",
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
     borderRadius: 24,
     paddingHorizontal: 18,
     paddingTop: 18,
@@ -159,7 +154,7 @@ const styles = StyleSheet.create({
     marginBottom: 16,
     overflow: "hidden",
     borderWidth: 1,
-    borderColor: "#EEF1F5",
+    borderColor: colors.border,
     shadowColor: "#101828",
     shadowOpacity: 0.06,
     shadowRadius: 18,
@@ -213,7 +208,7 @@ const styles = StyleSheet.create({
   value: {
     fontSize: 22,
     fontWeight: "800",
-    color: theme.colors.textPrimary,
+    color: colors.text,
     letterSpacing: -0.4,
   },
 
@@ -221,19 +216,19 @@ const styles = StyleSheet.create({
     marginTop: 6,
     fontSize: 14,
     fontWeight: "700",
-    color: theme.colors.textPrimary,
+    color: colors.text,
   },
 
   subtitle: {
     marginTop: 4,
     fontSize: 13,
     fontWeight: "600",
-    color: theme.colors.textMuted,
+    color: colors.textSecondary,
   },
 
   divider: {
     height: 1,
-    backgroundColor: "#EEF1F5",
+    backgroundColor: colors.divider,
     marginTop: 18,
     marginBottom: 14,
   },
@@ -253,6 +248,6 @@ const styles = StyleSheet.create({
     marginLeft: 6,
     fontSize: 12,
     fontWeight: "700",
-    color: "#475467",
+    color: colors.textSecondary,
   },
 });
