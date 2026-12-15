@@ -523,7 +523,7 @@
 
   /* ---------- shell ---------- */
   var GROUPS = [
-    ['Monitor', ['overview', 'alerts', 'events', 'traffic', 'health', 'firewall']],
+    ['Monitor', ['overview', 'alerts', 'events', 'traffic', 'health', 'firewall', 'siem']],
     ['Investigate', ['entity', 'analysis', 'logs', 'cases']],
     ['Respond', ['banreview', 'response', 'watchlist']],
     ['Assess', ['responsetimes', 'tenants', 'fraud', 'detections', 'integrity', 'posture']],
