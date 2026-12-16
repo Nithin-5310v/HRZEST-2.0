@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Authenticator App — Platform Admin Console</title>
+    <link rel="stylesheet" href="{{ static_url('shared.min.css') }}" />
+    <link rel="stylesheet" href="{{ static_url('tabler-icons.min.css') }}" />
+    <link rel="icon" type="image/svg+xml" href="{{ static_url('favicon.svg') }}" />
+    <style>
+      :root {
+        --bg-main: #f3f4f8; --bg-card: #ffffff; --surface-2: #f8f9fc;
+        --border-color: #e3e5ec;
+        --primary: #3538cd; --primary-dark: #23268f; --primary-soft: #eef0fd; --primary-soft-border: #c7ccf5;
+        --danger: #dc2626; --success: #15803d;
+        --text-bright: #0b1220; --text-muted: #4b5568; --text-dim: #8991a6;
+        --shadow-sm: 0 1px 2px rgba(15, 23, 42, .05), 0 1px 1px rgba(15, 23, 42, .03);
+        --radius-lg: 14px; --radius-md: 10px;
+      }
+      * { margin: 0; padding: 0; box-sizing: border-box; font-family: "Segoe UI", system-ui, -apple-system, sans-serif; }
+      body {
+        background: radial-gradient(1200px 560px at 50% -14%, #eef0fb 0%, var(--bg-main) 55%) fixed, var(--bg-main);
+        color: var(--text-bright); min-height: 100vh; padding: 24px;
+      }
+      .container { max-width: 760px; margin: 0 auto; }
+      .header {
+        display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px;
+        padding: 18px 24px; background: var(--bg-card); border: 1px solid var(--border-color);
+        border-radius: var(--radius-lg); margin-bottom: 24px; box-shadow: var(--shadow-sm);
+        border-top: 3px solid var(--primary);
+      }
+      .header h1 { font-size: 21px; font-weight: 800; display: flex; align-items: center; gap: 10px; }
+      .header h1 i { color: var(--primary); }
+      .back-link { color: var(--text-muted); text-decoration: none; font-size: 15px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+      .card { background: var(--bg-card); border: 1px solid var(--border-color); border-radius: var(--radius-lg); padding: 24px; box-shadow: var(--shadow-sm); margin-bottom: 20px; }
+      .card h2 { font-size: 18px; font-weight: 800; margin-bottom: 10px; display: flex; align-items: center; gap: 8px; }
+      .card p { font-size: 15px; color: var(--text-muted); line-height: 1.6; margin-bottom: 14px; }
+      .alert { border-radius: var(--radius-md); padding: 12px 16px; font-size: 15px; font-weight: 600; margin-bottom: 16px; display: flex; gap: 8px; align-items: center; }
+      .alert-error { background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; }
+      .alert-success { background: #f0fdf4; border: 1px solid #bbf7d0; color: var(--success); }
+      .alert-notice { background: var(--primary-soft); border: 1px solid var(--primary-soft-border); color: var(--primary-dark); }
+      label { display: block; font-size: 13px; font-weight: 700; text-transform: uppercase; color: var(--text-dim); margin-bottom: 6px; letter-spacing: .5px; }
+      input[type=password], input[type=text] {
+        width: 100%; max-width: 340px; padding: 11px 14px; border: 1.5px solid var(--border-color);
+        border-radius: var(--radius-md); font-size: 16px; margin-bottom: 14px; outline: none;
+      }
+      input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
+      .code-input { letter-spacing: 4px; font-weight: 800; font-size: 20px; max-width: 200px !important; }
+      .btn { background: var(--primary); border: 1px solid var(--primary); color: #fff; border-radius: var(--radius-md); padding: 10px 18px; font-size: 15px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+      .btn:hover { background: var(--primary-dark); }
+      .btn-plain { background: var(--surface-2); border-color: var(--border-color); color: var(--text-muted); }
+      .btn-danger { background: var(--danger); border-color: var(--danger); }
+      .qr { display: flex; gap: 24px; flex-wrap: wrap; align-items: center; margin-bottom: 16px; }
+      .qr img { width: 200px; height: 200px; border: 1px solid var(--border-color); border-radius: var(--radius-md); background: #fff; }
+      .secret { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 16px; font-weight: 700; letter-spacing: 1px; background: var(--surface-2); border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 10px 12px; word-break: break-all; }
+      .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    </style>
+  <link rel="stylesheet" href="{{ static_url('platform-theme.css') }}" />
+  <script src="{{ static_url('platform-topbar.js') }}" defer></script>
+</head>
+  <body>
+    {% include "_platform_sidebar.html" %}
+    <div class="container">
+      <div class="header">
+        <h1><i class="ti ti-device-mobile"></i> Authenticator App</h1>
+        {% if not required %}<a href="/super_admin" class="back-link"><i class="ti ti-arrow-left"></i> Back to Console</a>{% endif %}
+      </div>
+
+      {% with messages = get_flashed_messages(with_categories=true) %}
+        {% for cat, msg in messages %}
+        <div class="alert alert-{{ 'error' if cat == 'error' else 'success' }}"><i class="ti ti-{{ 'alert-circle' if cat == 'error' else 'circle-check' }}"></i> {{ msg }}</div>
+        {% endfor %}
+      {% endwith %}
+
+      {% if required %}
+      <div class="alert alert-notice"><i class="ti ti-shield-lock"></i> This console requires an authenticator app for every operator. Add one to continue.</div>
+      {% endif %}
+
+      {% if since %}
+      <div class="card">
+        <h2><i class="ti ti-shield-check"></i> On</h2>
+        <p>Added {{ since.strftime('%d %b %Y, %H:%M') }}. Every sign-in asks for a code from this app after the emailed code.</p>
+      </div>
+      <div class="card">
+        <h2><i class="ti ti-trash"></i> Remove it</h2>
+        <p>Needs your password and a current code from the app. Your other console sessions are signed out.
+          {% if require_all %}This console requires an authenticator app, so you will be asked to add one again straight away.{% endif %}</p>
+        <form method="POST" action="/super_admin/authenticator/remove" autocomplete="off">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}" />
+          <label for="rm-password">Password</label>
+          <input id="rm-password" type="password" name="password" required autocomplete="current-password" />
+          <label for="rm-code">Code from the app</label>
+          <input id="rm-code" class="code-input" type="text" name="totp_code" inputmode="numeric" maxlength="7" required autocomplete="one-time-code" />
+          <div><button type="submit" class="btn btn-danger"><i class="ti ti-trash"></i> Remove authenticator app</button></div>
+        </form>
+      </div>
+      {% elif secret %}
+      <div class="card">
+        <h2><i class="ti ti-qrcode"></i> Scan, then confirm</h2>
+        <p>Scan this with Google Authenticator, Microsoft Authenticator, 1Password or any app that shows 6-digit codes, or type the key in by hand. Nothing is saved until you confirm a code from the app.</p>
+        <div class="qr">
+          <img src="{{ qr }}" alt="QR code for your authenticator app" />
+          <div>
+            <label>Key</label>
+            <div class="secret">{{ secret }}</div>
+          </div>
+        </div>
+        <form method="POST" action="/super_admin/authenticator/confirm" autocomplete="off">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}" />
+          <label for="code">Code from the app</label>
+          <input id="code" class="code-input" type="text" name="totp_code" inputmode="numeric" maxlength="7" required autofocus autocomplete="one-time-code" />
+          <div class="row">
+            <button type="submit" class="btn"><i class="ti ti-shield-check"></i> Confirm and turn on</button>
+          </div>
+        </form>
+        <form method="POST" action="/super_admin/authenticator/cancel" style="margin-top:12px;">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}" />
+          <button type="submit" class="btn btn-plain">Cancel</button>
+        </form>
+      </div>
+      {% else %}
+      <div class="card">
+        <h2><i class="ti ti-lock"></i> Off</h2>
+        <p>Sign-in is your password and a code emailed to you, so whoever controls that mailbox and knows the password can open this console.
+          With an authenticator app, sign-in also asks for the code the app on your phone shows.</p>
+        <form method="POST" action="/super_admin/authenticator/start">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}" />
+          <label for="password">Your password</label>
+          <input id="password" type="password" name="password" required autofocus autocomplete="current-password" />
+          <div><button type="submit" class="btn"><i class="ti ti-key"></i> Add an authenticator app</button></div>
+        </form>
+      </div>
+      {% endif %}
+    </div>
+  </body>
+</html>

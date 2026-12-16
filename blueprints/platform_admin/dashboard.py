@@ -29,6 +29,7 @@ from . import (
     _platform_admin_required,
     platform_admin_bp,
 )
+from .authenticator import _recent_confirmation_required
 
 
 def _tenant_employee_count(schema_name: str) -> int:
@@ -459,6 +460,7 @@ def platform_admin_set_costs():
 
 @platform_admin_bp.route("/super_admin/rate", methods=["POST"])
 @_platform_admin_required
+@_recent_confirmation_required("Changing the platform billing rate")
 def platform_admin_set_rate():
     """Updates the flat per-employee monthly rate every price calculation
     in the app reads (utils/plan_limits.py's get_per_employee_paise()) --
@@ -575,6 +577,7 @@ def platform_admin_set_lead_status(lead_id):
 
 @platform_admin_bp.route("/super_admin/tenants/<int:tenant_id>/status", methods=["POST"])
 @_platform_admin_required
+@_recent_confirmation_required("Suspending or reactivating a company")
 def platform_admin_set_status(tenant_id):
     status = request.form.get("status", "").strip()
     if status not in ("active", "suspended"):
@@ -597,6 +600,7 @@ def platform_admin_set_status(tenant_id):
 
 @platform_admin_bp.route("/super_admin/tenants/bulk-status", methods=["POST"])
 @_platform_admin_required
+@_recent_confirmation_required("Suspending or reactivating companies")
 def platform_admin_bulk_set_status():
     """Same activate/deactivate action as platform_admin_set_status(), applied
     to every selected tenant in one request -- for clearing out a batch of
@@ -643,6 +647,7 @@ _SAFE_SCHEMA_NAME_RE = re.compile(r"^att_[a-z0-9_]+$")
 
 @platform_admin_bp.route("/super_admin/tenants/<int:tenant_id>/delete", methods=["POST"])
 @_platform_admin_required
+@_recent_confirmation_required("Deleting a company and all its data")
 def platform_admin_delete_tenant(tenant_id):
     """Permanently deletes a tenant: DROP SCHEMA on its entire Postgres
     schema (every employee, attendance/payroll/leave record, uploaded

@@ -129,6 +129,32 @@
     {% set gotp_wait = resend_wait | default(0) %}
     {% set gotp_go = "Verify & Enter Console" %}
     {% include "_glass_otp.html" %}
+    {% elif totp_step %}
+    {# Third step for an operator with an authenticator app
+       (blueprints/platform_admin/auth.py's _totp_step) #}
+    <div class="card">
+      <div class="logo-hdr">
+        <div class="shield-icon"><i class="ti ti-device-mobile"></i></div>
+        <h1 style="font-size: 24px; font-weight: 800;">Authenticator code</h1>
+        <p style="font-size: 15px; color: #94a3b8; margin-top: 4px;">Enter the 6-digit code your authenticator app shows for {{ totp_user }}.</p>
+      </div>
+
+      {% if error %}
+      <div class="error-box"><i class="ti ti-alert-circle"></i> {{ error }}</div>
+      {% endif %}
+
+      <form action="/super_admin/login" method="POST" autocomplete="off">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}" />
+        <label class="field-label" for="totp_code">Code</label>
+        <input class="field-input otp-input" id="totp_code" type="text" name="totp_code" inputmode="numeric"
+               pattern="[0-9 ]{6,7}" maxlength="7" autocomplete="one-time-code" required autofocus />
+        <button type="submit" class="btn-cyber"><i class="ti ti-shield-check"></i> Verify &amp; Enter Console</button>
+      </form>
+
+      <div style="margin-top: 20px; text-align: center; font-size: 14px;">
+        <a href="/super_admin/login?restart=1" style="color: #64748b; text-decoration: none;">Start over</a>
+      </div>
+    </div>
     {% else %}
     <div class="card">
       <div class="logo-hdr">

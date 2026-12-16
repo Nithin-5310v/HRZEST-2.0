@@ -12,7 +12,7 @@ import utils.waf as waf
 from database import get_db_connection
 from extensions import app, app_log, log_security_event
 from flask import abort, current_app, flash, jsonify, redirect, request, session, url_for
-from utils import device_id, firewall_events, session_cutoff
+from utils import device_id, firewall_events, platform_access, session_cutoff
 from utils.client_ip import is_protected_ip, warn_if_client_ip_collapsed
 from utils.helpers import get_company_settings, tpath as _tpath
 from app_setup.config import _SESSION_MAX_AGE
@@ -137,6 +137,24 @@ def _address_ban(cursor, ip):
             (ip,),
         )
     return cursor.fetchone()
+
+
+@app.before_request
+def _platform_console_network():
+    """PLATFORM_ADMIN_ALLOWED_CIDRS (utils/platform_access.py): the operator
+    console answers 404 to every address outside its allow-list, sign-in and
+    code resend included, before the WAF, session and CSRF hooks below and
+    before any route -- the same 404 a missing page gets, so from outside the
+    list the console doesn't exist. Unset, nothing changes."""
+    if not platform_access.is_console_path(request.path):
+        return
+    if platform_access.reachable():
+        return
+    log_security_event(
+        "platform.ip_denied", "Platform console request refused: source address outside the allow-list",
+        level="WARNING", allow_list=platform_access.allow_list_state(),
+    )
+    abort(404)
 
 
 @app.after_request
@@ -303,6 +321,19 @@ app.config["REQUIRE_EMAIL_2FA"] = os.environ.get("REQUIRE_EMAIL_2FA", "True").lo
 # Payout Settings and approving a disbursement run (utils/auth.py's
 # require_payout_2fa): the same step-up, for the screens that move money.
 app.config["REQUIRE_PAYOUT_2FA"] = os.environ.get("REQUIRE_PAYOUT_2FA", "True").lower() in ("true", "1", "yes")
+# Platform operators (blueprints/platform_admin/authenticator.py): every
+# operator without an authenticator app is sent to add one right after
+# sign-in, and can use nothing else in the console until they have. OFF by
+# default, so this release changes nobody's sign-in until the owner chooses
+# to require it.
+app.config["PLATFORM_ADMIN_REQUIRE_TOTP"] = (
+    os.environ.get("PLATFORM_ADMIN_REQUIRE_TOTP", "False").lower() in ("true", "1", "yes"))
+# The console's most destructive actions (deleting or suspending a company,
+# the platform-wide billing rate) need the password -- and the authenticator
+# code, once one is added -- confirmed in the last 15 minutes (blueprints/
+# platform_admin's _recent_confirmation_required). Always on; tests/conftest.py
+# turns it off for the suite, as it does the gates above.
+app.config["PLATFORM_ADMIN_STEP_UP"] = True
 
 
 @app.before_request

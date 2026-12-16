@@ -15,8 +15,14 @@ admin_users row in any schema for them to look up. Using a separate
 session key means those hooks simply no-op here, and this blueprint
 enforces its own (lighter) idle timeout below.
 
+Who can reach it at all: PLATFORM_ADMIN_ALLOWED_CIDRS (utils/platform_access.py,
+enforced for every console path by app_setup/security.py).
+
 Package layout (split from one module; routes register in this order):
-  auth           login (password + emailed MFA code) and logout
+  auth           login (password + emailed MFA code + authenticator code once
+                 added) and logout
+  authenticator  adding/removing the operator's authenticator app, and the
+                 recent-confirmation step before destructive actions
   dashboard      dashboard, tenant list/status/delete, costs, rate, leads, CSV exports
   applications   gated company-signup review queue (approve/reject, documents)
   alerts         duplicate-signup alerts
@@ -28,9 +34,21 @@ Package layout (split from one module; routes register in this order):
 import functools
 import time
 from database import get_master_db
-from flask import Blueprint, abort, flash, redirect, session
+from flask import Blueprint, abort, current_app, flash, redirect, request, session
+from utils import platform_access
 
 platform_admin_bp = Blueprint("platform_admin", __name__)
+
+# The authenticator-app page: the one place an operator who must add one
+# (PLATFORM_ADMIN_REQUIRE_TOTP) can still go. Logout has no session guard.
+AUTHENTICATOR_URL = "/super_admin/authenticator"
+_ENROLMENT_ENDPOINTS = frozenset({
+    "platform_admin.platform_admin_authenticator",
+    "platform_admin.platform_admin_authenticator_start",
+    "platform_admin.platform_admin_authenticator_confirm",
+    "platform_admin.platform_admin_authenticator_cancel",
+    "platform_admin.platform_admin_authenticator_remove",
+})
 
 
 _MFA_OTP_TTL_SEC = 300  # 5 minutes, same window every other emailed-OTP login uses
@@ -66,21 +84,30 @@ def _paginate(items, page, per_page):
 
 
 def platform_admin_password_version(username):
-    """The operator's password_changed_at as an opaque string: '' if it was
-    never reset, None if there is no such operator. Raises on a DB error.
-    Compared as a value read from the same column, never against the app's
-    clock, so clock skew can't sign anyone out."""
+    """The operator's sign-in credentials as an opaque string: '' if the
+    password was never reset and no authenticator app was ever added, None
+    if there is no such operator. Raises on a DB error. Moves when the
+    password is reset and when an authenticator app is added or removed
+    (totp_enabled_at), so each of those ends the operator's other console
+    sessions -- one signed in by someone who had the password and the
+    mailbox doesn't outlive the authenticator the owner then adds. Compared
+    as a value read from the same columns, never against the app's clock,
+    so clock skew can't sign anyone out."""
     conn = get_master_db()
     try:
         cur = conn.cursor()
-        cur.execute("SELECT password_changed_at FROM platform_admins WHERE username=%s", (username,))
+        cur.execute("SELECT password_changed_at, totp_enabled_at FROM platform_admins WHERE username=%s",
+                    (username,))
         row = cur.fetchone()
         cur.close()
     finally:
         conn.close()
     if row is None:
         return None
-    return row[0].isoformat() if row[0] else ""
+    version = row[0].isoformat() if row[0] else ""
+    if row[1]:
+        version += "|totp:" + row[1].isoformat()
+    return version
 
 
 def _platform_admin_session_current(username, session_version):
@@ -124,9 +151,20 @@ def _platform_admin_required(view):
             flash("Your session expired due to inactivity. Please log in again.", "error")
             return redirect("/super_admin/login")
         session["platform_admin_last_activity"] = time.time()
+        if must_add_authenticator() and request.endpoint not in _ENROLMENT_ENDPOINTS:
+            return redirect(AUTHENTICATOR_URL)
         return view(*args, **kwargs)
     wrapped._hrz_auth_guard = "platform_admin"  # read by tests/test_route_auth_guards.py
     return wrapped
+
+
+def must_add_authenticator():
+    """PLATFORM_ADMIN_REQUIRE_TOTP is on and this session has no authenticator
+    behind it. platform_admin_totp is set when the sign-in passed an
+    authenticator code or the operator added one in this session; adding or
+    removing one moves the session version, which ends every other session
+    of that operator, so a live session's flag can't go stale."""
+    return bool(current_app.config.get("PLATFORM_ADMIN_REQUIRE_TOTP")) and not session.get("platform_admin_totp")
 
 
 def platform_admin_session_active():
@@ -137,8 +175,12 @@ def platform_admin_session_active():
     same checks: a session ended at logout or flagged by the SOC, or one
     from before the operator's password reset or deletion, isn't live
     (security review 2026-12-15 -- a copied cookie could still register
-    companies without paying after the operator signed out)."""
+    companies without paying after the operator signed out). Nor is one used
+    from outside PLATFORM_ADMIN_ALLOWED_CIDRS, or before the operator has
+    added the authenticator app PLATFORM_ADMIN_REQUIRE_TOTP asks for."""
     if not session.get("platform_admin_logged_in"):
+        return False
+    if not platform_access.reachable() or must_add_authenticator():
         return False
     if (time.time() - session.get("platform_admin_last_activity", 0)) > _IDLE_TIMEOUT_SEC:
         return False
@@ -160,7 +202,7 @@ def _tenant_schema_for_id(tenant_id):
 
 
 # Route modules -- importing them registers their routes on the blueprint above.
-from . import auth, dashboard, applications, alerts, audit, crm, tickets, chat  # noqa: E402,F401
+from . import auth, authenticator, dashboard, applications, alerts, audit, crm, tickets, chat  # noqa: E402,F401
 
 # Re-exported so `blueprints.platform_admin.<name>` keeps resolving for existing callers.
 from .dashboard import (  # noqa: E402,F401

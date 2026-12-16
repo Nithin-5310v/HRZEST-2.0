@@ -110,13 +110,15 @@ _EXACT = {
     "auth.mobile_bridge_login": ("auth", "Mobile-to-web bridge login", ["T1078"]),
     "auth.step_up_verified": ("auth", "Step-up MFA passed", []),
     "auth.mfa_email_missing": ("auth", "MFA email missing", []),
-    # Kiosk passkey enrolment: face match -> emailed code -> passkey.
-    "webauthn.kiosk_code_sent": ("auth", "Kiosk passkey enrolment code emailed", []),
-    "webauthn.kiosk_code_failed": ("auth", "Kiosk passkey enrolment code rejected", ["T1110"]),
-    "webauthn.kiosk_no_email": ("auth", "Kiosk passkey enrolment refused: no email on file", []),
-    "webauthn.kiosk_enrolled": ("auth", "Passkey enrolled at the attendance kiosk", ["T1098.005"]),
+    # Platform operator console (blueprints/platform_admin/authenticator.py)
+    "auth.platform_admin_reauth_failed": ("auth", "Platform-admin password re-check failed", ["T1110"]),
+    "auth.platform_admin_totp_enrolled": ("auth", "Platform-admin authenticator app added", []),
+    "auth.platform_admin_totp_removed": ("auth", "Platform-admin authenticator app removed", ["T1556.006"]),
+    "auth.platform_admin_step_up": ("auth", "Platform-admin confirmed before a destructive action", []),
     # --- access ---
     "access.denied": ("access", "Access denied", []),
+    # PLATFORM_ADMIN_ALLOWED_CIDRS (app_setup/security.py)
+    "platform.ip_denied": ("access", "Platform console request from outside its allow-list", []),
     "access.private_file_refused": ("access", "Stored file path outside private uploads refused", []),
     "tenant.session_mismatch": ("access", "Session used on another tenant's URL", ["T1078"]),
     # --- session ---
