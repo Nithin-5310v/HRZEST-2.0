@@ -431,6 +431,9 @@ export const fetchEmployeeProfile = () => client.get('/api/employee/profile');
 
 export const updateMyProfile = (fields) => client.post('/api/employee/profile', fields);
 
+// Bank and ID details. A change of bank name, account number or IFSC needs
+// fields.current_password, the signed-in login's password: without it (or
+// with a wrong one) the server saves nothing and answers 403 { ok: false, msg }.
 export const updateMyBankDetails = (fields) => client.post('/api/employee/bank_details', fields);
 
 export const updateNotificationPreferences = (emailAlertsEnabled) =>

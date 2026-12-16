@@ -8,6 +8,13 @@
         {% if request.args.get('bank_saved') %}
         <div class="flash-banner flash-banner-green"><i class="ti ti-circle-check hz-ico hz-ok" aria-hidden="true"></i> Bank & ID details saved successfully.</div>
         {% endif %}
+        {% set _bank_err = request.args.get('bank_error') %}
+        {% if _bank_err %}
+        <div class="flash-banner flash-banner-red"><i class="ti ti-circle-x hz-ico hz-bad" aria-hidden="true"></i>
+          {% if _bank_err == 'no_password' %}Bank details not changed: your account has no password to confirm the change with. Ask HR to update your bank details.
+          {% else %}Bank details not changed: enter your current password to change your bank name, account number or IFSC.{% endif %}
+        </div>
+        {% endif %}
         {% if request.args.get('photo_saved') %}
         <div class="flash-banner flash-banner-green"><i class="ti ti-circle-check hz-ico hz-ok" aria-hidden="true"></i> Profile photo updated successfully.</div>
         {% endif %}
@@ -517,6 +524,13 @@
                 <label>IFSC Code</label>
                 <input aria-label="IFSC Code" class="u-p-10-12 u-bd-1-solid-dbeafe u-br-9 u-bg-f8fafc u-c-1e293b u-fs-14 u-w-100pct u-out-none u-ttr-uppercase" type="text" name="bank_ifsc" value="{{ emp[25] or '' }}"
                        placeholder="SBIN0001234" maxlength="11" />
+              </div>
+              {# Needed only when the bank name, account number or IFSC changes
+                 (utils/bank_change.py). #}
+              <div class="form-group">
+                <label>Current Password <span class="u-fs-11 u-fw-400 u-c-94a3b8">to change bank details</span></label>
+                <input aria-label="Current Password" class="u-p-10-12 u-bd-1-solid-dbeafe u-br-9 u-bg-f8fafc u-c-1e293b u-fs-14 u-w-100pct u-out-none" type="password" name="current_password"
+                       autocomplete="current-password" />
               </div>
             </div>
             <button class="u-mt-14 u-p-11-28 u-bd-none u-br-9 u-bg-0f766e u-c-white u-fs-13 u-fw-700 u-cur-pointer" type="submit">

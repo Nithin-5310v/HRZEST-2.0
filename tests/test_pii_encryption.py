@@ -107,6 +107,7 @@ class TestEmployeeSelfServiceEncryptsPii:
 
         resp = client.post("/update_my_bank_details", data={
             "bank_name": "State Bank of India",
+            "current_password": seed_employee["password"],   # a bank change needs it (review 2026-12-15)
         }, follow_redirects=False)
         assert resp.status_code in (302, 303)
 

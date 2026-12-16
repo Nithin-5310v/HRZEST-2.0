@@ -2,7 +2,9 @@
 """employee_portal: mobile self-service API: salary, attendance, profile, preferences, history, photo, ID card"""
 import datetime
 from database import get_db_connection
+from extensions import limiter
 from flask import jsonify, request
+from utils import bank_change
 from utils.auth import employee_api_required
 from utils.helpers import (
     _audit,
@@ -238,17 +240,31 @@ def api_update_my_profile():
 
 @employee_portal_bp.route("/api/employee/bank_details", methods=["POST"])
 @employee_api_required
+@limiter.limit("5 per minute")   # a bank change checks the current password: not a
+@limiter.limit("20 per hour")    # free guessing oracle for a stolen token (review 2026-12-15)
 def api_update_my_bank_details():
-    """Bearer-token twin of update_my_bank_details()."""
+    """Bearer-token twin of update_my_bank_details(): a change of the bank
+    name, account number or IFSC needs current_password, the password of the
+    login the token was issued on (utils/bank_change.py)."""
     from flask import g as _g
     emp_id = _g.api_emp_id
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    bank = bank_change.submitted(data.get)
+    before = bank_change.current(emp_id)
+    changed = before is not None and bank_change.is_change(before.bank, bank)
+    if changed:
+        account = getattr(_g, "api_signed_in_as", None) or ("employees", emp_id)
+        verdict = bank_change.confirm(emp_id, account, data.get("current_password"), "app")
+        if verdict != "ok":
+            msg = bank_change.NO_PASSWORD_MSG if verdict == "none" else bank_change.APP_PASSWORD_MSG
+            return jsonify({"ok": False, "msg": msg}), 403
     fields = {
         "aadhar_number": encrypt_pii((data.get("aadhar_number") or "").strip() or None),
         "pan_number": encrypt_pii((data.get("pan_number") or "").upper().strip() or None),
-        "bank_name": encrypt_pii((data.get("bank_name") or "").strip() or None),
-        "bank_account": encrypt_pii((data.get("bank_account") or "").strip() or None),
-        "bank_ifsc": encrypt_pii((data.get("bank_ifsc") or "").upper().strip() or None),
+        "bank_name": encrypt_pii(bank["bank_name"]),
+        "bank_account": encrypt_pii(bank["bank_account"]),
+        "bank_ifsc": encrypt_pii(bank["bank_ifsc"]),
         "uan_number": encrypt_pii((data.get("uan_number") or "").strip() or None),
     }
     db = get_db_connection()
@@ -263,6 +279,8 @@ def api_update_my_bank_details():
     cursor.close()
     db.close()
     _audit("update_bank_details", "employees", emp_id, "Updated via mobile")
+    if changed:
+        bank_change.notify(emp_id, before, bank, "You, in the HRZEST app")
     return jsonify({"ok": True, "msg": "Bank details updated."})
 
 

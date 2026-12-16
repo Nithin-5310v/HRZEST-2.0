@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """employee_portal: self-service profile, bank details, experience, education, photo (web)"""
 from database import get_db_connection
-from extensions import log_security_event
+from extensions import limiter, log_security_event
 from flask import redirect, request
+from utils import bank_change
 from utils.auth import any_user_required
 from utils.face_utils import _face_recognition_available, detection_array, face_recognition
 from utils.helpers import (
@@ -55,16 +56,29 @@ def update_my_profile():
 
 @employee_portal_bp.route("/update_my_bank_details", methods=["POST"])
 @any_user_required
+@limiter.limit("5 per minute")   # a bank change checks the current password: not a
+@limiter.limit("20 per hour")    # free guessing oracle for a stolen session (review 2026-12-15)
 def update_my_bank_details():
     emp_id = self_service_emp_id()
     if not emp_id:
         return redirect(tpath("/login"))
+    # Changing the account salary is paid into needs the password of whoever
+    # is signed in, and the employee is emailed (utils/bank_change.py).
+    bank = bank_change.submitted(request.form.get)
+    before = bank_change.current(emp_id)
+    changed = before is not None and bank_change.is_change(before.bank, bank)
+    if changed:
+        verdict = bank_change.confirm(emp_id, bank_change.web_account(),
+                                      request.form.get("current_password"), "web")
+        if verdict != "ok":
+            code = "no_password" if verdict == "none" else "password"
+            return redirect(self_service_return_path(f"?bank_error={code}#my-profile"))
     fields = {
         "aadhar_number": encrypt_pii(request.form.get("aadhar_number", "").strip() or None),
         "pan_number": encrypt_pii(request.form.get("pan_number", "").upper().strip() or None),
-        "bank_name": encrypt_pii(request.form.get("bank_name", "").strip() or None),
-        "bank_account": encrypt_pii(request.form.get("bank_account", "").strip() or None),
-        "bank_ifsc": encrypt_pii(request.form.get("bank_ifsc", "").upper().strip() or None),
+        "bank_name": encrypt_pii(bank["bank_name"]),
+        "bank_account": encrypt_pii(bank["bank_account"]),
+        "bank_ifsc": encrypt_pii(bank["bank_ifsc"]),
         "uan_number": encrypt_pii(request.form.get("uan_number", "").strip() or None),
     }
     db = get_db_connection()
@@ -83,6 +97,8 @@ def update_my_bank_details():
     # update_bank_details, and without it a web change of the account salary
     # is paid into never reached them (security review 2026-12-01).
     _audit("update_bank_details", "employees", emp_id, "Updated via web portal")
+    if changed:
+        bank_change.notify(emp_id, before, bank, "You, on the HRZEST website")
     return redirect(self_service_return_path("?bank_saved=1#my-profile"))
 
 
