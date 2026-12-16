@@ -7,9 +7,9 @@ import { useTheme } from "../store/ThemeContext";
 import ManagerDashboard from "../screens/manager/ManagerDashboard";
 // Reused directly from the admin screen set -- same data/API
 // (fetchLeaveRequests/leaveAction, fetchResignations/resignationAction),
-// same server-side role gate (_LEAVE_APPROVER_ROLES includes "manager"
-// already), so there is nothing manager-specific to build into these
-// screens themselves, only into which navigator mounts them.
+// same server-side checks (the role's Roles & Access levels and the
+// manager's own team), so there is nothing manager-specific to build into
+// these screens themselves, only into which navigator mounts them.
 import LeaveRequestsScreen from "../screens/admin/LeaveRequestsScreen";
 import ResignationsScreen from "../screens/admin/ResignationsScreen";
 import CompOffScreen from "../screens/admin/CompOffScreen";

@@ -26,11 +26,18 @@ import {
   deleteHoliday,
 } from "../../api/client";
 import { useTheme } from "../../store/ThemeContext";
+import { useAuth } from "../../store/AuthContext";
+import { canAccess } from "../../utils/access";
+import { formatLeaveRequest } from "../../utils/leaveAdmin";
 
 import { errorMessage } from "../../api/errors";
 export default function LeavesHolidaysScreen({ navigation }) {
   const { colors } = useTheme();
   const styles = React.useMemo(() => makeStyles(colors), [colors]);
+  const { user } = useAuth();
+  // Leaves edit access decides requests and changes the holiday calendar,
+  // as on the website.
+  const canEdit = canAccess(user, "leaves", "edit", true);
   const [activeTab, setActiveTab] = useState("leaves"); // 'leaves' | 'compoff' | 'holidays'
   const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -50,9 +57,10 @@ export default function LeavesHolidaysScreen({ navigation }) {
   const loadData = async () => {
     try {
       if (activeTab === "leaves") {
+        // /api/leave_requests answers {"leaves": [...]}; this tab lists the pending ones.
         const res = await fetchLeaveRequests();
-        if (res?.data?.requests) setLeaves(res.data.requests);
-        else if (Array.isArray(res?.data)) setLeaves(res.data);
+        const raw = res?.data?.leaves || res?.data?.requests || [];
+        setLeaves(Array.isArray(raw) ? raw.map(formatLeaveRequest).filter((r) => r.status === "Pending") : []);
       } else if (activeTab === "compoff") {
         // blueprints/leave.py's /api/compoff returns {"ok": true, "balances": [...]}
         // -- comp-off is credited automatically from approved overtime, not a
@@ -87,7 +95,7 @@ export default function LeavesHolidaysScreen({ navigation }) {
     try {
       const res = await leaveAction(lid, apiAction);
       if (res?.data?.ok) {
-        Alert.alert("Success", `Leave request ${apiAction.toLowerCase()}d successfully.`);
+        Alert.alert("Success", `Leave request ${apiAction === "Approved" ? "approved" : "rejected"}.`);
         loadData();
       } else {
         Alert.alert("Action Failed", res?.data?.msg || "Could not update status.");
@@ -200,7 +208,8 @@ export default function LeavesHolidaysScreen({ navigation }) {
                     <View style={styles.cardHeader}>
                       <View>
                         <Text style={styles.empName}>{req.employee_name || req.name || `Employee #${req.employee_id}`}</Text>
-                        <Text style={styles.leaveType}>{req.leave_type || "Casual Leave"} • {req.leave_date || req.date}</Text>
+                        <Text style={styles.leaveType}>{req.kind} • {req.leave_date}</Text>
+                        {req.department ? <Text style={styles.leaveType}>{req.department}</Text> : null}
                       </View>
                       <View style={[styles.statusBadge, { backgroundColor: req.status === "Approved" ? colors.greenBg : req.status === "Rejected" ? colors.redBg : colors.yellowBg }]}>
                         <Text style={[styles.statusText, { color: req.status === "Approved" ? colors.successText : req.status === "Rejected" ? colors.dangerText : colors.warningText }]}>
@@ -209,9 +218,9 @@ export default function LeavesHolidaysScreen({ navigation }) {
                       </View>
                     </View>
 
-                    <Text style={styles.reasonText}>"{req.reason || "Personal reasons"}"</Text>
+                    <Text style={styles.reasonText}>"{req.reason}"</Text>
 
-                    {req.status === "Pending" || !req.status ? (
+                    {canEdit && req.status === "Pending" ? (
                       <View style={styles.actionRow}>
                         <TouchableOpacity accessibilityRole="button" style={[styles.btn, styles.btnReject]} onPress={() => handleLeaveAction(req.id, "reject")}>
                           <Ionicons name="close" size={16} color={colors.dangerText} />
@@ -257,10 +266,12 @@ export default function LeavesHolidaysScreen({ navigation }) {
             <View>
               <View style={styles.holidayHeaderRow}>
                 <Text style={styles.sectionHeader}>Company Holidays ({holidays.length})</Text>
-                <TouchableOpacity accessibilityRole="button" style={styles.addBtn} onPress={() => setAddHolidayModalVisible(true)}>
-                  <Ionicons name="add" size={18} color={colors.onPrimary} />
-                  <Text style={styles.addBtnText}>Add Holiday</Text>
-                </TouchableOpacity>
+                {canEdit && (
+                  <TouchableOpacity accessibilityRole="button" style={styles.addBtn} onPress={() => setAddHolidayModalVisible(true)}>
+                    <Ionicons name="add" size={18} color={colors.onPrimary} />
+                    <Text style={styles.addBtnText}>Add Holiday</Text>
+                  </TouchableOpacity>
+                )}
               </View>
 
               {holidays.length === 0 ? (
@@ -283,9 +294,11 @@ export default function LeavesHolidaysScreen({ navigation }) {
                         </View>
                       </View>
 
-                      <TouchableOpacity accessibilityRole="button" accessibilityLabel="Delete" onPress={() => handleDeleteHoliday(h)}>
-                        <Ionicons name="trash-outline" size={20} color={colors.dangerText} />
-                      </TouchableOpacity>
+                      {canEdit && (
+                        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Delete" onPress={() => handleDeleteHoliday(h)}>
+                          <Ionicons name="trash-outline" size={20} color={colors.dangerText} />
+                        </TouchableOpacity>
+                      )}
                     </View>
                   </View>
                 ))

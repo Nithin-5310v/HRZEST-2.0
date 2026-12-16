@@ -251,6 +251,23 @@ export const fetchLeaveRequests = () => client.get('/api/leave_requests');
 export const leaveAction = (lid, action) =>
   client.post(`/api/leave_requests/${lid}/action`, { action });
 
+// The website's bulk approve / reject: { action: 'approve'|'reject', ids }.
+// Answers { done, skipped } -- requests outside your team, your own, or
+// already decided are skipped.
+export const bulkLeaveAction = (action, ids) =>
+  client.post('/api/leave_requests/bulk_action', { action, ids });
+
+// The website's Leave Balance page: every active leave type and each
+// employee's total / used / remaining for a year (your team only).
+export const fetchLeaveBalances = (year) =>
+  client.get('/api/leave_balances', { params: { year } });
+
+// Set one employee's yearly total for one leave type (Leaves edit access).
+export const setLeaveBalance = (employeeId, leaveTypeId, totalDays, year) =>
+  client.post('/api/leave_balances', {
+    employee_id: employeeId, leave_type_id: leaveTypeId, total_days: totalDays, year,
+  });
+
 export const fetchResignations = () => client.get('/api/resignation_requests');
 
 export const resignationAction = (rid, action) =>
@@ -380,8 +397,10 @@ export const getAttendanceChallenge = (employeeId) =>
 export const syncOfflinePunches = (punches, device_id = null) =>
   client.post('/api/employee/sync_punches', { punches, device_id });
 
-export const submitLeaveRequest = (leave_date, reason) =>
-  client.post('/api/employee/leave_request', { leave_date, reason });
+// payload: utils/leaveForm.js buildLeavePayload() -- leave_date_start/_end,
+// leave_type_id, is_half_day + half_day_session, reason (the website's form).
+export const submitLeaveRequest = (payload) =>
+  client.post('/api/employee/leave_request', payload);
 
 export const submitResignation = (last_working_day, reason) =>
   client.post('/api/employee/resign', { last_working_day, reason });
@@ -415,6 +434,8 @@ export const requestOvertime = (date, start, end, reason) =>
   client.post('/api/employee/request_overtime', { date, start, end, reason });
 
 export const fetchMyOvertime = () => client.get('/api/employee/my_overtime');
+// Comp-off balance, rules and comp-off leave, as the website's comp-off page.
+export const fetchEmployeeCompOff = () => client.get('/api/employee/compoff');
 
 // Both return { ok, image_base64 } rather than a raw image stream -- same
 // reason as fetchSalaryReportExport above (axios in React Native has no
@@ -547,6 +568,9 @@ export const unlockPayroll = (year, month) => client.post('/api/payroll/unlock',
 // fetchSalaryReportExport below); saved with shareBase64File.
 export const fetchMyPayslipPdf = (year, month) =>
   client.get('/api/employee/payslip_pdf', { params: { year, month } });
+// The month's attendance report PDF (the website's attendance report), base64.
+export const fetchMyAttendancePdf = (year, month) =>
+  client.get('/api/employee/attendance_pdf', { params: { year, month } });
 
 export const fetchSalaryReportExport = (year, month) =>
   client.get('/api/payroll/salary_report_export', { params: { year, month } });

@@ -66,8 +66,18 @@ class TestApiRoleChecks:
         assert client.post("/api/attendance/checkin", json=body,
                            headers=_bearer(tokens["admin"])).status_code != 403
 
-    def test_adding_a_holiday_needs_admin_or_hr(self, client, db_engine, tokens):
+    def test_adding_a_holiday_needs_leaves_edit_access(self, client, db_engine, tokens):
+        """Like the website's /add_holiday, the app's add follows the role's
+        Leaves access in Roles & Access (it used to be a fixed admin/hr list)."""
         day = {"date": "2099-12-24", "name": "Route audit test"}
+        cur = db_engine.cursor()
+        cur.execute("SELECT role_key, access FROM role_permissions WHERE module='leaves' "
+                    "AND role_key IN ('hr','manager')")
+        saved = dict(cur.fetchall())
+        for role, access in (("hr", "edit"), ("manager", "view")):
+            cur.execute("INSERT INTO role_permissions (role_key, module, access) VALUES (%s,'leaves',%s) "
+                        "ON CONFLICT (role_key, module) DO UPDATE SET access=EXCLUDED.access", (role, access))
+        db_engine.commit()
         try:
             assert client.post("/api/holidays", json=day, headers=_bearer(tokens["manager"])).status_code == 403
             assert client.post("/api/holidays", json=day, headers=_bearer(tokens["hr"])).get_json()["ok"] is True
@@ -75,8 +85,13 @@ class TestApiRoleChecks:
             resp = client.get("/api/holidays", headers=_bearer(tokens["manager"]))
             assert resp.status_code == 200
         finally:
-            cur = db_engine.cursor()
             cur.execute("DELETE FROM holidays WHERE date='2099-12-24'")
+            for role in ("hr", "manager"):
+                if role in saved:
+                    cur.execute("UPDATE role_permissions SET access=%s WHERE role_key=%s AND module='leaves'",
+                                (saved[role], role))
+                else:
+                    cur.execute("DELETE FROM role_permissions WHERE role_key=%s AND module='leaves'", (role,))
             db_engine.commit()
             cur.close()
 
