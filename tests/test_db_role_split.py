@@ -231,59 +231,123 @@ def provisioner():
 
 
 @pytest.fixture
-def secure_audit_installed(owner_cur):
-    """Install public._hrzest_secure_audit as the owner and let the provisioner
-    EXECUTE it -- exactly what migrations.audit_integrity does at boot."""
+def tenant_reclaim_installed(owner_cur):
+    """Install public._hrzest_reclaim_tenant as the owner and let the
+    provisioner EXECUTE it -- exactly what migrations.audit_integrity does at
+    boot (migrations.audit_integrity.ensure_tenant_reclaim_function)."""
     from migrations import audit_integrity as ai
     prov = os.environ["DB_PROVISION_USER"]
-    owner_cur.execute(ai.secure_audit_installer_sql(
-        os.environ["DB_OWNER_USER"], [os.environ["DB_USER"], prov]))
-    owner_cur.execute("REVOKE ALL ON FUNCTION public._hrzest_secure_audit(text) FROM PUBLIC")
-    owner_cur.execute(f'GRANT EXECUTE ON FUNCTION public._hrzest_secure_audit(text) TO "{prov}"')
+    owner_cur.execute(ai.tenant_reclaim_installer_sql(os.environ["DB_OWNER_USER"]))
+    owner_cur.execute("REVOKE ALL ON FUNCTION public._hrzest_reclaim_tenant(text) FROM PUBLIC")
+    owner_cur.execute(f'GRANT EXECUTE ON FUNCTION public._hrzest_reclaim_tenant(text) TO "{prov}"')
     return True
 
 
 @requires_provision_split
-def test_secure_audit_reclaims_a_provisioner_made_audit_table(
-        owner_cur, provisioner, secure_audit_installed):
-    """The provisioner creates a tenant schema and its own audit_logs, then
-    hands it to the owner through public._hrzest_secure_audit (SECURITY
-    DEFINER). After that the provisioner no longer owns the table and cannot
-    rewrite or truncate it -- even though it created the schema. This is the
-    whole point of F01 stage 2."""
+def test_reclaim_hands_a_provisioner_made_schema_to_the_owner(
+        owner_cur, provisioner, tenant_reclaim_installed):
+    """The provisioner stands up a tenant schema, a data table and an audit
+    table (owning all three), then calls public._hrzest_reclaim_tenant. After
+    that the schema and every table are owner-owned, so the provisioner can
+    neither drop the schema nor drop/rewrite the audit table -- even though it
+    created them. This is the whole point of the F01 stage-2 cutover."""
     owner = os.environ["DB_OWNER_USER"]
     schema = "rolesplit_prov_it"
     owner_cur.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
     try:
-        # Provisioner stands up a tenant schema and its own audit table...
+        # Provisioner stands up a schema it owns, with a data table and an
+        # audit table, and while it owns them it can mutate them.
         provisioner.execute(f"CREATE SCHEMA {schema}")
+        provisioner.execute(f"CREATE TABLE {schema}.employees (id bigserial PRIMARY KEY, name text)")
         provisioner.execute(
             f"CREATE TABLE {schema}.audit_logs "
             "(id bigserial PRIMARY KEY, actor text, action text, created_at timestamptz DEFAULT now())")
         provisioner.execute(f"INSERT INTO {schema}.audit_logs (actor, action) VALUES ('p','x')")
-        # ...and while it still owns the table it can rewrite it.
         provisioner.execute(f"UPDATE {schema}.audit_logs SET action='y'")
 
-        # Hand the schema's audit objects to the owner via the primitive.
-        provisioner.execute(f"SELECT public._hrzest_secure_audit('{schema}')")
+        # Hand the whole schema to the owner via the SECURITY DEFINER function.
+        provisioner.execute(f"SELECT public._hrzest_reclaim_tenant('{schema}')")
 
-        # Ownership has moved to the owner role...
-        provisioner.execute(
-            "SELECT tableowner FROM pg_tables WHERE schemaname=%s AND tablename='audit_logs'", (schema,))
+        # The schema and both tables now belong to the owner...
+        provisioner.execute("SELECT nspowner::regrole::text FROM pg_namespace WHERE nspname=%s", (schema,))
         assert provisioner.fetchone()[0] == owner
-        # ...so the provisioner can no longer rewrite history or re-take control.
+        provisioner.execute(
+            "SELECT tablename, tableowner FROM pg_tables WHERE schemaname=%s ORDER BY tablename", (schema,))
+        assert dict(provisioner.fetchall()) == {"audit_logs": owner, "employees": owner}
+
+        # ...so the provisioner can no longer rewrite the audit trail, drop the
+        # audit table, or drop the schema out from under it.
         _denied(provisioner, f"UPDATE {schema}.audit_logs SET action='nope'")
         _denied(provisioner, f"DELETE FROM {schema}.audit_logs")
         _denied(provisioner, f"TRUNCATE {schema}.audit_logs")
-        _denied(provisioner, f"ALTER TABLE {schema}.audit_logs ADD COLUMN sneaky text")
+        _denied(provisioner, f"DROP TABLE {schema}.audit_logs")
+        _denied(provisioner, f"DROP SCHEMA {schema} CASCADE")
 
         # The reclaim is idempotent (re-running changes nothing, raises nothing).
-        provisioner.execute(f"SELECT public._hrzest_secure_audit('{schema}')")
+        provisioner.execute(f"SELECT public._hrzest_reclaim_tenant('{schema}')")
     finally:
         owner_cur.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
 
 
 @requires_provision_split
-def test_secure_audit_rejects_an_unsafe_schema_name(provisioner, secure_audit_installed):
+def test_reclaim_rejects_an_unsafe_or_missing_schema_name(provisioner, tenant_reclaim_installed):
     with pytest.raises(psycopg2.errors.RaiseException):
-        provisioner.execute("SELECT public._hrzest_secure_audit('bad; drop schema public')")
+        provisioner.execute("SELECT public._hrzest_reclaim_tenant('bad; drop schema public')")
+    with pytest.raises(psycopg2.errors.RaiseException):
+        provisioner.execute("SELECT public._hrzest_reclaim_tenant('definitely_not_a_schema')")
+
+
+@requires_provision_split
+def test_create_then_secure_tenant_schema(owner_cur, tenant_reclaim_installed):
+    """The two database-layer helpers the cutover wires into signup:
+    create_tenant_schema creates the schema as the provisioner (it owns it),
+    and secure_tenant_schema hands it and its tables back to the owner."""
+    prov = os.environ["DB_PROVISION_USER"]
+    owner = os.environ["DB_OWNER_USER"]
+    schema = "rolesplit_e2e_it"
+    owner_cur.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+    try:
+        database.create_tenant_schema(schema)
+        owner_cur.execute("SELECT nspowner::regrole::text FROM pg_namespace WHERE nspname=%s", (schema,))
+        assert owner_cur.fetchone()[0] == prov       # the provisioner made (and owns) it
+
+        # Stand in for the tenant migrations: a provisioner-owned audit table.
+        with database.provision_privileges():
+            pool, conn = database._borrow()
+            try:
+                conn.cursor().execute(
+                    f"CREATE TABLE {schema}.audit_logs (id bigserial PRIMARY KEY, actor text)")
+            finally:
+                pool.putconn(conn)
+
+        database.secure_tenant_schema(schema)
+        owner_cur.execute("SELECT nspowner::regrole::text FROM pg_namespace WHERE nspname=%s", (schema,))
+        assert owner_cur.fetchone()[0] == owner       # schema now owner-owned
+        owner_cur.execute(
+            "SELECT tableowner FROM pg_tables WHERE schemaname=%s AND tablename='audit_logs'", (schema,))
+        assert owner_cur.fetchone()[0] == owner       # and so is its audit table
+    finally:
+        owner_cur.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+
+
+@requires_provision_split
+def test_provisioning_privileges_borrows_as_the_provisioner(provisioner):
+    """database.provisioning_privileges() routes borrowed connections to the
+    scoped provisioner when it is configured, and to the owner otherwise -- the
+    wiring that makes the cutover run signup as the provisioner."""
+    with database.provisioning_privileges():
+        pool, conn = database._borrow()
+        try:
+            cur = conn.cursor()
+            cur.execute("SELECT current_user")
+            assert cur.fetchone()[0] == os.environ["DB_PROVISION_USER"]
+        finally:
+            pool.putconn(conn)
+    with database.owner_privileges():
+        pool, conn = database._borrow()
+        try:
+            cur = conn.cursor()
+            cur.execute("SELECT current_user")
+            assert cur.fetchone()[0] == os.environ["DB_OWNER_USER"]
+        finally:
+            pool.putconn(conn)
