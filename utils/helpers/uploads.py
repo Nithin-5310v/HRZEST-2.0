@@ -2,6 +2,7 @@
 """helpers: upload validation, malware scanning (ClamAV), logo / application-document storage"""
 import os
 import re
+import secrets
 from extensions import app_log, log_security_event
 
 
@@ -313,5 +314,10 @@ def save_application_document(file_storage, application_id, doc_kind):
     if not ok:
         return None, err
     ext = os.path.splitext(file_storage.filename)[1].lower()
+    # A new name for every upload: with one fixed name per kind, a re-upload
+    # that failed on a later document had already overwritten this one, so an
+    # approved review pointed at a file nobody reviewed (security review
+    # 2026-12-15). _save_application_documents() switches the references in
+    # one update once every document is saved, then removes the old files.
     return save_private(current_app.root_path, file_storage,
-                        f"tenant_applications/{int(application_id)}/{doc_kind}{ext}")
+                        f"tenant_applications/{int(application_id)}/{doc_kind}-{secrets.token_hex(8)}{ext}")
