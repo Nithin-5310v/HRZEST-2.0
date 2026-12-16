@@ -2,19 +2,18 @@
 """employees: JSON API for the mobile app: list/register/detail/edit/delete, org chart"""
 import os
 from database import get_db_connection, transaction
-from extensions import app_log, limiter
+from extensions import app_log, limiter, log_security_event
 from flask import g, jsonify, request
 from qr_generator import generate_qr
 from utils import employee_delete
 from utils.auth import (
-    api_required, api_require_access, api_role_required, generate_password_hash, validate_new_password,
+    api_required, api_require_access, generate_password_hash, validate_new_password,
 )
 from utils.billing_notices import notify_employee_added
 from utils.face_utils import _face_recognition_available, face_recognition, detection_array
 from utils.helpers import (
     _audit,
     _validate_image_file,
-    audit_changes,
     add_employee_seat_cap_check,
     amount,
     can_access,
@@ -190,69 +189,121 @@ def api_register_employee():
     return jsonify({"ok": True, "msg": f"Employee {name} registered."})
 
 
+def _iso(v):
+    return v.isoformat() if hasattr(v, "isoformat") else (str(v) if v is not None else None)
+
+
 @employees_bp.route("/api/employees/<emp_id>", methods=["GET"])
 @api_required
-@api_role_required("admin", "hr")
+@api_require_access("employees")   # as the website's /employee_profile
 @limiter.limit("30 per minute")
 @data_cache("employees")
 def api_employee_detail(emp_id):
-    # Team scope: this returns salary_per_day (security review 2026-11-20).
-    from utils.helpers import hr_scope_denied
+    """The website's employee profile for the app (manage.employee_profile_context):
+    the caller's team only; Aadhaar/PAN/bank account/UAN masked and daily
+    pay hidden unless the caller is the owner Administrator."""
     if hr_scope_denied(emp_id):
-        return jsonify({"ok": False, "msg": "Employee not found"}), 404
+        return jsonify({"ok": False, "msg": "Not found: that employee isn't in your team."}), 404
+    from .manage import employee_profile_context
+    clearance = _token_role() in ("admin", "superadmin")
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
-    cursor.execute("""
-        SELECT e.employee_id, e.name, e.email, e.role, e.date_of_joining,
-               s.salary_per_day
-        FROM employees e
-        LEFT JOIN salary_config s ON e.employee_id = s.employee_id
-        WHERE e.employee_id = %s
-    """, (emp_id,))
-    row = cursor.fetchone()
-    cursor.close()
-    db.close()
-    if not row:
-        return jsonify({"ok": False, "msg": "Employee not found"}), 404
+    try:
+        ctx = employee_profile_context(cursor, emp_id, clearance)
+        if ctx is None:
+            return jsonify({"ok": False, "msg": "Not found: no such employee."}), 404
+        cursor.execute("SELECT manager_id, work_lat, work_lon, COALESCE(access_role, '') "
+                       "FROM employees WHERE employee_id=%s", (emp_id,))
+        extra = cursor.fetchone() or (None, None, None, "")
+    finally:
+        cursor.close()
+        db.close()
+    if clearance:
+        from flask import g as _g
+        log_security_event("data.reveal", "Admin viewed unmasked PII on employee profile (app)",
+                           level="WARNING", identifier=getattr(_g, "api_user", None),
+                           resource_type="employee_profile", resource_id=emp_id)
+    e = ctx["emp"]
+    att = ctx["att"] or (0, 0, 0, 0, 0)
+    payroll_view = clearance or can_access("payroll", "view", role=_token_role())
     return jsonify({"ok": True, "employee": {
-        "employee_id": row[0], "name": row[1], "email": row[2],
-        "role": row[3], "date_of_joining": str(row[4]) if row[4] else None,
-        "salary_per_day": float(amount(row[5]))
-    }})
+        "employee_id": e[0], "name": e[1], "email": decrypt_pii(e[2]), "role": e[3],
+        "phone": decrypt_pii(e[4]), "gender": e[5], "dob": _iso(e[6]), "blood_group": e[7],
+        "date_of_joining": _iso(e[8]), "department": e[9], "manager_name": e[10], "manager_id": extra[0],
+        "work_mode": e[11] or "office", "work_lat": extra[1], "work_lon": extra[2],
+        "address": e[12], "city": e[13], "state": e[14], "pincode": e[15],
+        "ec_name": e[16], "ec_phone": e[17], "ec_rel": e[18],
+        "aadhar_number": e[19], "pan_number": e[20], "bank_name": e[21], "bank_account": e[22],
+        "bank_ifsc": e[23], "uan_number": e[24], "about_me": e[25], "has_photo": bool(e[26]),
+        "shift_id": e[27], "shift_name": ctx["shift_name"], "has_access_role": bool(extra[3]),
+        "assigned_hr": ctx["assigned_hr"], "assigned_hr_label": ctx["assigned_hr_label"],
+        "salary_per_day": (float(amount(ctx["salary_per_day"])) if ctx["salary_per_day"] is not None
+                           and payroll_view else None),
+        "salary_hidden": bool(ctx["salary_hidden"]) or (ctx["salary_per_day"] is not None and not payroll_view),
+    }, "month": {
+        "days": int(att[0] or 0), "present": int(att[1] or 0), "absent": int(att[2] or 0),
+        "late": int(att[3] or 0), "half_days": int(att[4] or 0),
+    }, "recent_attendance": [
+        {"date": _iso(r[0]), "login_time": _iso(r[1]), "logout_time": _iso(r[2]), "status": r[3],
+         "attendance_type": r[4]} for r in ctx["recent_att"]
+    ], "leave_used": [{"type": r[0] or "Leave", "days": int(r[1] or 0)} for r in ctx["leave_used"]],
+        "pending_leaves": int(ctx["pending_leaves"] or 0), "open_tickets": int(ctx["open_tickets"] or 0),
+        "pii_masked": not clearance})
+
+
+@employees_bp.route("/api/employees/form_options", methods=["GET"])
+@api_required
+@api_require_access("employees", "edit")
+def api_employee_form_options():
+    """The pickers on the app's Add / Edit Employee form, as the website's
+    form fills them: departments, shifts, possible managers (the caller's
+    team), the HRs an employee can be assigned to (not offered to an HR,
+    who can't reassign), and whether the monthly salary can be set (Payroll
+    edit access)."""
+    from blueprints.hr_team import hr_choices
+    from utils.auth import HR_ROLE
+    role = _token_role()
+    _scope, _scope_args = hr_scope_column(alias="e")
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    try:
+        cursor.execute("SELECT DISTINCT department FROM employees WHERE department IS NOT NULL "
+                       "AND department <> '' ORDER BY department")
+        departments = [r[0] for r in cursor.fetchall()]
+        cursor.execute("SELECT id, name, start_time, end_time FROM shifts ORDER BY name")
+        shifts = [{"id": r[0], "name": r[1], "start_time": _iso(r[2]), "end_time": _iso(r[3])}
+                  for r in cursor.fetchall()]
+        cursor.execute(f"SELECT e.employee_id, e.name FROM employees e "  # nosec B608 -- fixed fragment
+                       f"WHERE COALESCE(e.is_active, 1) = 1 {_scope} ORDER BY e.name", _scope_args)
+        managers = [{"employee_id": r[0], "name": r[1]} for r in cursor.fetchall()]
+        can_reassign = role != HR_ROLE
+        hrs = [{"username": u, "label": lbl} for u, lbl in hr_choices(cursor)] if can_reassign else []
+    finally:
+        cursor.close()
+        db.close()
+    return jsonify({"ok": True, "departments": departments, "shifts": shifts, "managers": managers,
+                    "hr_options": hrs, "can_reassign_hr": can_reassign,
+                    "can_set_salary": can_access("payroll", "edit", role=role),
+                    "work_modes": [{"value": "office", "label": "Office"},
+                                   {"value": "wfh", "label": "Work from home"}]})
 
 
 @employees_bp.route("/api/employees/<emp_id>", methods=["PUT"])
 @api_required
 @api_require_access("employees", "edit")   # as the website's edit_employee
 def api_edit_employee(emp_id):
+    """The website's Edit Employee for the app, through the same
+    save_employee_edit(): only the fields sent change (older app versions
+    send name, email, role and date_of_joining), with the same rules on
+    team, sign-in email and assigned HR."""
     if hr_scope_denied(emp_id):
         return jsonify({"ok": False, "msg": "Access denied: that employee isn't in your team."}), 403
-    data = request.get_json() or {}
-    name = data.get("name", "").strip()
-    email = data.get("email", "").strip() or None
-    role = data.get("role", "").strip() or None
-    date_of_joining = data.get("date_of_joining", "").strip() or None
-    if not name:
-        return jsonify({"ok": False, "msg": "name required"}), 400
-    db = get_db_connection()
-    cursor = db.cursor(buffered=True)
-    cursor.execute("SELECT name, email, role, date_of_joining FROM employees WHERE employee_id=%s", (emp_id,))
-    _prev_row = cursor.fetchone()
-    _before = dict(zip(("name", "email", "role", "date_of_joining"), _prev_row)) if _prev_row else {}
-    _before["email"] = decrypt_pii(_before.get("email"))
-    _enc_email, _email_bidx = encrypt_contact("email", email)
-    cursor.execute(
-        "UPDATE employees SET name=%s, email=%s, email_bidx=%s, role=%s, date_of_joining=%s WHERE employee_id=%s",
-        (name, _enc_email, _email_bidx, role, date_of_joining, emp_id)
-    )
-    db.commit()
-    cursor.close()
-    db.close()
-    if _prev_row:
-        audit_changes("update_employee", "employees", emp_id, _before,
-                      {"name": name, "email": email, "date_of_joining": date_of_joining}, hidden=("email",))
-        audit_changes("update_employee_role", "employees", emp_id, _before, {"role": role})
-    return jsonify({"ok": True, "msg": "Employee updated."})
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not data:
+        return jsonify({"ok": False, "msg": "Validation error: send the fields to change."}), 400
+    from .manage import save_employee_edit
+    status, msg = save_employee_edit(emp_id, data, partial=True)
+    return jsonify({"ok": status == 200, "msg": msg}), status
 
 
 @employees_bp.route("/api/employees/<emp_id>/photo", methods=["POST"])
