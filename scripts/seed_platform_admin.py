@@ -14,7 +14,11 @@ An existing account is never changed by accident. Running this again for a
 username that already exists stops without changing anything, unless
 --reset is given. --reset sets a new password (and a new email, if --email
 is given), signs out every console session opened with the old password,
-and cancels any sign-in code already sent.
+cancels any sign-in code already sent, removes the account's authenticator
+app and lifts any sign-in or authenticator lock. That is the recovery for an
+operator who lost their phone or is locked out: after it they sign in with
+the new password and the emailed code, and add an authenticator app again
+(the console sends them straight there when PLATFORM_ADMIN_REQUIRE_TOTP=true).
 
 Each create and reset is recorded as a security event
 (auth.platform_admin_created / auth.platform_admin_password_reset), shown in
@@ -128,12 +132,21 @@ def seed(username, password, email=None, reset=False):
             )
             cur.execute("DELETE FROM login_otp_challenges WHERE kind=%s AND username=%s",
                         ("platform_admin", username))
-            # A reset also lifts a sign-in lock, so the owner isn't kept out
-            # by someone else's wrong guesses (blueprints/platform_admin/auth.py).
+            # A reset also lifts a sign-in or authenticator lock, so the owner
+            # isn't kept out by someone else's wrong guesses
+            # (blueprints/platform_admin/auth.py, utils/platform_totp.py).
             cur.execute("SELECT to_regclass('login_attempts') IS NOT NULL")
             if cur.fetchone()[0]:
-                cur.execute("DELETE FROM login_attempts WHERE identifier=%s AND attempt_type=%s",
-                            (_lockout_key(username), "platform_admin"))
+                cur.execute("DELETE FROM login_attempts WHERE identifier=%s AND attempt_type = ANY(%s)",
+                            (_lockout_key(username), ["platform_admin", "platform_totp"]))
+            # ...and removes the authenticator app: the recovery for an
+            # operator who lost their phone. Moving totp_enabled_at to NULL is
+            # part of the session version too, like password_changed_at.
+            cur.execute("SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() "
+                        "AND table_name='platform_admins' AND column_name='totp_secret'")
+            if cur.fetchone():
+                cur.execute("UPDATE platform_admins SET totp_secret=NULL, totp_last_step=NULL, "
+                            "totp_enabled_at=NULL WHERE username=%s", (username,))
         else:
             cur.execute("INSERT INTO platform_admins (username, password, email) VALUES (%s, %s, %s)",
                         (username, hashed, email))
@@ -159,7 +172,7 @@ def _record(outcome, username, email_changed):
     else:
         log_security_event("auth.platform_admin_password_reset",
                            "Platform admin password reset with scripts/seed_platform_admin.py; "
-                           "older console sessions are signed out",
+                           "older console sessions are signed out and any authenticator app is removed",
                            level="WARNING", identifier=username, run_by=run_by,
                            email_changed=email_changed)
 
@@ -169,7 +182,8 @@ def main(argv=None, stdin=None):
     ap.add_argument("--username", required=True)
     ap.add_argument("--email", help="Required for a new account. With --reset, changes where sign-in codes go.")
     ap.add_argument("--reset", action="store_true",
-                    help="Give an existing account a new password and sign out its sessions.")
+                    help="Give an existing account a new password, sign out its sessions and remove its "
+                         "authenticator app.")
     ap.add_argument("--password-stdin", action="store_true",
                     help="Read the password from the first line of standard input instead of prompting.")
     ap.add_argument("--password", help=argparse.SUPPRESS)  # kept for old runbooks; warns
@@ -203,7 +217,8 @@ def main(argv=None, stdin=None):
         print(f"Platform admin '{username}' created. Sign in at /super_admin/login; "
               f"the sign-in code is sent to {email}.")
     else:
-        print(f"Password for '{username}' reset. Console sessions opened with the old password are signed out.")
+        print(f"Password for '{username}' reset. Console sessions opened with the old password are signed out, "
+              "and any authenticator app was removed: add one again after signing in.")
         if email_changed:
             print(f"Sign-in codes now go to {email} instead of {current_email}.")
     return 0

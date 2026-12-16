@@ -125,6 +125,12 @@ for _name in _EXTERNAL_SERVICE_VARS + tuple(k for k in os.environ if k.startswit
 # Online payments on (blank = on), whatever the developer's .env says;
 # tests/test_payments_switch.py switches them off per test.
 os.environ["PAYMENTS_ENABLED"] = ""
+# The platform console's network allow-list and authenticator requirement
+# (utils/platform_access.py, PLATFORM_ADMIN_REQUIRE_TOTP) off, whatever the
+# developer's .env says; tests/test_platform_console_hardening_2026_12_15.py
+# turns them on per test.
+os.environ["PLATFORM_ADMIN_ALLOWED_CIDRS"] = ""
+os.environ["PLATFORM_ADMIN_REQUIRE_TOTP"] = ""
 
 # The mobile/API check-in routes now refuse a punch that omits coordinates when
 # the company's location setting is on (MOBILE_REQUIRE_LOCATION, default true in
@@ -240,6 +246,10 @@ flask_app.config["REQUIRE_EMAIL_2FA"] = False
 # Same for the Payout Settings step-up (tests/test_disbursement.py turns it on
 # for the tests of the gate itself).
 flask_app.config["REQUIRE_PAYOUT_2FA"] = False
+# And the platform console's password re-confirmation before deleting or
+# suspending a company or changing the rate (most of the suite posts to those
+# routes from a session built directly; the gate's own tests turn it on).
+flask_app.config["PLATFORM_ADMIN_STEP_UP"] = False
 
 # Make utils/async_writer.py's background-thread write queue run
 # synchronously for the whole suite -- see set_synchronous_mode()'s
