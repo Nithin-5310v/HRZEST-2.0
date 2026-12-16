@@ -1,12 +1,14 @@
 # -*- coding: utf-8 -*-
 """employee_portal: self-service profile, bank details, experience, education, photo (web)"""
+import os
+
 from database import get_db_connection
 from extensions import log_security_event
 from flask import redirect, request
 from utils.auth import any_user_required
 from utils.face_utils import _face_recognition_available, detection_array, face_recognition
 from utils.helpers import (
-    _audit, _validate_image_file, encrypt_contact, encrypt_pii, tpath,
+    _audit, _validate_image_file, admin_actor, encrypt_contact, encrypt_pii, tpath,
     own_record_denied, self_service_emp_id, self_service_return_path,
 )
 from utils.storage import save_image
@@ -185,6 +187,35 @@ def _photo_error_code(err):
     return "bad_format"
 
 
+PHOTO_MANAGED_BY_HR_MSG = "Your check-in photo is managed by HR. Ask HR to update it."
+
+
+def own_photo_change_refused(emp_id, channel):
+    """True (and logged) when emp_id already has a check-in photo on file and
+    the caller isn't the owner Administrator. Face check-in matches against
+    this photo (employees.face_image), so an employee swapping in a friend's
+    face let the friend check in for them (security review 2026-12-15). An
+    employee may set their own photo only when none is on file -- none
+    recorded, or its file gone, which check-in can't match against either;
+    after that HR changes it from the employee's page. Used by
+    /update_my_photo and the app's /api/employee/photo."""
+    if admin_actor()[1] in ("admin", "superadmin"):
+        return False  # the owner changes any photo from the admin side anyway
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    try:
+        cursor.execute("SELECT face_image FROM employees WHERE employee_id=%s", (emp_id,))
+        row = cursor.fetchone()
+    finally:
+        cursor.close()
+        db.close()
+    if not (row and row[0] and os.path.exists(row[0])):
+        return False
+    log_security_event("employee.photo_change_refused", "Employee tried to replace their own check-in photo",
+                       level="WARNING", identifier=emp_id, channel=channel)
+    return True
+
+
 @employee_portal_bp.route("/update_my_photo", methods=["POST"])
 @any_user_required
 def update_my_photo():
@@ -199,6 +230,8 @@ def update_my_photo():
         log_security_event("access.denied", "Role-holder tried to replace their own check-in photo",
                            level="WARNING", identifier=emp_id)
         return redirect(self_service_return_path("?photo_error=own_record#my-profile"))
+    if own_photo_change_refused(emp_id, "web"):
+        return redirect(self_service_return_path("?photo_error=managed_by_hr#my-profile"))
     file = request.files.get("photo")
     ok, err = _validate_image_file(file, person_photo=True)
     if not ok:

@@ -118,10 +118,12 @@ ALLOWED_UNGUARDED = {
     "auth.webauthn_registration_options": "gated by _wa_authorize_enrollment",
     "auth.webauthn_authentication_options": "challenge issuance",
     "auth.webauthn_verify_challenge": "verifies a WebAuthn assertion",
-    "auth.api_kiosk_enroll_face_verify": "kiosk face match gates enrollment",
+    "auth.api_kiosk_enroll_face_verify": "kiosk face match; on a match emails a one-time code (rate-limited)",
+    "auth.api_kiosk_enroll_code_verify": ("kiosk enrolment code from the face-matched session; "
+                                          "5 tries, 10 minutes (rate-limited)"),
     "auth.webauthn_register": "requires enrollment authorization in session",
     "auth.webauthn_unenroll": "checks session inline",
-    "auth.webauthn_register_kiosk": "requires prior kiosk face match + challenge",
+    "auth.webauthn_register_kiosk": "requires prior kiosk face match + emailed code + challenge",
 
     # ── checks the session inline ──
     # (Routes taking a session OR a Bearer token use

@@ -17,6 +17,7 @@ from utils.storage import save_image
 from utils.tenant_files import face_photo_path
 from utils.data_cache import data_cache
 from . import _fmt_t, employee_portal_bp
+from .profile import PHOTO_MANAGED_BY_HR_MSG, own_photo_change_refused
 
 
 @employee_portal_bp.route("/api/employee/salary", methods=["GET"])
@@ -390,9 +391,13 @@ def api_delete_my_education(entry_id):
 @employee_portal_bp.route("/api/employee/photo", methods=["POST"])
 @employee_api_required
 def api_employee_upload_photo():
+    """The app's twin of /update_my_photo: an employee sets their check-in
+    photo only when none is on file; replacing it goes through HR."""
     from flask import g as _g
     from PIL import Image
     emp_id = _g.api_emp_id
+    if own_photo_change_refused(emp_id, "app"):
+        return jsonify({"ok": False, "msg": PHOTO_MANAGED_BY_HR_MSG}), 403
     file = request.files.get("photo")
     ok, err = _validate_image_file(file, person_photo=True)
     if not ok:

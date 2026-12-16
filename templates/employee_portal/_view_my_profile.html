@@ -21,6 +21,7 @@
           {% elif _photo_err == 'blocked' %}Upload blocked: the photo couldn't be checked for viruses right now. Please try again in a few minutes.
           {% elif _photo_err == 'no_file' %}No photo selected: please choose a photo to upload.
           {% elif _photo_err == 'own_record' %}Not changed: your photo is the one face check-in matches against, so the Administrator changes it for you.
+          {% elif _photo_err == 'managed_by_hr' %}Your check-in photo is managed by HR. Ask HR to update it.
           {% elif _photo_err == 'bad_format' %}File type not allowed: please choose a JPG or PNG photo of up to {{ photo_max_mb }} MB.
           {% else %}Photo upload failed: the photo couldn't be saved. Please try again.{% endif %}
         </div>
