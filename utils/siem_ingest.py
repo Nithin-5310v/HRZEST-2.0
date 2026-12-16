@@ -70,7 +70,7 @@ _SYSLOG_RE = re.compile(
     r"^(?:<(?P<pri>\d{1,3})>)?"  # optional PRI
     r"(?:(?P<rfc5424>\d{1,3}) )?"  # RFC 5424 version
     r"(?P<ts>[A-Z][a-z]{2} [ 0-9]\d \d{2}:\d{2}:\d{2}|"
-    r"\d{4}-\d{2}T\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)\s+"
+    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)\s+"
     r"(?P<host>\S+)\s+"
     r"(?P<proc>[A-Za-z0-9_.\-/]+)(?:\[(?P<pid>\d+)\])?:?\s*"
     r"(?P<msg>.*)$"
@@ -497,7 +497,9 @@ PARSERS = {
 # ── syslog timestamp ─────────────────────────────────────────────────
 def _syslog_epoch(line, now=None):
     """The RFC 3164/5424 timestamp at the line's start, as epoch seconds, or
-    None. RFC 3164 has no year, so the current one is assumed (like rsyslog)."""
+    None. RFC 3164 has no year: the one at `now` is assumed (like rsyslog),
+    and last year's when that would put the line more than a day ahead (a
+    Dec 31 line read on Jan 1)."""
     m = _SYSLOG_RE.match(line)
     if not m:
         return None
@@ -513,15 +515,13 @@ def _syslog_epoch(line, now=None):
         parts = ts.split()
         day, clock = parts[1], parts[2]
         hh, mm, ss = clock.split(":")
-        dt = datetime.datetime(
-            datetime.datetime.now().year,
-            _MONTHS[parts[0]],
-            int(day),
-            int(hh),
-            int(mm),
-            int(ss),
-        )
-        return dt.timestamp()
+        now = time.time() if now is None else now
+        year = datetime.datetime.fromtimestamp(now).year
+        fields = (_MONTHS[parts[0]], int(day), int(hh), int(mm), int(ss))
+        epoch = datetime.datetime(year, *fields).timestamp()
+        if epoch > now + 86400:
+            epoch = datetime.datetime(year - 1, *fields).timestamp()
+        return epoch
     except (ValueError, KeyError, IndexError, OverflowError):
         return None
 

@@ -50,6 +50,17 @@ def signed(payload=None, *, secret=SECRET, ts=None, message=None):
     }
 
 
+_MON = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def stamp(seconds_ago=300):
+    """An RFC 3164 timestamp a few minutes back. The console's views read the
+    last 24 hours, so a fixed date would age out of them a day later."""
+    t = time.localtime(time.time() - seconds_ago)
+    return "%s %2d %s" % (_MON[t.tm_mon - 1], t.tm_mday, time.strftime("%H:%M:%S", t))
+
+
 def post_lines(client, lines, collector=COLLECTOR, hostname="web01", **kw):
     payload = {"collector": collector, "hostname": hostname, "lines": lines}
     body, headers = signed(payload, **kw)
@@ -165,6 +176,42 @@ def test_invalid_batches_refused(client, db_engine):
     assert db_rows(db_engine) == []
 
 
+# ── syslog timestamps (utils/siem_ingest._syslog_epoch) ──────────────
+def test_iso_and_rfc5424_timestamps_are_read():
+    """ISO 8601 stamps (rsyslog's high-precision file format, the default
+    for /var/log/auth.log on current Ubuntu) and RFC 5424 headers keep the
+    line's own time and its process tag."""
+    import datetime as _dt
+
+    want = _dt.datetime(2026, 12, 16, 9, 12, 1, tzinfo=_dt.timezone.utc).timestamp()
+    for line in (
+        "2026-12-16T09:12:01Z web01 sshd[4321]: Failed password for root from 203.0.113.7 port 22 ssh2",
+        "2026-12-16T14:42:01.250000+05:30 web01 sshd[4321]: Failed password for root from 203.0.113.7 port 22 ssh2",
+        "<38>1 2026-12-16T09:12:01Z web01 sshd 4321 - - Failed password for root from 203.0.113.7 port 22 ssh2",
+    ):
+        assert int(siem_ingest._syslog_epoch(line)) == int(want), line
+        row = siem_ingest.normalize_line(line, COLLECTOR, "web01", now=want + 3600)
+        assert row["kind"] == "ssh", line
+        assert int(row["occurred_at"]) == int(want), line
+
+
+def test_rfc3164_year_comes_from_the_reading_clock():
+    import datetime as _dt
+
+    def read(line, at):
+        return _dt.datetime.fromtimestamp(siem_ingest._syslog_epoch(line, at))
+
+    jan1 = _dt.datetime(2027, 1, 1, 0, 5).timestamp()
+    # a Dec 31 line read just after midnight is last year's, not 12 months ahead
+    assert read("Dec 31 23:59:00 web01 sshd[1]: x", jan1) == _dt.datetime(2026, 12, 31, 23, 59)
+    assert read("Jan  1 00:01:00 web01 sshd[1]: x", jan1) == _dt.datetime(2027, 1, 1, 0, 1)
+    # a little clock skew ahead is not a year back
+    assert read("Jan  1 03:00:00 web01 sshd[1]: x", jan1) == _dt.datetime(2027, 1, 1, 3, 0)
+    # the year is the reading clock's, not the wall clock's
+    mid = _dt.datetime(2025, 6, 1, 12, 0).timestamp()
+    assert read("Jun  1 11:00:00 web01 sshd[1]: x", mid) == _dt.datetime(2025, 6, 1, 11, 0)
+
+
 # ── the console's SIEM view ──────────────────────────────────────────
 def test_console_siem_endpoints(db_engine, soc):
     siem_ingest.ingest(
@@ -172,8 +219,8 @@ def test_console_siem_endpoints(db_engine, soc):
             "collector": COLLECTOR,
             "hostname": "web01",
             "lines": [
-                "Dec 15 09:12:01 web01 sshd[4321]: Failed password for root from 203.0.113.7 port 40222 ssh2",
-                "Dec 15 09:16:00 dc01 Windows: EventID 4625: Logon failed. Account Name: bob",
+                stamp(600) + " web01 sshd[4321]: Failed password for root from 203.0.113.7 port 40222 ssh2",
+                stamp(300) + " dc01 Windows: EventID 4625: Logon failed. Account Name: bob",
                 "noise line that stays raw",
             ],
         }
@@ -196,7 +243,7 @@ def test_csv_export_is_analyst_only(db_engine, soc):
 
     siem_ingest.ingest(
         {"collector": COLLECTOR, "hostname": "web01", "lines": [
-            "Dec 15 09:12:01 web01 sshd[4321]: Failed password for root from 203.0.113.7 port 40222 ssh2"]})
+            stamp() + " web01 sshd[4321]: Failed password for root from 203.0.113.7 port 40222 ssh2"]})
     viewer, _ = soc("vic", "viewer")
     assert viewer.get("/socperson/api/siem/events.csv").status_code == 403
     ann, _ = soc("ann", "analyst")
