@@ -21,7 +21,7 @@ from utils.attendance_utils import is_company_working_day, scan_overtime
 from utils import overtime as ot
 from utils import overtime_requests as otr
 from utils.auth import (
-    admin_required, employee_required, any_user_required, api_required, employee_api_required, api_role_required,
+    admin_required, employee_required, any_user_required, api_required, employee_api_required,
     require_access, api_require_access, MANAGER_ROLE, role_required,
 )
 from utils.helpers import (
@@ -39,18 +39,11 @@ from utils.data_cache import data_cache
 
 leave_bp = Blueprint("leave", __name__)
 
-# Roles allowed to read or act on another employee's leave/resignation/
-# overtime request. Previously these routes only checked @admin_required /
-# @api_required (any logged-in admin-side session or valid admin API
-# token, regardless of role) with no role restriction at all -- meaning a
-# soc_analyst account, which every other sensitive admin route treats as
-# lower-privilege (see utils/dlp.py's PII-clearance tier), could read and
-# approve/reject every employee's leave, resignation, and overtime data
-# company-wide. There is no per-team/manager-owns-employee scoping in this
-# codebase today (admin_users carries a role, not a link to specific
-# employees), so this is a role-tier gate, not team-scoped visibility --
-# see the PR description for why that's the deliberate scope of this fix.
-_LEAVE_APPROVER_ROLES = ("admin", "hr", "manager")
+# The app's approval routes (leave, resignations, overtime, holidays) follow
+# Settings -> Roles & Access like their website pages (api_require_access), and
+# the caller's team scope. They used to allow a fixed admin/hr/manager list --
+# added so a soc_analyst token couldn't approve leave; a role with no access
+# granted (soc_analyst included) is refused by api_require_access too.
 
 
 @leave_bp.route("/add_holiday", methods=["POST"])
@@ -114,7 +107,7 @@ def delete_holiday(hid):
 
 @leave_bp.route("/api/holidays/<int:hid>", methods=["DELETE"])
 @api_required
-@api_role_required("admin", "hr")
+@api_require_access("leaves", "edit")
 def api_delete_holiday(hid):
     """Bearer-token twin of delete_holiday() -- adding one already exists
     at POST /api/holidays (api_holidays() below), deleting one didn't."""
@@ -279,17 +272,12 @@ def _email_admins_leave_request(emp_id, emp_name, date_label, reason):
             app_log.error("Leave request notification email failed: %s", e)
 
 
-@leave_bp.route("/leave_balance")
-@admin_required
-@require_access("leaves")
-def leave_balance():
-    db = get_db_connection()
-    cursor = db.cursor(buffered=True)
-    year = int_param(request.args.get("year", company_today().year))
-
-    co = get_company_settings()
-    pending_leaves, pending_resignations, pending_tickets = get_pending_counts()
-
+def _leave_balance_grid(cursor, db, year):
+    """(leave_types, emp_balances) for one year: every active leave type and,
+    per employee in the caller's team, each type's total / used / remaining.
+    Shared by the website's /leave_balance page and the app's
+    /api/leave_balances. Employees without a balance row get the type's
+    annual quota first (commits)."""
     cursor.execute("SELECT id, name, annual_quota FROM leave_types WHERE is_active=1 ORDER BY id")
     leave_types = cursor.fetchall()
 
@@ -339,6 +327,21 @@ def leave_balance():
             'lt_id': lt_id, 'lt_name': lt_name,
             'total': total, 'used': used, 'remaining': remaining
         })
+    return leave_types, emp_balances
+
+
+@leave_bp.route("/leave_balance")
+@admin_required
+@require_access("leaves")
+def leave_balance():
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    year = int_param(request.args.get("year", company_today().year))
+
+    co = get_company_settings()
+    pending_leaves, pending_resignations, pending_tickets = get_pending_counts()
+
+    leave_types, emp_balances = _leave_balance_grid(cursor, db, year)
 
     cursor.close()
     db.close()
@@ -913,6 +916,50 @@ def resignation_action(rid):
     return redirect(tpath("/resignations"))
 
 
+def _email_leave_decision(emp_email, emp_name, leave_date, action, cfg_row):
+    """The short "your leave was approved / rejected" email (bulk approvals
+    on the website, and the app's approvals). The caller checks that the
+    employee has an email, alerts on and SMTP set up."""
+    color = "#16a34a" if action == "Approved" else "#dc2626"
+    icon = "✅" if action == "Approved" else "❌"
+    date_str = leave_date.strftime('%d %b %Y') if hasattr(leave_date, 'strftime') else str(leave_date)
+    _safe_name = _html.escape(str(emp_name))
+    html_body = f"""
+<div style="font-family:Arial,sans-serif;max-width:520px;margin:0 auto;background:#fff;border-radius:12px;overflow:hidden;">
+  <div style="background:{color};padding:20px;color:white;text-align:center;">
+    <h2 style="margin:0;">{icon} Leave {action}</h2>
+  </div>
+  <div style="padding:24px;">
+    <p>Hi <strong>{_safe_name}</strong>, your leave request for <strong>{date_str}</strong> has been
+    <strong style="color:{color};">{action.lower()}</strong>.</p>
+    <p style="font-size:12px;color:#94a3b8;margin-top:16px;">HRzest.com &bull; Automated Notification</p>
+  </div>
+</div>"""
+    send_email_async(emp_email, f"Leave {action} -- {date_str}", html_body, cfg_row)
+
+
+def _api_email_leave_decisions(decided, action):
+    """Email each decided request's employee (rows of employee_id,
+    leave_date) the same note the website's bulk approval sends."""
+    if not decided:
+        return
+    cfg_row = get_email_config()
+    if not cfg_row:
+        return
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    try:
+        for emp_id, leave_date in decided:
+            cursor.execute("SELECT name, email, COALESCE(email_alerts_enabled, 1) FROM employees "
+                           "WHERE employee_id=%s", (emp_id,))
+            emp = cursor.fetchone()
+            if emp and emp[1] and emp[2]:
+                _email_leave_decision(emp[1], emp[0], leave_date, action, cfg_row)
+    finally:
+        cursor.close()
+        db.close()
+
+
 @leave_bp.route("/bulk_leave_action", methods=["POST"])
 @admin_required
 @require_access("leaves", "edit")
@@ -952,22 +999,7 @@ def bulk_leave_action():
             continue
         done += 1
         if emp_email and cfg_row and email_alerts_enabled:
-            color = "#16a34a" if action == "Approved" else "#dc2626"
-            icon = "✅" if action == "Approved" else "❌"
-            date_str = leave_date.strftime('%d %b %Y') if hasattr(leave_date, 'strftime') else str(leave_date)
-            _safe_name = _html.escape(str(emp_name))
-            html_body = f"""
-<div style="font-family:Arial,sans-serif;max-width:520px;margin:0 auto;background:#fff;border-radius:12px;overflow:hidden;">
-  <div style="background:{color};padding:20px;color:white;text-align:center;">
-    <h2 style="margin:0;">{icon} Leave {action}</h2>
-  </div>
-  <div style="padding:24px;">
-    <p>Hi <strong>{_safe_name}</strong>, your leave request for <strong>{date_str}</strong> has been
-    <strong style="color:{color};">{action.lower()}</strong>.</p>
-    <p style="font-size:12px;color:#94a3b8;margin-top:16px;">HRzest.com &bull; Automated Notification</p>
-  </div>
-</div>"""
-            send_email_async(emp_email, f"Leave {action} -- {date_str}", html_body, cfg_row)
+            _email_leave_decision(emp_email, emp_name, leave_date, action, cfg_row)
 
     db.commit()
     invalidate_pending_counts_cache()   # refresh the sidebar badges now (QA UX-01)
@@ -979,17 +1011,23 @@ def bulk_leave_action():
 
 @leave_bp.route("/api/holidays", methods=["POST"])
 @api_required
-@api_role_required("admin", "hr")
+@api_require_access("leaves", "edit")
 def api_add_holiday():
-    """Adding a company holiday changes payroll working days, so only admin
-    and HR tokens may do it -- the same roles DELETE /api/holidays/<id>
-    allows (security review route audit, 2026-11). Listing stays open to
-    every admin-side token (GET below)."""
-    data = request.get_json() or {}
-    date = data.get("date")
-    name = data.get("name")
+    """Adding a company holiday changes payroll working days, so it needs
+    Leaves edit access in Roles & Access -- like the website's /add_holiday
+    and DELETE /api/holidays/<id> (security review route audit, 2026-11).
+    Listing stays open to every admin-side token (GET below)."""
+    data = request.get_json(silent=True) or {}
+    date = str(data.get("date") or "").strip()
+    name = str(data.get("name") or "").strip()
     if not date or not name:
-        return jsonify({"ok": False, "msg": "date and name required"}), 400
+        return jsonify({"ok": False, "msg": "Validation error: a date and a name are required."}), 400
+    try:
+        datetime.date.fromisoformat(date)
+    except ValueError:
+        return jsonify({"ok": False, "msg": "Validation error: the date must look like 2026-12-25."}), 400
+    if len(name) > 100:
+        return jsonify({"ok": False, "msg": "Validation error: the name must be 100 characters or fewer."}), 400
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
     try:
@@ -1000,7 +1038,7 @@ def api_add_holiday():
         db.rollback()
         cursor.close()
         db.close()
-        return jsonify({"ok": False, "msg": "Failed to add holiday. Check for duplicate dates."}), 400
+        return jsonify({"ok": False, "msg": "Save failed: that date may already be a holiday."}), 400
     cursor.close()
     db.close()
     return jsonify({"ok": True})
@@ -1091,16 +1129,18 @@ def _api_approving_own_record(emp_id):
 
 @leave_bp.route("/api/leave_requests", methods=["GET"])
 @api_required
-@api_role_required(*_LEAVE_APPROVER_ROLES)
+@api_require_access("leaves")
 @data_cache("leave")
 def api_leave_requests():
     _mgr_join, _mgr_args = _api_manager_scope_subquery(alias="lr")
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
     cursor.execute(f"""
-        SELECT lr.id, lr.employee_id, e.name, lr.leave_date, lr.reason, lr.status, lr.created_at AS requested_at
+        SELECT lr.id, lr.employee_id, e.name, lr.leave_date, lr.reason, lr.status, lr.created_at AS requested_at,
+               lt.name, COALESCE(lr.is_half_day, 0), lr.half_day_session, e.department
         FROM leave_requests lr
         JOIN employees e ON lr.employee_id = e.employee_id
+        LEFT JOIN leave_types lt ON lt.id = lr.leave_type_id
         WHERE 1=1 {_mgr_join}
         ORDER BY lr.created_at DESC
     """, _mgr_args)  # nosec B608
@@ -1111,14 +1151,16 @@ def api_leave_requests():
         {"id": r[0], "employee_id": r[1], "name": r[2],
          "leave_date": str(r[3]) if r[3] else None,
          "reason": r[4], "status": r[5],
-         "requested_at": str(r[6]) if r[6] else None}
+         "requested_at": str(r[6]) if r[6] else None,
+         "leave_type": r[7], "is_half_day": bool(r[8]), "half_day_session": r[9] if r[8] else None,
+         "department": r[10]}
         for r in rows
     ]})
 
 
 @leave_bp.route("/api/leave_requests/<int:lid>/action", methods=["POST"])
 @api_required
-@api_role_required(*_LEAVE_APPROVER_ROLES)
+@api_require_access("leaves", "edit")
 def api_leave_action(lid):
     data = request.get_json(silent=True) or {}
     raw_action = data.get("action", "").strip().lower()
@@ -1129,7 +1171,7 @@ def api_leave_action(lid):
         # vocabulary); the app's "Decline" maps to it (QA BUG-33).
         action = "Rejected"
     else:
-        return jsonify({"ok": False, "msg": "action must be Approved or Declined"}), 400
+        return jsonify({"ok": False, "msg": "Validation error: action must be Approved or Declined."}), 400
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
     cursor.execute("SELECT employee_id, leave_date FROM leave_requests WHERE id=%s", (lid,))
@@ -1156,12 +1198,130 @@ def api_leave_action(lid):
         f"Your leave request for {row[1]} has been {action.lower()}.",
         row[0]
     )
+    _api_email_leave_decisions([row], action)
     return jsonify({"ok": True, "status": action})
+
+
+@leave_bp.route("/api/leave_requests/bulk_action", methods=["POST"])
+@api_required
+@api_require_access("leaves", "edit")
+def api_bulk_leave_action():
+    """The app's twin of the website's /bulk_leave_action: approve or reject
+    several pending requests at once, each through the single decision path
+    (_decide_leave) with the same guards -- the caller's team only, never
+    their own record. Body: {"action": "approve"|"reject", "ids": [...]}."""
+    data = request.get_json(silent=True) or {}
+    raw_action = str(data.get("action") or "").strip().lower()
+    action = {"approve": "Approved", "approved": "Approved",
+              "reject": "Rejected", "rejected": "Rejected", "decline": "Rejected"}.get(raw_action)
+    ids = data.get("ids")
+    if not action or not isinstance(ids, list) or not ids or len(ids) > 200 \
+            or not all(isinstance(i, int) or (isinstance(i, str) and i.isdigit()) for i in ids):
+        return jsonify({"ok": False, "msg": "Validation error: send an action and up to 200 request ids."}), 400
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    decided = []
+    for lid in dict.fromkeys(int(i) for i in ids):
+        cursor.execute("SELECT employee_id, leave_date FROM leave_requests WHERE id=%s AND status='Pending'", (lid,))
+        row = cursor.fetchone()
+        if not row or _api_manager_scope_denied(row[0]) or _api_approving_own_record(row[0]):
+            continue
+        if _decide_leave(cursor, db, lid, action):
+            decided.append(row)
+    db.commit()
+    invalidate_pending_counts_cache()
+    cursor.close()
+    db.close()
+    icon = "✅" if action == "Approved" else "❌"
+    for emp_id, leave_date in decided:
+        _create_notification('employee', f"{icon} Leave Request {action}",
+                             f"Your leave request for {leave_date} has been {action.lower()}.", emp_id)
+    _api_email_leave_decisions(decided, action)
+    return jsonify({"ok": True, "status": action, "done": len(decided), "skipped": len(ids) - len(decided)})
+
+
+@leave_bp.route("/api/leave_balances", methods=["GET"])
+@api_required
+@api_require_access("leaves")
+def api_leave_balances():
+    """The website's Leave Balance page for the app: every active leave type
+    and each employee's total / used / remaining for the year (the caller's
+    team only)."""
+    year = int_param(request.args.get("year") or company_today().year)
+    if not 2000 <= year <= 2100:
+        return jsonify({"ok": False, "msg": "Validation error: choose a year between 2000 and 2100."}), 400
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    try:
+        leave_types, emp_balances = _leave_balance_grid(cursor, db, year)
+    finally:
+        cursor.close()
+        db.close()
+    return jsonify({
+        "ok": True, "year": year,
+        "types": [{"id": t[0], "name": t[1], "annual_quota": t[2]} for t in leave_types],
+        "employees": [
+            {"employee_id": eid, "name": e["name"], "department": e["dept"],
+             "leaves": [{"leave_type_id": x["lt_id"], "name": x["lt_name"], "total": x["total"],
+                         "used": x["used"], "remaining": x["remaining"]} for x in e["leaves"]]}
+            for eid, e in emp_balances.items()
+        ],
+    })
+
+
+@leave_bp.route("/api/leave_balances", methods=["POST"])
+@api_required
+@api_require_access("leaves", "edit")
+def api_set_leave_balance():
+    """The app's twin of /set_leave_balance: one employee's yearly total for
+    one leave type, with the same rules (the caller's team only; nobody below
+    the owner sets their own balance)."""
+    data = request.get_json(silent=True) or {}
+    emp_id = str(data.get("employee_id") or "").strip()
+    lt_id, total, year = data.get("leave_type_id"), data.get("total_days"), data.get("year") or company_today().year
+
+    def whole(v):
+        return isinstance(v, int) and not isinstance(v, bool) or (isinstance(v, str) and v.isdigit())
+
+    if not emp_id or not all(whole(v) for v in (lt_id, total, year)):
+        return jsonify({"ok": False,
+                        "msg": "Validation error: send employee_id, leave_type_id, total_days and year."}), 400
+    lt_id, total, year = int(lt_id), int(total), int(year)
+    if not 0 <= total <= 366:
+        return jsonify({"ok": False, "msg": "Validation error: total days must be 0-366."}), 400
+    if not 2000 <= year <= 2100:
+        return jsonify({"ok": False, "msg": "Validation error: choose a year between 2000 and 2100."}), 400
+    if hr_scope_denied(emp_id):
+        return jsonify({"ok": False, "msg": "Not found: that employee isn't in your team."}), 404
+    if own_record_denied(emp_id):
+        log_security_event("access.denied", "Role-holder tried to set their own leave balance (app)",
+                           level="WARNING", identifier=emp_id, channel="mobile_api")
+        return jsonify({"ok": False, "msg": "Access denied: you can't change your own leave balance. "
+                                            "Ask the Administrator."}), 403
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    try:
+        cursor.execute("SELECT 1 FROM employees WHERE employee_id=%s", (emp_id,))
+        if not cursor.fetchone():
+            return jsonify({"ok": False, "msg": "Not found: no such employee."}), 404
+        cursor.execute("SELECT 1 FROM leave_types WHERE id=%s", (lt_id,))
+        if not cursor.fetchone():
+            return jsonify({"ok": False, "msg": "Validation error: no such leave type."}), 400
+        cursor.execute("""
+            INSERT INTO leave_balances (employee_id, leave_type_id, year, total_days, used_days)
+            VALUES (%s, %s, %s, %s, 0)
+            ON CONFLICT (employee_id, leave_type_id, year) DO UPDATE SET total_days=%s
+        """, (emp_id, lt_id, year, total, total))
+        db.commit()
+    finally:
+        cursor.close()
+        db.close()
+    return jsonify({"ok": True})
 
 
 @leave_bp.route("/api/resignation_requests", methods=["GET"])
 @api_required
-@api_role_required(*_LEAVE_APPROVER_ROLES)
+@api_require_access("resignations")
 @data_cache("leave")
 def api_resignation_requests():
     _mgr_join, _mgr_args = _api_manager_scope_subquery(alias="rr")
@@ -1188,7 +1348,7 @@ def api_resignation_requests():
 
 @leave_bp.route("/api/resignation_requests/<int:rid>/action", methods=["POST"])
 @api_required
-@api_role_required(*_LEAVE_APPROVER_ROLES)
+@api_require_access("resignations", "edit")
 def api_resignation_action(rid):
     data = request.get_json(silent=True) or {}
     action = data.get("action", "").strip()
@@ -1648,7 +1808,7 @@ def api_overtime():
 
 @leave_bp.route("/api/overtime/<int:oid>/action", methods=["POST"])
 @api_required
-@api_role_required(*_LEAVE_APPROVER_ROLES)
+@api_require_access("overtime", "edit")
 def api_overtime_action(oid):
     """Bearer-token twin of overtime_action() below -- same two effects
     (set the record's status, and credit compoff_balance when approving

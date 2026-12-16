@@ -19,6 +19,8 @@ import AdminHeader from "../../components/admin/AdminHeader";
 import AdminSearchBar from "../../components/admin/AdminSearchBar";
 import { fetchAllTickets, ticketAction } from "../../api/client";
 import { useTheme } from "../../store/ThemeContext";
+import { useAuth } from "../../store/AuthContext";
+import { canAccess } from "../../utils/access";
 
 import { errorMessage } from "../../api/errors";
 const STATUSES = ["Open", "In Progress", "Resolved", "Closed"];
@@ -49,7 +51,7 @@ const getPriorityBadge = (priority, colors) => {
   }
 };
 
-function TicketCard({ ticket, onUpdate }) {
+function TicketCard({ ticket, onUpdate, canEdit = true }) {
   const { colors } = useTheme();
   const styles = React.useMemo(() => makeStyles(colors), [colors]);
   const [expanded, setExpanded] = useState(false);
@@ -58,15 +60,16 @@ function TicketCard({ ticket, onUpdate }) {
   const [saving, setSaving] = useState(false);
 
   const save = async () => {
-    if (!response.trim()) {
-      Alert.alert("Response Required", "Please enter a response for the employee.");
+    // Like the website: a status change alone is fine; a reply is also emailed.
+    if (!response.trim() && status === (ticket.status || "Open")) {
+      Alert.alert("Nothing to save", "Change the status or write a reply for the employee.");
       return;
     }
     setSaving(true);
     try {
       const res = await ticketAction(ticket.id, status, response);
       if (res && res.data && res.data.ok) {
-        Alert.alert("Updated", `Ticket #${ticket.id} has been updated.`);
+        Alert.alert("Updated", res.data.msg || `Ticket #${ticket.id} has been updated.`);
         onUpdate();
       } else {
         Alert.alert("Error", res?.data?.msg || "Failed to update ticket.");
@@ -154,6 +157,8 @@ function TicketCard({ ticket, onUpdate }) {
             </View>
           )}
 
+          {/* Tickets edit access (Roles & Access) can reply; view can only read. */}
+          {canEdit && (<>
           {/* Status Chips */}
           <Text style={styles.sectionLabel}>UPDATE STATUS</Text>
           <ScrollView
@@ -206,6 +211,7 @@ function TicketCard({ ticket, onUpdate }) {
               </>
             )}
           </TouchableOpacity>
+          </>)}
         </View>
       )}
     </View>
@@ -215,6 +221,8 @@ function TicketCard({ ticket, onUpdate }) {
 export default function AdminTicketsScreen() {
   const { colors } = useTheme();
   const styles = React.useMemo(() => makeStyles(colors), [colors]);
+  const { user } = useAuth();
+  const canEdit = canAccess(user, "tickets", "edit", true);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("All");
   const [tickets, setTickets] = useState([]);
@@ -343,7 +351,7 @@ export default function AdminTicketsScreen() {
             </View>
           ) : (
             filtered.map((ticket) => (
-              <TicketCard key={ticket.id} ticket={ticket} onUpdate={loadData} />
+              <TicketCard key={ticket.id} ticket={ticket} onUpdate={loadData} canEdit={canEdit} />
             ))
           )}
         </ScrollView>

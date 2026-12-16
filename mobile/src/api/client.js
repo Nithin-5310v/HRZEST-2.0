@@ -251,6 +251,23 @@ export const fetchLeaveRequests = () => client.get('/api/leave_requests');
 export const leaveAction = (lid, action) =>
   client.post(`/api/leave_requests/${lid}/action`, { action });
 
+// The website's bulk approve / reject: { action: 'approve'|'reject', ids }.
+// Answers { done, skipped } -- requests outside your team, your own, or
+// already decided are skipped.
+export const bulkLeaveAction = (action, ids) =>
+  client.post('/api/leave_requests/bulk_action', { action, ids });
+
+// The website's Leave Balance page: every active leave type and each
+// employee's total / used / remaining for a year (your team only).
+export const fetchLeaveBalances = (year) =>
+  client.get('/api/leave_balances', { params: { year } });
+
+// Set one employee's yearly total for one leave type (Leaves edit access).
+export const setLeaveBalance = (employeeId, leaveTypeId, totalDays, year) =>
+  client.post('/api/leave_balances', {
+    employee_id: employeeId, leave_type_id: leaveTypeId, total_days: totalDays, year,
+  });
+
 export const fetchResignations = () => client.get('/api/resignation_requests');
 
 export const resignationAction = (rid, action) =>

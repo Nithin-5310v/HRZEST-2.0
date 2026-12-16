@@ -20,6 +20,8 @@ export const ADMIN_MENU = [
     title: 'Time',
     items: [
       { label: 'Leave & holidays', icon: 'calendar', route: 'LeavesHolidays', module: 'leaves' },
+      { label: 'Leave balances', icon: 'pie-chart', route: 'LeaveBalances', module: 'leaves',
+        keywords: 'leave quota total remaining' },
       { label: 'Overtime', icon: 'timer', route: 'CompOff', module: 'overtime', keywords: 'comp off compoff' },
       { label: 'Mark attendance', icon: 'create', route: 'MarkAttendance', module: 'attendance', access: 'edit' },
       { label: 'Departments', icon: 'business', route: 'Departments', module: 'employees' },
