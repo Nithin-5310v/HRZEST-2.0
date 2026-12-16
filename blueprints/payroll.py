@@ -912,13 +912,10 @@ def my_payslip_summary(year, month):
     }), 200, {"Content-Type": "application/json"}
 
 
-@payroll_bp.route("/my_attendance_pdf")
-@employee_required
-def my_attendance_pdf():
-    emp_id = session["employee_id"]
-    year = int_param(request.args.get("year", company_today().year))
-    month = int_param(request.args.get("month", company_today().month))
-
+def _attendance_report(emp_id, year, month):
+    """One employee's month for the attendance report: the website's
+    printable /my_attendance_pdf page and the app's PDF both use it, so the
+    two always agree. None if the employee doesn't exist."""
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
     cursor.execute("SELECT employee_id, name, role, email FROM employees WHERE employee_id=%s", (emp_id,))
@@ -932,6 +929,8 @@ def my_attendance_pdf():
     monthly_att = cursor.fetchall()
     cursor.close()
     db.close()
+    if not emp:
+        return None
 
     billable_past = get_billable_past_days(year, month)
     att_by_date = {r[0]: r for r in monthly_att}
@@ -967,22 +966,45 @@ def my_attendance_pdf():
         s = int(t.total_seconds())
         return f"{s//3600:02d}:{(s % 3600)//60:02d}"
 
-    rows_html = ""
+    rows = []
     for d in sorted(att_by_date.keys()):
-        row = att_by_date[d]
-        _, lt, lot, ls, _lo, at = row
+        _, lt, lot, ls, _lo, at = att_by_date[d]
         final = at if at else infer_type_legacy(ls, lt, lot)
-        color = {"Full Day": "#16a34a", "Late - Full Day": "#d97706",
-                 "Half Day": "#dc2626", "Present": "#d97706"}.get(final, "#6b7280")
-        rows_html += (
-            f"<tr><td>{d.strftime('%d %b %Y')}</td><td>{d.strftime('%A')}</td><td>{fmt(lt)}</td>"
-            f"<td>{fmt(lot)}</td><td style='color:{color};font-weight:600;'>{escape(final or 'Absent')}</td></tr>"
-        )
+        rows.append({"date": d, "login": fmt(lt), "logout": fmt(lot), "status": final or "Absent"})
 
     billable = len(billable_past)
-    pct = round((full_days + late_days + half_days * 0.5) / billable * 100, 1) if billable else 0
-    month_name = datetime.date(year, month, 1).strftime("%B %Y")
-    total_h = f"{total_sec//3600}h {(total_sec % 3600)//60}m"
+    return {
+        "employee_id": emp[0], "name": emp[1], "role": emp[2] or "Employee",
+        "month_name": datetime.date(year, month, 1).strftime("%B %Y"), "year": year, "month": month,
+        "full_days": full_days, "late_days": late_days, "half_days": half_days, "absent_days": absent_days,
+        "pct": round((full_days + late_days + half_days * 0.5) / billable * 100, 1) if billable else 0,
+        "total_hours": f"{total_sec//3600}h {(total_sec % 3600)//60}m",
+        "rows": rows, "generated": company_today().strftime("%d %b %Y"),
+    }
+
+
+@payroll_bp.route("/my_attendance_pdf")
+@employee_required
+def my_attendance_pdf():
+    emp_id = session["employee_id"]
+    year = int_param(request.args.get("year", company_today().year))
+    month = int_param(request.args.get("month", company_today().month))
+    from utils import attendance_report
+    rep = _attendance_report(emp_id, year, month)
+    if rep is None:
+        return jsonify({"ok": False, "msg": "Not found: no employee record."}), 404
+    emp = (rep["employee_id"], rep["name"], rep["role"])
+    full_days, late_days, half_days, absent_days = (rep["full_days"], rep["late_days"], rep["half_days"],
+                                                    rep["absent_days"])
+    pct, total_h, month_name = rep["pct"], rep["total_hours"], rep["month_name"]
+    rows_html = ""
+    for r in rep["rows"]:
+        d, final = r["date"], r["status"]
+        color = attendance_report.STATUS_COLOURS.get(final, "#6b7280")
+        rows_html += (
+            f"<tr><td>{d.strftime('%d %b %Y')}</td><td>{d.strftime('%A')}</td><td>{r['login']}</td>"
+            f"<td>{r['logout']}</td><td style='color:{color};font-weight:600;'>{escape(final)}</td></tr>"
+        )
 
     html = f"""<!doctype html><html><head><meta charset="UTF-8">
 <title>Attendance Report -- {escape(emp[1])} -- {month_name}</title>
@@ -1566,6 +1588,29 @@ def api_employee_payslip_pdf():
     pdf = payslip_doc.render_pdf(model)
     audit_read("download_payslip", "payroll", f"{emp_id}:{year}-{month:02d}", via="app")
     return jsonify({"ok": True, "filename": payslip_doc.filename(model),
+                    "pdf_base64": base64.b64encode(pdf).decode("ascii")})
+
+
+@payroll_bp.route("/api/employee/attendance_pdf")
+@employee_api_required
+@limiter.limit("20 per minute")
+def api_employee_attendance_pdf():
+    """The signed-in employee's own monthly attendance report as a PDF, for
+    the app (the website's /my_attendance_pdf page, same figures). Always the
+    token's own employee; base64 JSON like /api/employee/payslip_pdf."""
+    import base64
+    from utils import attendance_report
+    today = company_today()
+    year = int_param(request.args.get("year") or today.year)
+    month = int_param(request.args.get("month") or today.month)
+    if not (1 <= month <= 12 and 2000 <= year <= 2100) or (year, month) > (today.year, today.month):
+        return jsonify({"ok": False, "msg": "Invalid month: choose this month or an earlier one."}), 400
+    rep = _attendance_report(g.api_emp_id, year, month)
+    if rep is None:
+        return jsonify({"ok": False, "msg": "Not found: no employee record."}), 404
+    company = (get_company_settings() or {}).get("company_name") or ""
+    pdf = attendance_report.render_pdf(rep, company)
+    return jsonify({"ok": True, "filename": attendance_report.filename(rep),
                     "pdf_base64": base64.b64encode(pdf).decode("ascii")})
 
 

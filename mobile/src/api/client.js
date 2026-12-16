@@ -551,6 +551,9 @@ export const unlockPayroll = (year, month) => client.post('/api/payroll/unlock',
 // fetchSalaryReportExport below); saved with shareBase64File.
 export const fetchMyPayslipPdf = (year, month) =>
   client.get('/api/employee/payslip_pdf', { params: { year, month } });
+// The month's attendance report PDF (the website's attendance report), base64.
+export const fetchMyAttendancePdf = (year, month) =>
+  client.get('/api/employee/attendance_pdf', { params: { year, month } });
 
 export const fetchSalaryReportExport = (year, month) =>
   client.get('/api/payroll/salary_report_export', { params: { year, month } });
