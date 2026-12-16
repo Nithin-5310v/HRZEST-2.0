@@ -6,6 +6,7 @@ and no auth requirements, so they're the cleanest starting point for the
 blueprint split.
 """
 import functools
+import hmac
 import os
 import re
 from flask import Blueprint, jsonify, request, send_from_directory, current_app
@@ -15,6 +16,18 @@ from extensions import app_log
 health_bp = Blueprint("health", __name__)
 
 _COMMIT_RE = re.compile(r"^[0-9a-f]{7,40}$")
+# With HEALTHZ_COMMIT_TOKEN set, only a request carrying it in this header
+# gets the commit answer (ci/jenkins/deploy_prod.ps1 sends it). The repository
+# is public, so a yes/no on any commit told anyone which fixes were live yet
+# (security review 2026-12-15). Unset: answered for everyone, as before.
+COMMIT_CHECK_HEADER = "X-HRZest-Deploy-Check"
+
+
+def _may_ask_commit():
+    token = os.environ.get("HEALTHZ_COMMIT_TOKEN", "")
+    if not token:
+        return True
+    return hmac.compare_digest(request.headers.get(COMMIT_CHECK_HEADER, "").encode(), token.encode())
 
 
 @functools.lru_cache(maxsize=1)
@@ -81,9 +94,10 @@ def healthz():
         body = {"status": "ok", "db": "connected"}
         # Deploy tooling (Jenkins, ci/jenkins/deploy_prod.ps1) asks whether a
         # given commit is live. Only a yes/no comes back -- the running
-        # version itself is never printed.
+        # version itself is never printed -- and, with HEALTHZ_COMMIT_TOKEN
+        # set, only to a caller that sends it.
         asked = (request.args.get("commit") or "").strip().lower()
-        if _COMMIT_RE.match(asked):
+        if _COMMIT_RE.match(asked) and _may_ask_commit():
             body["commit_match"] = _running_commit().startswith(asked)
         return jsonify(body), 200
     except Exception as e:

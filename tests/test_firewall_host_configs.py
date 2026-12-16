@@ -173,8 +173,8 @@ class TestNginx:
         http = _text(HH / "nginx" / "hrzest-waf-http.conf")
         fmt = "".join(re.findall(r"'([^']*)'", re.search(r"log_format hzwaf_json escape=json(.*?);", http, re.S).group(1)))
         values = {"time_iso8601": "2026-11-21T06:21:24+00:00", "remote_addr": "203.0.113.7", "request_method": "POST",
-                  "request_uri": "/acme/api/login", "status": "401", "body_bytes_sent": "40", "request_time": "0.012",
-                  "host": "hrzest.com", "http_user_agent": "okhttp/4.12", "http_referer": "", "request_id": "abc",
+                  "hzwaf_log_uri": "/acme/api/login", "status": "401", "body_bytes_sent": "40", "request_time": "0.012",
+                  "host": "hrzest.com", "http_user_agent": "okhttp/4.12", "hzwaf_log_referer": "", "request_id": "abc",
                   "upstream_status": "401"}
         line = re.sub(r"\$(\w+)", lambda m: values[m.group(1)], fmt)
         failregex = re.search(r"^failregex = (.*)$", _text(HH / "fail2ban" / "filter-hrzest-nginx-auth.conf"), re.M).group(1)
