@@ -21,6 +21,7 @@ from utils.helpers import (
     encrypt_amount,
     encrypt_contact,
     encrypt_pii,
+    employee_email_change_refused,
     hr_scope_denied as _hr_scope_denied,
     notify_new_holiday,
     tpath,
@@ -472,12 +473,13 @@ def edit_employee():
     cursor.execute("SELECT email, email_bidx FROM employees WHERE employee_id=%s", (emp_id,))
     _old_email_row = cursor.fetchone()
     _email_changed = bool(_old_email_row) and (_old_email_row[1] or None) != (_email_bidx or None)
-    if _email_changed and session.get("admin_role") != "admin" and (
-            access_role or emp_id == session.get("admin_username")):
+    _email_refused = employee_email_change_refused(emp_id) if _email_changed else None
+    if _email_refused:
         cursor.close()
         db.close()
-        log_security_event("access.denied", "Non-owner tried to change a role-holder's email",
-                           level="WARNING", identifier=session.get("admin_username"), target=emp_id)
+        log_security_event("access.denied", "Non-owner tried to change a protected sign-in email",
+                           level="WARNING", identifier=session.get("admin_username"), target=emp_id,
+                           reason=_email_refused)
         flash("Only the Administrator can change the email of someone with an access role.", "error")
         return redirect(tpath(f"/employee_profile/{emp_id}"))
     cursor.execute(
