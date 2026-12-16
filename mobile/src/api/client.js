@@ -185,7 +185,11 @@ export const adminLogin = (username, password) =>
 export const verifyAdminLogin = (challenge_id, otp_code) =>
   client.post('/api/login/verify', { challenge_id, otp_code });
 
-export const adminLogout = () => client.post('/api/logout');
+// With the device's push token, the server also stops this account's
+// notifications to this device.
+export const adminLogout = (expoPushToken) => (expoPushToken
+  ? client.post('/api/logout', { expo_push_token: expoPushToken })
+  : client.post('/api/logout'));
 
 export const fetchDashboard = () => client.get('/api/dashboard');
 
@@ -223,7 +227,15 @@ export const addHoliday = (date, name) => client.post('/api/holidays', { date, n
 
 export const deleteHoliday = (holidayId) => client.delete(`/api/holidays/${holidayId}`);
 
+// Daily rate per employee (as the website's Settings -> Salary).
+export const updateSalaryConfig = (employeeId, salaryPerDay) =>
+  client.post('/api/salary_config', { employee_id: employeeId, salary_per_day: salaryPerDay });
+
 export const fetchShifts = () => client.get('/api/shifts');
+export const deleteShift = (shiftId) => client.delete(`/api/shifts/${shiftId}`);
+// shiftId null = back to the company's default shift.
+export const assignShift = (empId, shiftId) =>
+  client.post('/api/shifts/assign', { emp_id: empId, shift_id: shiftId });
 
 export const createShift = (name, start_time, half_time, end_time) =>
   client.post('/api/shifts', { name, start_time, half_time, end_time });
@@ -322,6 +334,8 @@ export const fetchMyEmployeeSession = () => client.post('/api/hr/my_employee_ses
 // (both null otherwise). Its admin token then works on the employee check-in
 // and attendance endpoints, which is all the Me tab needs.
 export const fetchAdminMe = () => client.get('/api/admin/me');
+// The website's search bar for the app (employees, tickets, leave; by role).
+export const searchAdmin = (q) => client.get('/api/app/search', { params: { q } });
 
 // The signed-in employee's OWN photo (Profile screen).
 export const uploadEmployeePhoto = (formData) =>
@@ -347,9 +361,17 @@ export const attendanceCheckin = (formData) =>
 
 export const getPhotoUrl = (empId) => `${API_BASE_URL}${withCompany(`/dataset/${empId}.jpg`)}`;
 
-export const employeeLogout = () => client.post('/api/employee/logout');
+export const employeeLogout = (expoPushToken) => (expoPushToken
+  ? client.post('/api/employee/logout', { expo_push_token: expoPushToken })
+  : client.post('/api/employee/logout'));
 
 export const fetchEmployeePortal = () => client.get('/api/employee/portal');
+
+// The website portal's own figures (blueprints/employee_portal/portal.py
+// api_employee_portal_summary): month stats + calendar, leave balances by
+// type, comp-off, overtime, incentives, documents, upcoming holidays.
+export const fetchEmployeePortalSummary = (year, month) =>
+  client.get('/api/employee/portal_summary', { params: year && month ? { year, month } : {} });
 
 // Single-use liveness challenge for a face check-in (server picks the action).
 export const getAttendanceChallenge = (employeeId) =>
@@ -409,6 +431,9 @@ export const fetchEmployeeProfile = () => client.get('/api/employee/profile');
 
 export const updateMyProfile = (fields) => client.post('/api/employee/profile', fields);
 
+// Bank and ID details. A change of bank name, account number or IFSC needs
+// fields.current_password, the signed-in login's password: without it (or
+// with a wrong one) the server saves nothing and answers 403 { ok: false, msg }.
 export const updateMyBankDetails = (fields) => client.post('/api/employee/bank_details', fields);
 
 export const updateNotificationPreferences = (emailAlertsEnabled) =>
@@ -448,6 +473,8 @@ export const fetchNotifications = () => client.get('/api/notifications');
 export const markNotificationsRead = () => client.post('/api/notifications/mark_read');
 export const fetchEmployeeNotifications = () => client.get('/api/employee/notifications');
 export const markEmployeeNotificationsRead = () => client.post('/api/employee/notifications/mark_read');
+export const clearNotifications = () => client.post('/api/notifications/clear');
+export const clearEmployeeNotifications = () => client.post('/api/employee/notifications/clear');
 
 // ── Admin: Staff & Settings & AI ──────────────────────────────────
 export const addEmployee = (employeeData) =>
@@ -609,10 +636,13 @@ export const saveGeoRadius = (geoRadius, officeLat, officeLon) =>
 export const toggleCompanyFeature = (feature, value) =>
   client.post('/api/settings/toggle_feature', { feature, value });
 
-export const saveSalaryRules = (lateDeductionPct, halfDayDeductionPct, graceMinutes, holidayPay, leavePay) =>
+// extra: { half_day_min_hours, early_logout_hourly } -- the website's other
+// two payroll rules. Left out, the server keeps their saved values.
+export const saveSalaryRules = (lateDeductionPct, halfDayDeductionPct, graceMinutes, holidayPay, leavePay, extra = {}) =>
   client.post('/api/settings/salary_rules', {
     late_deduction_pct: lateDeductionPct, half_day_deduction_pct: halfDayDeductionPct,
     grace_minutes: graceMinutes, holiday_pay: holidayPay, leave_pay: leavePay,
+    ...extra,
   });
 
 export const fetchAdminProfile = () => client.get('/api/admin/profile');

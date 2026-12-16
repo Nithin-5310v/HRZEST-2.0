@@ -369,27 +369,63 @@ def api_admin_me():
     "Me" tab needs (utils/own_profile.py). Asked on each app focus rather
     than carried in the login answer, so a profile made on the website
     shows up without signing in again. Only the owner admin has one; HR
-    and manager logins already are employees and get null here."""
+    and manager logins already are employees and get null here.
+
+    Also carries the sign-in's Roles & Access levels ({module: none|view|
+    edit}) and whether it is limited to its own team, so the app shows the
+    same buttons the website's menus do for that role. The server still
+    checks every request; this only hides what would be refused."""
     from utils.own_profile import OWNER_ROLE, linked_employee_id
+    from utils.helpers.rbac import RBAC_MODULES, can_access
+    from utils.helpers.scoping import team_scope_active
     with _db() as (cursor, _conn):
         cursor.execute("SELECT COALESCE(role,'admin') FROM admin_users WHERE username=%s", (g.api_user,))
         row = cursor.fetchone()
-        emp_id = linked_employee_id(cursor, g.api_user) if row and row[0] == OWNER_ROLE else None
+        role = row[0] if row else None
+        emp_id = linked_employee_id(cursor, g.api_user) if role == OWNER_ROLE else None
         name = None
         if emp_id:
             cursor.execute("SELECT name FROM employees WHERE employee_id=%s", (emp_id,))
             name_row = cursor.fetchone()
             name = name_row[0] if name_row else None
-    return jsonify({"ok": True, "linked_employee_id": emp_id, "name": name})
+    access = {}
+    if role:
+        for module in RBAC_MODULES:
+            if can_access(module, "edit", role=role):
+                access[module] = "edit"
+            elif can_access(module, "view", role=role):
+                access[module] = "view"
+            else:
+                access[module] = "none"
+    return jsonify({"ok": True, "linked_employee_id": emp_id, "name": name,
+                    "role": role, "access": access, "team_scope": bool(role) and team_scope_active()})
+
+
+def _end_app_sign_in():
+    """Ends the app sign-in whose Bearer token came with this request. When
+    the app also sends its device's push token, that device stops getting
+    the signed-out account's notifications (payslips, leave decisions, HR
+    alerts): before, the push_tokens row outlived the sign-out (security
+    review 2026-12-15). Only a row the signed-out account owns is removed,
+    so a token can't be used to unregister someone else's phone."""
+    auth = request.headers.get("Authorization", "")
+    if not auth.startswith("Bearer "):
+        return
+    push_token = str((request.get_json(silent=True) or {}).get("expo_push_token") or "").strip()
+    with _db() as (cursor, conn):
+        cursor.execute("DELETE FROM api_tokens WHERE token=%s RETURNING identity, token_type",
+                       (_hash_token(auth[7:]),))
+        row = cursor.fetchone()
+        if row and push_token:
+            owner_type = "employee" if row[1] == "employee" else "admin"
+            cursor.execute("DELETE FROM push_tokens WHERE expo_push_token=%s AND owner_type=%s AND owner_id=%s",
+                           (push_token, owner_type, row[0]))
+        conn.commit()
 
 
 @core_bp.route("/api/logout", methods=["POST"])
 def api_logout():
-    auth = request.headers.get("Authorization", "")
-    if auth.startswith("Bearer "):
-        with _db() as (cursor, conn):
-            cursor.execute("DELETE FROM api_tokens WHERE token=%s", (_hash_token(auth[7:]),))
-            conn.commit()
+    _end_app_sign_in()
     return jsonify({"ok": True})
 
 
@@ -401,30 +437,29 @@ def api_dashboard():
     cursor = db.cursor(buffered=True)
     today = company_today()
 
-    cursor.execute("SELECT COUNT(*) FROM employees")
-    total = cursor.fetchone()[0]
-    cursor.execute(
-        "SELECT COUNT(DISTINCT employee_id) FROM attendance WHERE date=%s AND login_time IS NOT NULL",
-        (today,)
-    )
-    present = cursor.fetchone()[0]
-    cursor.execute(
-        "SELECT COUNT(DISTINCT employee_id) FROM attendance WHERE date=%s AND status='Late Login'",
-        (today,)
-    )
-    late = cursor.fetchone()[0]
-    cursor.execute("""
+    # The same counts as the website's dashboard cards (today_counts: team
+    # scope, "late" = late or half-day login), so the two never disagree.
+    from blueprints.admin_views.dashboard import pending_overtime, today_counts
+    from utils.helpers import describe_audit_detail, hr_scope_column
+    _username, _role = admin_actor()
+
+    def _allowed(module):
+        return bool(_role and can_access(module, role=_role))
+
+    total, present, late = today_counts(cursor, today, None)
+    _hr, _hr_args = hr_scope_column(alias="e")
+    cursor.execute(f"""
         SELECT e.employee_id, e.name, a.login_time, a.logout_time, a.status,
                a.logout_status, a.attendance_type
         FROM employees e
         LEFT JOIN attendance a ON e.employee_id=a.employee_id AND a.date=%s
+        WHERE 1=1 {_hr}
         ORDER BY e.name
-    """, (today,))
+    """, (today,) + _hr_args)  # nosec B608 -- fixed scope fragment, values bound
     rows = cursor.fetchall()
     # Who checked in today is Attendance data: a role without that module
     # gets the rest of the dashboard, and no attendance (the app shows 0).
-    _username, _role = admin_actor()
-    if not (_role and can_access("attendance", role=_role)):
+    if not _allowed("attendance"):
         present = late = None
         rows = []
     today_rows = [
@@ -436,6 +471,31 @@ def api_dashboard():
         }
         for r in rows
     ]
+    on_leave = None
+    if _allowed("leaves"):
+        cursor.execute(f"""
+            SELECT COUNT(DISTINCT lr.employee_id) FROM leave_requests lr
+            JOIN employees e ON e.employee_id = lr.employee_id
+            WHERE lr.leave_date=%s AND lr.status='Approved' {_hr}
+        """, (today,) + _hr_args)  # nosec B608 -- fixed scope fragment, values bound
+        on_leave = int(cursor.fetchone()[0])
+    pending_ot = pending_overtime(cursor) if _allowed("overtime") else None
+    # The website's Activity Log (audit_logs) is the owner admin's page
+    # (role_required("admin")); the app's Recent Activity follows suit.
+    recent_activities = []
+    if _role == "admin":
+        try:
+            cursor.execute("SELECT id, actor, action, target_id, detail, created_at FROM audit_logs "
+                           "ORDER BY created_at DESC LIMIT 20")
+            recent_activities = [
+                {"id": str(r[0]), "title": (r[2] or "").replace("_", " ").replace(".", " ").strip().capitalize(),
+                 "description": describe_audit_detail(r[4]) or (f"{r[1]} -> {r[3]}" if r[3] else r[1]),
+                 "actor": r[1], "time": r[5].strftime("%d %b, %I:%M %p") if r[5] else ""}
+                for r in cursor.fetchall()
+            ]
+        except Exception:
+            db.rollback()
+            recent_activities = []
     pending_leaves, pending_resignations, pending_tickets = get_pending_counts()
     cursor.execute("SELECT COUNT(*) FROM notifications WHERE recipient_type='admin' AND is_read=FALSE")
     unread_notifications = cursor.fetchone()[0]
@@ -464,6 +524,7 @@ def api_dashboard():
         "pending_leaves": pending_leaves, "pending_resignations": pending_resignations,
         "pending_tickets": pending_tickets, "unread_notifications": unread_notifications,
         "company_name": company_name, "announcements": announcements,
+        "on_leave": on_leave, "pending_ot": pending_ot, "recent_activities": recent_activities,
     })
 
 
@@ -854,15 +915,15 @@ def _signs_in_to_hr_panel(emp_id):
 
 @core_bp.route("/api/hr/my_employee_session", methods=["POST"])
 @api_required
-@api_role_required(HR_ROLE, "admin")
 def api_hr_my_employee_session():
     """The app's twin of the website's "My Profile" switch
-    (auth.switch_to_my_employee_portal): an HR account backed by an
-    employee record gets an employee token for that same person, to see
-    their own leave, payslips and attendance. The app keeps the HR token
-    to switch back. Never anyone else's record: the identity is the
-    token's own -- an HR login's username is its employee_id, and the
-    owner admin's is the profile linked to it (utils/own_profile.py)."""
+    (auth.switch_to_my_employee_portal, @admin_required: any admin-side
+    role): an HR, manager or custom-role account backed by an employee
+    record gets an employee token for that same person, to see their own
+    leave, payslips and attendance. The app keeps the admin-side token to
+    switch back. Never anyone else's record: the identity is the token's
+    own -- such a login's username is its employee_id, and the owner
+    admin's is the profile linked to it (utils/own_profile.py)."""
     from utils.own_profile import OWNER_ROLE, linked_employee_id
     with _db() as (cursor, _conn):
         cursor.execute("SELECT COALESCE(role,'admin') FROM admin_users WHERE username=%s", (g.api_user,))
@@ -875,7 +936,7 @@ def api_hr_my_employee_session():
             row = cursor.fetchone()
     if not row:
         msg = ("Create your employee profile on the website's Organization page first." if is_owner
-               else "No personal employee profile is linked to this HR account.")
+               else "No personal employee profile is linked to this account.")
         return jsonify({"ok": False, "msg": msg}), 404
     ended_on = employment_ended_on(emp_id)
     if ended_on:
@@ -974,11 +1035,7 @@ def _admin_password_matches(identifier, password):
 
 @core_bp.route("/api/employee/logout", methods=["POST"])
 def api_employee_logout():
-    auth = request.headers.get("Authorization", "")
-    if auth.startswith("Bearer "):
-        with _db() as (cursor, conn):
-            cursor.execute("DELETE FROM api_tokens WHERE token=%s", (_hash_token(auth[7:]),))
-            conn.commit()
+    _end_app_sign_in()
     return jsonify({"ok": True})
 
 

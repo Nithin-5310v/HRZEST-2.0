@@ -35,6 +35,7 @@ MITRE = {
     "T1595.003": "Active Scanning: Wordlist Scanning",
     "T1539": "Steal Web Session Cookie",
     "T1098": "Account Manipulation",
+    "T1098.005": "Account Manipulation: Device Registration",
     "T1556.006": "Modify Authentication Process: Multi-Factor Authentication",
     "T1070": "Indicator Removal",
     "T1565.001": "Data Manipulation: Stored Data Manipulation",
@@ -97,6 +98,9 @@ _EXACT = {
     "auth.password_changed": ("auth", "Password changed", ["T1098"]),
     "auth.recovery_email_changed": ("auth", "Recovery email changed", ["T1098"]),
     "auth.recovery_email_change_refused": ("auth", "Recovery email change refused (wrong password)", ["T1098"]),
+    # utils/bank_change.py: someone holding a session tried to move where salary is paid.
+    "employee.bank_change_refused": ("auth", "Salary bank account change refused (password missing or wrong)",
+                                     ["T1657"]),
     "auth.new_login_ip": ("auth", "Sign-in from a new address", ["T1078"]),
     "auth.password_accepted": ("auth", "Password accepted", ["T1078"]),
     "auth.admin_login_success": ("auth", "Admin login", ["T1078"]),
@@ -168,6 +172,7 @@ _EXACT = {
     # --- integrity / fraud (no ATT&CK equivalent) ---
     "attendance.combo_rejected": ("attendance", "Punch rejected: factor policy", []),
     "attendance.office_networks_changed": ("attendance", "Office network list changed", ["T1098"]),
+    "employee.photo_change_refused": ("attendance", "Employee's own check-in photo change refused", []),
     "device.wifi_risk_reported": ("device", "Risky Wi-Fi reported by device", []),
     # --- app health ---
     "app.server_error": ("app", "Unhandled server error", []),
@@ -211,6 +216,7 @@ _PREFIX = {
     "db": ("app", []),          # db.unavailable: PostgreSQL down, requests answered 503
     "tenant": ("access", []),
     "mfa": ("auth", []),
+    "webauthn": ("auth", []),
     "soc": ("soc", []),
     "detection": ("detection", []),
 }

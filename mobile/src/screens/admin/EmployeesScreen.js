@@ -38,10 +38,15 @@ import { localISODate } from "../../utils/dates";
 import { reportError } from "../../utils/crashReporting";
 
 import { checkPickedPhoto } from "../../utils/photoRules";
-export default function EmployeesScreen({ navigation }) {
+export default function EmployeesScreen({ navigation, route }) {
   const { colors } = useTheme();
   const styles = React.useMemo(() => makeStyles(colors), [colors]);
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(route?.params?.search || "");
+  // The dashboard's search opens this list on the employee it found.
+  const searchParam = route?.params?.search;
+  React.useEffect(() => {
+    if (searchParam) setSearch(searchParam);
+  }, [searchParam]);
   const [selectedDept, setSelectedDept] = useState("All");
   const [selectedStatus, setSelectedStatus] = useState("All");
   const [selectedSort, setSelectedSort] = useState("Name (A-Z)");

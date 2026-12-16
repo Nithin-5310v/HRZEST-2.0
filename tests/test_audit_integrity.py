@@ -42,8 +42,11 @@ def chain(db_engine):
     cur.execute(f"DROP SCHEMA IF EXISTS {SCHEMA} CASCADE")
     cur.execute(f"CREATE SCHEMA {SCHEMA}")
     cur.execute(f"SET search_path TO {SCHEMA}, public")
+    # Each chained table is copied from the schema that really owns it:
+    # audit_logs/security_events live in public, soc_audit_log in att_master.
+    _src = {"soc_audit_log": "att_master"}
     for tbl in ai.CHAINED_TABLES:
-        cur.execute(f"CREATE TABLE {SCHEMA}.{tbl} (LIKE public.{tbl} INCLUDING DEFAULTS)")
+        cur.execute(f"CREATE TABLE {SCHEMA}.{tbl} (LIKE {_src.get(tbl, 'public')}.{tbl} INCLUDING DEFAULTS)")
         cur.execute(f"ALTER TABLE {SCHEMA}.{tbl} ADD PRIMARY KEY (id)")
     ai.init_audit_integrity(cur, db_engine)
     yield cur
@@ -200,7 +203,7 @@ class TestAnchors:
 
 
 class TestEdgeCases:
-    def test_unchained_row_after_chain_start_is_a_warning_not_a_break(self, chain):
+    def test_unchained_row_after_chain_start_is_a_break(self, chain):
         _add_audit(chain, 2)
         chain.execute("ALTER TABLE audit_logs DISABLE TRIGGER trg_audit_logs_chain")
         _add_audit(chain, 1, prefix="gap")
@@ -208,8 +211,11 @@ class TestEdgeCases:
         _add_audit(chain, 1, prefix="after")
         r = _report(chain)
         assert r["unchained_rows_after_chain_start"] == 1
-        assert r["warnings"]
-        assert r["ok"]
+        # A row that never hash-chained sits outside the tamper-evidence, so the
+        # verifier fails rather than only warning (audit finding F02) -- that is
+        # what makes the daily job page on it instead of letting it pass.
+        assert not r["ok"]
+        assert any(v["type"] == "unchained_rows" and v["count"] == 1 for v in r["violations"])
 
     def test_legacy_rows_before_the_chain_are_counted_not_failed(self, chain):
         chain.execute("ALTER TABLE audit_logs DISABLE TRIGGER trg_audit_logs_chain")

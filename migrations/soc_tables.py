@@ -29,7 +29,7 @@ The trigger is a speed bump against the application role, not a defence
 against a database owner; for that, ship these rows off-box with the rest of
 the audit stream (see docs/SECURITY_HARDENING.md).
 """
-from .audit_integrity import no_truncate_trigger_sql
+from .audit_integrity import _chain_fn_sql, no_truncate_trigger_sql
 
 STATEMENTS = [
     """
@@ -134,6 +134,37 @@ STATEMENTS = [
     """,
     # The row trigger above never sees TRUNCATE; this statement-level one does.
     *no_truncate_trigger_sql("soc_audit_log", "soc_audit_log_immutable"),
+    # Hash-chain soc_audit_log too, so a database owner who edits a SOC action
+    # row (not just deletes it -- the immutability trigger already blocks that)
+    # is caught the same way audit_logs/security_events are: every row carries
+    # SHA-256(prev_hash || its columns) and the off-box anchor emitter ships the
+    # head to Loki. att_master is the only schema with this table and has no
+    # other chained table, so the chain-head pointer table is created right here
+    # rather than by init_audit_integrity() (which never runs on att_master).
+    # The BEFORE INSERT trigger is SECURITY DEFINER (built by _chain_fn_sql), so
+    # the restricted runtime role can insert a SOC action and have it chained
+    # without any write access to audit_chain_head. Existing rows written before
+    # this migration keep NULL hashes and read as pre-chain "legacy" rows, never
+    # as tampering -- same as the first deploy of the other two tables.
+    """
+    CREATE TABLE IF NOT EXISTS audit_chain_head (
+        tbl        VARCHAR(64) PRIMARY KEY,
+        head       VARCHAR(64) NOT NULL,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        start_hash VARCHAR(64),
+        start_id   BIGINT,
+        archived_rows BIGINT NOT NULL DEFAULT 0
+    )
+    """,
+    "ALTER TABLE soc_audit_log ADD COLUMN IF NOT EXISTS prev_hash VARCHAR(64)",
+    "ALTER TABLE soc_audit_log ADD COLUMN IF NOT EXISTS row_hash VARCHAR(64)",
+    _chain_fn_sql("soc_audit_log"),
+    "DROP TRIGGER IF EXISTS trg_soc_audit_log_chain ON soc_audit_log",
+    """
+    CREATE TRIGGER trg_soc_audit_log_chain
+    BEFORE INSERT ON soc_audit_log
+    FOR EACH ROW EXECUTE FUNCTION _audit_chain_soc_audit_log()
+    """,
     # Addresses the WAF / rate limiter / honeypots want banned, waiting for an
     # analyst's decision (utils/soc_ban_review.py). One row per address.
     """

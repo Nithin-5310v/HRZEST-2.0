@@ -1899,9 +1899,12 @@ def api_shifts_get():
          "end": _td_to_time(r[4]).strftime("%H:%M") if r[4] else "--"}
         for r in cursor.fetchall()
     ]
+    # A team-scoped role sees (and assigns) only its own people in the app.
+    _scope, _scope_args = hr_scope_column(alias="e")
     cursor.execute(
         "SELECT e.employee_id, e.name, e.role, s.id, s.name "
-        "FROM employees e LEFT JOIN shifts s ON e.shift_id = s.id ORDER BY e.name"
+        f"FROM employees e LEFT JOIN shifts s ON e.shift_id = s.id WHERE 1=1 {_scope} ORDER BY e.name",  # nosec B608
+        _scope_args
     )
     employees = [
         {"emp_id": r[0], "name": r[1], "role": r[2] or "",
@@ -1966,6 +1969,8 @@ def api_shifts_assign():
     shift_id = data.get("shift_id")
     if not emp_id:
         return jsonify({"ok": False, "msg": "emp_id required"}), 400
+    if hr_scope_denied(emp_id):
+        return jsonify({"ok": False, "msg": "Access denied: that employee isn't in your team."}), 403
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
     cursor.execute(

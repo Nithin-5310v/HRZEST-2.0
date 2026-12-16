@@ -474,6 +474,46 @@ def _reject_application_reviewed(application, reviewed_by, reason):
     return True, "Application rejected."
 
 
+def _discard_application_documents(application_id, paths):
+    """Best-effort removal of KYC files no row points at any more."""
+    from utils.storage import delete_private
+    for path in paths:
+        try:
+            delete_private(path)
+        except Exception as exc:
+            app_log.warning("Could not remove KYC document of application %s: %s", application_id, exc)
+
+
+def _update_application_documents(mcur, application_id, saved_paths):
+    """Point the application at a complete new set of documents and hand
+    it back to review."""
+    mcur.execute(
+        # rejection_reason/reviewed_by/reviewed_at reset to NULL -- a
+        # re-upload from 'rejected' must look like a fresh submission to
+        # the platform admin's queue/detail view, not carry forward stale
+        # rejection context from the prior review. `status` only advances
+        # to 'pending_review' for the legacy (pre-instant-provisioning)
+        # in-flight applications -- an already-'provisioned' application
+        # keeps that status (it now means "has a tenant", tracked
+        # separately from KYC review progress) and only doc_review_status
+        # moves, to 'pending_review'.
+        # verification_job_status='pending' hands this straight to
+        # utils/document_verification.py's automated worker -- a re-upload
+        # after rejection resets verification_attempts/ocr_extraction too,
+        # same "must look like a fresh submission" reasoning as
+        # rejection_reason/reviewed_by/reviewed_at just below.
+        "UPDATE tenant_applications SET doc_registration_cert=%s, doc_address_proof=%s, doc_visiting_card=%s, "
+        "doc_name_board_photo=%s, documents_submitted_at=NOW(), "
+        "status = CASE WHEN status='provisioned' THEN status ELSE 'pending_review' END, "
+        "doc_review_status='pending_review', updated_at=NOW(), "
+        "rejection_reason=NULL, reviewed_by=NULL, reviewed_at=NULL, "
+        "verification_job_status='pending', verification_attempts=0, verification_error=NULL, ocr_extraction=NULL "
+        "WHERE id=%s",
+        (saved_paths["registration_cert"], saved_paths["address_proof"], saved_paths["visiting_card"],
+         saved_paths["name_board_photo"], application_id)
+    )
+
+
 def _save_application_documents(application, files):
     """Shared document-upload logic for both web and mobile. `files` is a
     dict-like of {doc_kind: FileStorage} (request.files works directly).
@@ -500,47 +540,49 @@ def _save_application_documents(application, files):
     if application["status"] not in ("otp_verified", "pending_review", "rejected", "provisioned"):
         return False, "This application isn't ready for document upload."
 
-    saved_paths = {}
+    # All or nothing (security review 2026-12-15): every document must be
+    # there before any is written, each is written under a new name, and the
+    # four references switch in the one UPDATE below. A submission that fails
+    # part-way leaves the previous documents -- and their review -- exactly
+    # as they were, and removes what it wrote.
     for doc_kind in _APPLICATION_DOC_KINDS:
         file_storage = files.get(doc_kind)
         if not file_storage or not file_storage.filename:
             return False, f"Please upload your {doc_kind.replace('_', ' ')}."
-        path, err = save_application_document(file_storage, application["id"], doc_kind)
+    saved_paths = {}
+    for doc_kind in _APPLICATION_DOC_KINDS:
+        path, err = save_application_document(files.get(doc_kind), application["id"], doc_kind)
         if err:
+            _discard_application_documents(application["id"], saved_paths.values())
             return False, f"{doc_kind.replace('_', ' ').title()}: {err}"
         saved_paths[doc_kind] = path
 
     from database import get_master_db
     mconn = get_master_db()
     mcur = mconn.cursor()
-    mcur.execute(
-        # rejection_reason/reviewed_by/reviewed_at reset to NULL -- a
-        # re-upload from 'rejected' must look like a fresh submission to
-        # the platform admin's queue/detail view, not carry forward stale
-        # rejection context from the prior review. `status` only advances
-        # to 'pending_review' for the legacy (pre-instant-provisioning)
-        # in-flight applications -- an already-'provisioned' application
-        # keeps that status (it now means "has a tenant", tracked
-        # separately from KYC review progress) and only doc_review_status
-        # moves, to 'pending_review'.
-        # verification_job_status='pending' hands this straight to
-        # utils/document_verification.py's automated worker -- a re-upload
-        # after rejection resets verification_attempts/ocr_extraction too,
-        # same "must look like a fresh submission" reasoning as
-        # rejection_reason/reviewed_by/reviewed_at just below.
-        "UPDATE tenant_applications SET doc_registration_cert=%s, doc_address_proof=%s, doc_visiting_card=%s, "
-        "doc_name_board_photo=%s, documents_submitted_at=NOW(), "
-        "status = CASE WHEN status='provisioned' THEN status ELSE 'pending_review' END, "
-        "doc_review_status='pending_review', updated_at=NOW(), "
-        "rejection_reason=NULL, reviewed_by=NULL, reviewed_at=NULL, "
-        "verification_job_status='pending', verification_attempts=0, verification_error=NULL, ocr_extraction=NULL "
-        "WHERE id=%s",
-        (saved_paths["registration_cert"], saved_paths["address_proof"], saved_paths["visiting_card"],
-         saved_paths["name_board_photo"], application["id"])
-    )
-    mconn.commit()
-    mcur.close()
-    mconn.close()
+    try:
+        mcur.execute("SELECT doc_registration_cert, doc_address_proof, doc_visiting_card, doc_name_board_photo "
+                     "FROM tenant_applications WHERE id=%s FOR UPDATE", (application["id"],))
+        replaced = [p for p in (mcur.fetchone() or ()) if p and p not in saved_paths.values()]
+        _update_application_documents(mcur, application["id"], saved_paths)
+        mconn.commit()
+    except Exception:
+        mconn.rollback()
+        _discard_application_documents(application["id"], saved_paths.values())
+        raise
+    finally:
+        mcur.close()
+        mconn.close()
+    _discard_application_documents(application["id"], replaced)
+
+    if application.get("doc_review_status") == "approved":
+        # The owner may replace approved documents -- the review starts over
+        # and the company is restricted until it passes (utils/kyc_gate.py)
+        # -- but the SOC sees it happen.
+        log_security_event("org.kyc_documents_resubmitted",
+                           "Company replaced its approved verification documents; review restarted",
+                           level="WARNING", identifier=f"application:{application['id']}",
+                           tenant_id=application.get("tenant_id"))
 
     # Deliberately NOT approved here. KYC review doesn't gate login
     # ('pending_review' never blocks it -- blueprints/auth.py's

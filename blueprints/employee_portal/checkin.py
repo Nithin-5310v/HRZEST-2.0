@@ -355,7 +355,12 @@ def api_employee_auth_config():
 @limiter.limit("20 per minute")
 @session_or_bearer_required(session_kinds=("employee",), msg="Please sign in to mark attendance.")
 def api_employee_qr_face_checkin():
-    """QR / face / fingerprint check-in -- auth_combo: qr_face | qr_fingerprint | face_fingerprint.
+    """QR / face / fingerprint check-in -- auth_combo: qr_face | qr_fingerprint | face_fingerprint | qr_only.
+
+    qr_only (the employee's own signed QR, no face or fingerprint) is what
+    the app sends when the company has QR on and face recognition off; it is
+    accepted only when allowed_checkin_combos() permits it, as on the web
+    kiosk.
 
     The caller must be signed in: either an employee web session or a live
     mobile-app login token (employee or admin). Nothing may start a check-in
@@ -379,12 +384,12 @@ def api_employee_qr_face_checkin():
     face_photo = request.files.get("face_photo")
     auth_combo = request.form.get("auth_combo", "qr_face")
 
-    if auth_combo not in ("qr_face", "qr_fingerprint", "face_fingerprint"):
+    if auth_combo not in ("qr_face", "qr_fingerprint", "face_fingerprint", "qr_only"):
         return jsonify({"ok": False, "msg": "Invalid auth_combo"}), 400
 
     if _session_emp_id:
         employee_id = _session_emp_id.strip().upper()
-    elif auth_combo in ("qr_face", "qr_fingerprint"):
+    elif auth_combo in ("qr_face", "qr_fingerprint", "qr_only"):
         # Signed-in app (token, no session): the posted "employee_id" is
         # really whatever text was scanned off the QR code, which must be
         # this employee's signed "<id>.<hmac>" value (qr_generator.py), not
@@ -425,7 +430,7 @@ def api_employee_qr_face_checkin():
     if auth_combo not in allowed_checkin_combos(auth_cfg):
         return jsonify({"ok": False, "msg": "This check-in method is not enabled for your organisation."}), 403
 
-    if auth_combo in ("qr_face", "qr_fingerprint") and not auth_cfg["qr_enabled"]:
+    if auth_combo in ("qr_face", "qr_fingerprint", "qr_only") and not auth_cfg["qr_enabled"]:
         return jsonify({"ok": False, "msg": "QR code authentication is not enabled"}), 403
     if auth_combo in ("qr_face", "face_fingerprint") and not auth_cfg["face_enabled"]:
         return jsonify({"ok": False, "msg": "Face recognition authentication is not enabled"}), 403

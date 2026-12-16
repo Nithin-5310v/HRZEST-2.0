@@ -24,6 +24,7 @@ from utils.auth import (
     verify_and_update_password, _mask_identifier,
     dummy_password_check, record_password_change, stamp_password_version,
     session_or_bearer_required, employment_ended_on, access_ended_message,
+    _count_failure, _forget_failures, _lock_ends, _lockout_key,
 )
 from utils.login_otp import (
     issue_challenge, verify_challenge, discard_challenge, challenge_owner, resend_wait, json_requested,
@@ -31,11 +32,12 @@ from utils.login_otp import (
 )
 from utils.helpers import (
     tpath, get_company_settings, _audit, _db, company_url, _safe_redirect, contact_lookup_keys,
-    self_service_emp_id, self_service_return_path,
+    self_service_emp_id, self_service_return_path, company_now,
 )
-from utils.email_utils import get_email_config, send_email_smtp, send_email_async, notify_if_new_login_ip
+from utils.email_utils import get_email_config, send_email_async, notify_if_new_login_ip
 from utils.session_risk import end_session_server_side, ensure_session_id
 from utils.totp import TOTP_LOCKED_MSG, mark_totp_enabled, send_mfa_login_email, totp_locked, verify_totp_code
+from utils import face_utils as _face_utils
 from utils.face_utils import verify_uploaded_face
 from utils.data_cache import data_cache
 from utils.webauthn_utils import (
@@ -46,12 +48,26 @@ from utils.webauthn_utils import (
 
 UPLOAD_FOLDER = app.config["UPLOAD_FOLDER"]
 
-# How long a successful kiosk face-match (see api_kiosk_enroll_face_verify)
-# stays valid as proof of identity before it must be redone. Mirrors the
-# window pattern used for wa_fp_verified_at/soc_2fa_verified_at elsewhere --
+# How long a successful kiosk identity check (face match + emailed code, see
+# api_kiosk_enroll_code_verify) stays valid as proof of identity before it
+# must be redone. Mirrors the window pattern used for
+# wa_fp_verified_at/soc_2fa_verified_at elsewhere --
 # short enough that a stolen session cookie right after enrollment can't
 # reuse a stale face-match to enroll a second, different employee_id.
 KIOSK_FACE_VERIFY_WINDOW_SEC = 5 * 60
+# The face match has no liveness check: a printed or on-screen photo of a
+# colleague passed it, and the passkey it let someone enrol then checked in
+# as that colleague indefinitely (security review 2026-12-15). A match now
+# only gets a one-time code emailed to the employee's address on file; the
+# right code, typed in the same kiosk session, is what authorises
+# enrolment. Codes are kept like the sign-in codes (utils/login_otp.py:
+# hashed server-side, single use, 5 tries); only the opaque challenge id
+# rides in the session cookie. Wrong codes also count, per employee, in the
+# sign-in lockout table under this attempt_type (as utils/totp.py does):
+# after 4, no new code for 15 minutes, so asking for code after code can't
+# turn 5 tries each into unlimited guesses.
+KIOSK_ENROLL_CODE_KIND = "kiosk_enroll"
+KIOSK_ENROLL_CODE_TTL_SEC = 10 * 60
 if _webauthn_available:
     from utils.webauthn_utils import (
         AuthenticatorSelectionCriteria, AuthenticatorAttachment,
@@ -1268,8 +1284,11 @@ def _reset_accounts_here(login):
 
 
 def _send_reset_here(kind, key, to_email, name, cfg):
-    """Store a fresh reset token for this account and email its link.
-    True when sent (admins) or queued (employees)."""
+    """Store a fresh reset token for this account and queue its link (True).
+    Both kinds go through the email queue: an admin's used to be sent while
+    the request waited, so the answer took an SMTP round trip longer when an
+    admin account matched than when nothing did -- the uniform message hid
+    which logins exist, the response time didn't (security review 2026-12-15)."""
     token, token_hash, expiry = _new_reset_token()
     with _db() as (cursor, conn):
         if kind == "admin":
@@ -1280,16 +1299,17 @@ def _send_reset_here(kind, key, to_email, name, cfg):
                            (token_hash, expiry, key))
         conn.commit()
     if kind == "admin":
+        subject = "Admin Password Reset -- HRzest.com"
         html_body = _admin_reset_email_html(company_url("/admin_reset_password/" + token))
-        try:
-            send_email_smtp(to_email, "Admin Password Reset -- HRzest.com", html_body, cfg)
-        except Exception:
-            app_log.error("Failed to send admin password reset email", exc_info=True)
-            return False
-        return True
-    html_body = _employee_reset_email_html(company_url("/employee_reset_password/" + token),
-                                           _html.escape(name or key), _html.escape(key))
-    send_email_async(to_email, "Password Reset -- Employee Portal", html_body, cfg)
+    else:
+        subject = "Password Reset -- Employee Portal"
+        html_body = _employee_reset_email_html(company_url("/employee_reset_password/" + token),
+                                               _html.escape(name or key), _html.escape(key))
+    try:
+        send_email_async(to_email, subject, html_body, cfg)
+    except Exception:
+        app_log.error("Failed to queue a password reset email", exc_info=True)
+        return False
     return True
 
 
@@ -1583,9 +1603,11 @@ def _wa_authorize_enrollment(emp_id):
     client-supplied emp_id on its own:
       - an authenticated admin, enrolling on an employee's behalf
       - an authenticated employee, enrolling their own credential
-      - a kiosk visitor who just passed a real face match against emp_id's
-        on-file photo (see api_kiosk_enroll_face_verify) within the last
-        KIOSK_FACE_VERIFY_WINDOW_SEC seconds
+      - a kiosk visitor who passed a real face match against emp_id's
+        on-file photo (api_kiosk_enroll_face_verify) AND then typed the
+        code it emailed to emp_id's own address (api_kiosk_enroll_code_verify),
+        in this same session, within the last KIOSK_FACE_VERIFY_WINDOW_SEC
+        seconds. A face match alone no longer counts (no liveness check).
     Without this, /webauthn/registration-options + webauthn-register(-kiosk)
     would let anyone enroll their own device's biometric against ANY
     employee_id and then check in as that employee indefinitely."""
@@ -1609,38 +1631,198 @@ def _wa_authorize_enrollment(emp_id):
     return "Identity not verified. Please verify your face or log in first."
 
 
+_WA_ALREADY_ENROLLED_MSG = ("A fingerprint/passkey is already enrolled for this employee. "
+                            "Ask your admin to reset it first.")
+# One answer for an unknown ID, an ID with no photo on file and a face that
+# didn't match, so this unauthenticated endpoint can't test which IDs exist.
+_KIOSK_FACE_FAIL_MSG = "Face not recognised. Please try again."
+_KIOSK_ASK_HR_MSG = "Ask HR to enrol your fingerprint."
+
+
+def _kiosk_clear_pending():
+    session.pop("wa_kiosk_code_emp_id", None)
+    session.pop("wa_kiosk_code_challenge", None)
+
+
+def _kiosk_mail(to_email, subject, title, paragraphs, code=None):
+    """Queue a kiosk-enrolment email to the employee. `paragraphs` are HTML:
+    escape anything from the database that goes in them. True when queued;
+    a mail problem is logged, never raised."""
+    body = "".join(f'<p style="margin:0 0 12px;">{p}</p>' for p in paragraphs)
+    if code:
+        body += ('<div style="text-align:center;margin:18px 0;font-size:30px;font-weight:800;'
+                 f'letter-spacing:6px;color:#1d4ed8;">{_html.escape(code)}</div>')
+    html_body = (
+        '<div style="font-family:Segoe UI,sans-serif;max-width:480px;margin:auto;border:1px solid #e2e8f0;'
+        'border-radius:14px;overflow:hidden;">'
+        f'<div style="background:#1d4ed8;padding:18px 24px;color:#fff;font-size:18px;font-weight:700;">{title}</div>'
+        f'<div style="padding:24px;color:#334155;font-size:14px;line-height:1.5;">{body}</div></div>'
+    )
+    try:
+        cfg = get_email_config()
+        if not cfg:
+            return False
+        send_email_async(to_email, subject, html_body, cfg)
+        return True
+    except Exception:
+        app_log.error("Kiosk enrolment email could not be queued", exc_info=True)
+        return False
+
+
+def _kiosk_send_code(employee_id, email, name):
+    """Email a one-time enrolment code to the employee's address on file and
+    note its challenge id in this session. At most one new code a minute per
+    employee: each code is 5 more guesses, and each would mail the employee."""
+    answer = {"ok": True, "code_sent": True, "email_hint": _mask_identifier(email)}
+    challenge_id = code = None
+    with _db() as (cursor, conn):
+        if _lock_ends(cursor, _lockout_key(employee_id), KIOSK_ENROLL_CODE_KIND):
+            return jsonify({"ok": False, "msg": "Too many wrong codes. Try again in 15 minutes, or ask HR "
+                                                "to enrol your fingerprint."}), 429
+        cursor.execute("SELECT id FROM login_otp_challenges WHERE kind=%s AND username=%s "
+                       "AND created_at > NOW() - make_interval(secs => %s)",
+                       (KIOSK_ENROLL_CODE_KIND, employee_id, RESEND_AFTER_SEC))
+        recent = cursor.fetchone()
+        if recent is None:
+            challenge_id, code = issue_challenge(cursor, KIOSK_ENROLL_CODE_KIND, employee_id,
+                                                 KIOSK_ENROLL_CODE_TTL_SEC)
+            conn.commit()
+    if recent is not None:
+        if (recent[0] == session.get("wa_kiosk_code_challenge")
+                and session.get("wa_kiosk_code_emp_id") == employee_id):
+            return jsonify(answer)  # this kiosk session already has that code coming
+        return jsonify({"ok": False, "msg": "A code was emailed for this employee less than a minute ago. "
+                                            "Wait a minute, then try again."}), 429
+    who = _html.escape(name or employee_id)
+    sent = _kiosk_mail(
+        email, "Your fingerprint enrolment code", "Fingerprint enrolment code",
+        [f"Hi {who},",
+         f"Someone at the attendance kiosk is enrolling a fingerprint/passkey for your account "
+         f"({_html.escape(employee_id)}). If that is you, enter this code at the kiosk. It expires in "
+         f"{KIOSK_ENROLL_CODE_TTL_SEC // 60} minutes and works once.",
+         "If this wasn't you, don't share the code and tell HR: someone may be trying to check in as you."],
+        code=code)
+    if not sent:
+        with _db() as (cursor, conn):
+            discard_challenge(cursor, challenge_id)
+            conn.commit()
+        return jsonify({"ok": False, "msg": "We couldn't email you a code. " + _KIOSK_ASK_HR_MSG}), 503
+    session.pop("wa_face_verified_emp_id", None)
+    session.pop("wa_face_verified_at", None)
+    session["wa_kiosk_code_emp_id"] = employee_id
+    session["wa_kiosk_code_challenge"] = challenge_id
+    log_security_event("webauthn.kiosk_code_sent", "Kiosk passkey enrolment: face matched, code emailed",
+                       level="INFO", identifier=employee_id)
+    return jsonify(answer)
+
+
+def _wa_kiosk_enrolled(emp_id):
+    """After a passkey enrolment that a kiosk face match + emailed code
+    authorised: tell the employee by email and log it for the SOC, so an
+    enrolment they didn't make is noticed. Never fails the request."""
+    if not session.pop("wa_reg_kiosk", False):
+        return
+    log_security_event("webauthn.kiosk_enrolled", "Passkey enrolled at the attendance kiosk",
+                       level="INFO", identifier=emp_id)
+    try:
+        with _db() as (cursor, _conn):
+            cursor.execute("SELECT email, name FROM employees WHERE employee_id=%s", (emp_id,))
+            row = cursor.fetchone()
+        email = (row[0] or "").strip() if row else ""
+        if "@" not in email:
+            return
+        when = company_now().strftime("%d %b %Y, %I:%M %p")
+        _kiosk_mail(
+            email, "A fingerprint was enrolled for your account", "Fingerprint enrolled",
+            [f"Hi {_html.escape(row[1] or emp_id)},",
+             f"A fingerprint/passkey was enrolled for your account ({_html.escape(emp_id)}) at the attendance "
+             f"kiosk at {_html.escape(when)}.",
+             "If this wasn't you, tell HR."])
+    except Exception:
+        app_log.error("Kiosk enrolment notice failed for %s", _mask_identifier(emp_id), exc_info=True)
+
+
 @auth_bp.route("/api/employee/kiosk-enroll-face-verify", methods=["POST"])
 @limiter.limit("10 per minute")
 def api_kiosk_enroll_face_verify():
-    """Public kiosk endpoint: proves the person at the kiosk is the employee
-    they claim before /webauthn/registration-options will hand out enrollment
-    options for that employee_id. This is the real identity check that was
-    previously missing entirely -- a QR scan or typed employee_id alone proves
-    nothing about who is physically present."""
+    """Public kiosk endpoint, step 1 of kiosk passkey enrolment: the face at
+    the camera must match employee_id's photo on file. A QR scan or typed
+    employee_id alone proves nothing about who is physically present -- and
+    since there is no liveness check, neither does a face match on its own
+    (a photo of a colleague passes). So a match only emails a one-time code
+    to the employee's address on file; api_kiosk_enroll_code_verify takes
+    that code and is what authorises /webauthn/registration-options."""
     employee_id = (request.form.get("employee_id") or "").strip().upper()
     face_photo = request.files.get("face_photo")
     if not employee_id:
         return jsonify({"ok": False, "msg": "employee_id required"}), 400
     if not face_photo:
         return jsonify({"ok": False, "msg": "Face photo required."}), 400
+    if not _face_utils._face_recognition_available:
+        # Checked before the lookup: the same for every ID.
+        return jsonify({"ok": False, "msg": "Face recognition is currently unavailable on this server. "
+                                            + _KIOSK_ASK_HR_MSG}), 503
 
-    db = get_db_connection()
-    cursor = db.cursor(buffered=True)
-    cursor.execute("SELECT face_image FROM employees WHERE employee_id=%s", (employee_id,))
-    row = cursor.fetchone()
-    cursor.close()
-    db.close()
+    with _db() as (cursor, _conn):
+        cursor.execute("SELECT face_image, email, name, fingerprint_credential_id FROM employees "
+                       "WHERE employee_id=%s", (employee_id,))
+        row = cursor.fetchone()
     if not row:
-        # Same answer as a failed face match, so this unauthenticated kiosk
-        # endpoint can't be used to test which employee IDs exist.
-        return jsonify({"ok": False, "msg": "Face not recognised. Please try again."}), 401
+        return jsonify({"ok": False, "msg": _KIOSK_FACE_FAIL_MSG}), 401
+    face_image, email, name, credential_id = row
 
     from utils.tenant_files import face_logs_dir
-    face_dir = face_logs_dir()
-    ok, msg = verify_uploaded_face(employee_id, row[0], face_photo, face_dir)
+    ok, _why = verify_uploaded_face(employee_id, face_image, face_photo, face_logs_dir())
     if not ok:
-        return jsonify({"ok": False, "msg": msg}), 401
+        return jsonify({"ok": False, "msg": _KIOSK_FACE_FAIL_MSG}), 401
+    # Past the face match only: who gets these answers already looks like
+    # the employee, so they don't help anyone test which IDs exist.
+    if credential_id:
+        return jsonify({"ok": False, "msg": _WA_ALREADY_ENROLLED_MSG}), 409
+    email = (email or "").strip()
+    if "@" not in email:
+        log_security_event("webauthn.kiosk_no_email", "Kiosk passkey enrolment refused: no email on file",
+                           level="INFO", identifier=employee_id)
+        return jsonify({"ok": False, "msg": _KIOSK_ASK_HR_MSG}), 403
+    return _kiosk_send_code(employee_id, email, name)
 
+
+@auth_bp.route("/api/employee/kiosk-enroll-code-verify", methods=["POST"])
+@limiter.limit("10 per minute")
+def api_kiosk_enroll_code_verify():
+    """Public kiosk endpoint, step 2 of kiosk passkey enrolment: the code the
+    face match emailed to the employee. Only the session that passed the
+    face match can use it (its challenge id is in that session); every try
+    counts, 5 wrong ones end the code, and it expires after
+    KIOSK_ENROLL_CODE_TTL_SEC. The right code authorises one
+    /webauthn/registration-options for that employee within
+    KIOSK_FACE_VERIFY_WINDOW_SEC (_wa_authorize_enrollment)."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        data = request.form
+    employee_id = str(data.get("employee_id") or "").strip().upper()
+    code = str(data.get("code") or "").strip()
+    if not employee_id or not code:
+        return jsonify({"ok": False, "msg": "Employee ID and code required."}), 400
+    challenge_id = session.get("wa_kiosk_code_challenge")
+    if not challenge_id or session.get("wa_kiosk_code_emp_id") != employee_id:
+        return jsonify({"ok": False, "restart": True, "msg": "Verify your face first to get a code."}), 401
+    with _db() as (cursor, conn):
+        verified = verify_challenge(cursor, challenge_id, code, (KIOSK_ENROLL_CODE_KIND,))
+        still_open = verified is None and challenge_owner(cursor, challenge_id) is not None
+        conn.commit()
+        right = bool(verified) and verified[1] == employee_id
+        (_forget_failures if right else _count_failure)(cursor, conn, _lockout_key(employee_id),
+                                                        KIOSK_ENROLL_CODE_KIND)
+    if not right:
+        log_security_event("webauthn.kiosk_code_failed", "Kiosk passkey enrolment: wrong or expired code",
+                           level="WARNING", identifier=employee_id)
+        if still_open:
+            return jsonify({"ok": False, "msg": "That code isn't right. Check the email and try again."}), 401
+        _kiosk_clear_pending()
+        return jsonify({"ok": False, "restart": True,
+                        "msg": "This code has expired or had too many wrong tries. Start again for a new code."}), 401
+    _kiosk_clear_pending()
     session["wa_face_verified_emp_id"] = employee_id
     session["wa_face_verified_at"] = time.time()
     return jsonify({"ok": True})
@@ -1658,18 +1840,20 @@ def webauthn_registration_options():
         auth_err = _wa_authorize_enrollment(emp_id)
         if auth_err:
             return jsonify({"ok": False, "msg": auth_err}), 403
-        # Authorized only by a kiosk face match (no admin or employee
+        # Authorized only by a kiosk face match + code (no admin or employee
         # login): that may enroll a first passkey, never replace one -- a
         # face match is weaker proof than the passkey it would overwrite,
         # and replacing it would silently lock the real employee out.
         is_admin = session.get("admin_logged_in") and session.get("admin_role") == "admin"
         if not is_admin and not session.get("employee_id") and _wa_has_credential(emp_id):
-            return jsonify({"ok": False, "msg": "A fingerprint/passkey is already enrolled for this employee. "
-                                                "Ask your admin to reset it first."}), 409
+            return jsonify({"ok": False, "msg": _WA_ALREADY_ENROLLED_MSG}), 409
         # Single-use: a face match only ever authorizes the enrollment it was
         # taken for, never a second later request in the same session.
         session.pop("wa_face_verified_emp_id", None)
         session.pop("wa_face_verified_at", None)
+        # The enrolment this starts was authorised at the kiosk: the
+        # registration routes then tell the employee (_wa_kiosk_enrolled).
+        via_kiosk = not session.get("admin_logged_in") and not session.get("employee_id")
 
         rp_id = _wa_rp_id()
         rp_err = _wa_check_rp_id(rp_id)
@@ -1693,6 +1877,7 @@ def webauthn_registration_options():
         session["wa_reg_challenge"] = _wa_b64url_encode(options.challenge)
         session["wa_reg_emp_id"] = emp_id
         session["wa_reg_alg_ids"] = [a.value for a in _reg_algs]
+        session["wa_reg_kiosk"] = via_kiosk
         return webauthn.options_to_json(options), 200, {"Content-Type": "application/json"}
     except Exception as exc:
         # Generic message to the client, full traceback server-side only --
@@ -1889,6 +2074,7 @@ def webauthn_register():
     session.pop("wa_reg_alg_ids", None)
     if not ok:
         return jsonify({"ok": False, "msg": err}), 401
+    _wa_kiosk_enrolled(emp_id)
     return jsonify({"ok": True})
 
 
@@ -1986,6 +2172,7 @@ def webauthn_register_kiosk():
     if not ok:
         return jsonify({"ok": False, "msg": err}), 400
     app_log.info("WebAuthn kiosk enrolment: emp_id=%s", emp_id)
+    _wa_kiosk_enrolled(emp_id)
     return jsonify({"ok": True})
 
 

@@ -8,6 +8,7 @@ from utils.ai_attrition_analytics import compute_attrition_and_burnout_analytics
 from extensions import limiter
 from flask import g
 from utils.auth import session_or_bearer_required
+from utils.client_ip import account_rate_key
 from utils.data_cache import data_cache
 
 ai_hrms_bp = Blueprint("ai_hrms", __name__)
@@ -43,6 +44,9 @@ _ADMIN_ONLY = {"session_kinds": ("admin",), "token_types": ("admin",), "msg": "U
 @limiter.limit("6 per minute")
 @limiter.limit("60 per day")
 @session_or_bearer_required(msg="Login required.")
+# Per account as well as per address; below the guard, which says who it is.
+@limiter.limit("6 per minute", key_func=account_rate_key)
+@limiter.limit("60 per day", key_func=account_rate_key)
 def api_hr_helpdesk():
     """API Endpoint: Conversational HR Helpdesk Q&A with automatic ticket escalation."""
     # A web session asks as its employee when it has one (an HR employee in
@@ -63,6 +67,8 @@ def api_hr_helpdesk():
 @ai_hrms_bp.route("/api/ai/evaluate-interview", methods=["POST"])
 @limiter.limit("10 per minute")
 @session_or_bearer_required(**_ADMIN_ONLY)
+@limiter.limit("10 per minute", key_func=account_rate_key)
+@limiter.limit("200 per day", key_func=account_rate_key)
 def api_evaluate_interview():
     """API Endpoint: Synthesize interviewer notes into structured scorecard & sentiment analysis."""
     if not _role_may("onboarding", "edit"):

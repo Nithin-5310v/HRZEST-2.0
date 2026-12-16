@@ -22,7 +22,7 @@ const Notifications = require('expo-notifications');
 const Constants = require('expo-constants').default;
 const { registerEmployeePushToken, registerAdminPushToken } = require('../../api/client');
 const { Platform } = require('react-native');
-const { registerForPushNotifications } = require('../pushNotifications');
+const { registerForPushNotifications, devicePushToken } = require('../pushNotifications');
 
 describe('registerForPushNotifications', () => {
   const originalPlatformOS = Platform.OS;
@@ -114,6 +114,13 @@ describe('registerForPushNotifications', () => {
     expect(registerEmployeePushToken).not.toHaveBeenCalled();
   });
 
+  it('devicePushToken gives sign-out the token this device registered', async () => {
+    await registerForPushNotifications({ role: 'employee', employeeId: 'E1' });
+    Notifications.getExpoPushTokenAsync.mockClear();
+    await expect(devicePushToken()).resolves.toBe('ExponentPushToken[abc]');
+    expect(Notifications.getExpoPushTokenAsync).not.toHaveBeenCalled();
+  });
+
   it('swallows any error instead of throwing (must never crash or block login)', async () => {
     Notifications.getExpoPushTokenAsync.mockRejectedValue(new Error('no EAS project'));
     await expect(registerForPushNotifications({ role: 'employee', employeeId: 'E1' })).resolves.toBeUndefined();
@@ -139,5 +146,37 @@ describe('registerForPushNotifications', () => {
 
     expect(freshNotifications.getExpoPushTokenAsync).not.toHaveBeenCalled();
     expect(freshRegisterEmployee).not.toHaveBeenCalled();
+  });
+});
+
+describe('devicePushToken after an app restart (nothing registered this run)', () => {
+  const load = () => {
+    jest.resetModules();
+    return {
+      Notifications: require('expo-notifications'),
+      devicePushToken: require('../pushNotifications').devicePushToken,
+    };
+  };
+
+  it("asks Expo for the token when permission was already granted", async () => {
+    const fresh = load();
+    fresh.Notifications.getPermissionsAsync.mockResolvedValue({ status: 'granted' });
+    fresh.Notifications.getExpoPushTokenAsync.mockResolvedValue({ data: 'ExponentPushToken[restored]' });
+    await expect(fresh.devicePushToken()).resolves.toBe('ExponentPushToken[restored]');
+  });
+
+  it('never asks for permission at sign-out: no permission, no token', async () => {
+    const fresh = load();
+    fresh.Notifications.getPermissionsAsync.mockResolvedValue({ status: 'denied' });
+    await expect(fresh.devicePushToken()).resolves.toBeNull();
+    expect(fresh.Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+    expect(fresh.Notifications.getExpoPushTokenAsync).not.toHaveBeenCalled();
+  });
+
+  it('gives null instead of throwing when Expo fails', async () => {
+    const fresh = load();
+    fresh.Notifications.getPermissionsAsync.mockResolvedValue({ status: 'granted' });
+    fresh.Notifications.getExpoPushTokenAsync.mockRejectedValue(new Error('offline'));
+    await expect(fresh.devicePushToken()).resolves.toBeNull();
   });
 });

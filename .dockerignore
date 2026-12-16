@@ -1,0 +1,37 @@
+# Keep secrets and local cruft out of the Docker build context (audit findings
+# F01, F06). `compose.yaml` builds the web image with `build: .`, which copies
+# the whole directory into the build context -- without this file that would
+# include .env (DB and owner credentials), local .env backups, the full git
+# history and the virtualenvs, any of which could then be baked into an image
+# layer. Mirrors .gitignore's secret entries.
+.git
+.gitignore
+
+# Environment files: never ship real .env or its backups; keep only templates.
+**/.env
+**/.env.*
+!**/.env.example
+*.secret_key
+.secret_key
+hashi/
+backups/
+*.bak
+*.backup
+.pgpass
+
+# Virtualenvs and dependency trees (rebuilt inside the image, huge otherwise).
+.venv/
+.venv_test/
+venv/
+node_modules/
+mobile/node_modules/
+
+# Caches, builds and local artifacts.
+**/__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+*.log

@@ -443,7 +443,7 @@ class TestAdminForgotPassword:
         monkeypatch.setattr(auth_bp_module, "get_email_config", lambda: {
             "host": "x", "port": 587, "user": "u", "password": "p", "from_name": "N", "from_email": "u@x.com"})
         sent = []
-        monkeypatch.setattr(auth_bp_module, "send_email_smtp", lambda *a, **k: sent.append(a))
+        monkeypatch.setattr(auth_bp_module, "send_email_async", lambda *a, **k: sent.append(a))
         try:
             resp = client.post("/admin_forgot_password", data={"email": "fp_admin2@test.local"})
             assert resp.status_code == 200
@@ -463,8 +463,8 @@ class TestAdminForgotPassword:
             "host": "x", "port": 587, "user": "u", "password": "p", "from_name": "N", "from_email": "u@x.com"})
 
         def _boom(*a, **k):
-            raise RuntimeError("smtp down")
-        monkeypatch.setattr(auth_bp_module, "send_email_smtp", _boom)
+            raise RuntimeError("email queue down")
+        monkeypatch.setattr(auth_bp_module, "send_email_async", _boom)
         try:
             resp = client.post("/admin_forgot_password", data={"email": "fp_admin3@test.local"})
             assert b"If an account matches" in resp.data

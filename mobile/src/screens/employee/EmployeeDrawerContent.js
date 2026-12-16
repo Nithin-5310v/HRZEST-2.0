@@ -11,7 +11,6 @@ import { DrawerContentScrollView } from "@react-navigation/drawer";
 import { getFocusedRouteNameFromRoute } from "@react-navigation/native";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { employeeLogout } from "../../api/client";
 import { useAuth } from "../../store/AuthContext";
 import { useTheme } from "../../store/ThemeContext";
 
@@ -26,12 +25,9 @@ export default function EmployeeDrawerContent(props) {
   const activeRoute =
     getFocusedRouteNameFromRoute(drawerRoute) ?? drawerRoute.name;
 
-  const handleLogout = async () => {
-    try {
-      await employeeLogout();
-    } catch (_) {}
-    signOut();
-  };
+  // signOut() ends the app sign-in itself, with this device's push token
+  // (a call here first would end it without, leaving the device registered).
+  const handleLogout = () => signOut();
 
   const menuItems = [
     // ATTENDANCE & TIME

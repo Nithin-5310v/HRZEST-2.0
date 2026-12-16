@@ -2,7 +2,9 @@
 """employee_portal: mobile self-service API: salary, attendance, profile, preferences, history, photo, ID card"""
 import datetime
 from database import get_db_connection
+from extensions import limiter
 from flask import jsonify, request
+from utils import bank_change
 from utils.auth import employee_api_required
 from utils.helpers import (
     _audit,
@@ -17,6 +19,7 @@ from utils.storage import save_image
 from utils.tenant_files import face_photo_path
 from utils.data_cache import data_cache
 from . import _fmt_t, employee_portal_bp
+from .profile import PHOTO_MANAGED_BY_HR_MSG, own_photo_change_refused
 
 
 @employee_portal_bp.route("/api/employee/salary", methods=["GET"])
@@ -43,8 +46,11 @@ def api_employee_salary():
     # The one net-pay calculation, as paid (QA BUG-05). This endpoint used
     # to count future days as billable, pay late days in full and ignore
     # incentives and PF/PT/TDS. full_days no longer includes late days.
-    from blueprints.payroll import compute_salary_data_for_month
+    from blueprints.payroll import compute_salary_data_for_month, payslip_extras
     e = compute_salary_data_for_month(year, month, employee_ids=[emp_id])[0]
+    # The website's payslip breakdown (/my_payslip_summary) itemises these
+    # too; the app shows the same lines.
+    incentive_details, ot_pay = payslip_extras(emp_id, year, month)
     return jsonify({
         "ok": True,
         "month_name": datetime.date(year, month, 1).strftime("%B %Y"),
@@ -57,6 +63,13 @@ def api_employee_salary():
             "gross": e["gross"], "deduction": e["deduction"], "net": e["net"],
             "incentive": e["incentive"], "pf": e["pf"], "pt": e["pt"], "tds": e["tds"],
             "statutory": e["statutory"],
+            "full_earn": e.get("full_earn", 0.0), "late_earn": e.get("late_earn", 0.0),
+            "half_earn": e.get("half_earn", 0.0),
+            "late_ded": e.get("late_ded", 0.0), "late_pct": e.get("late_pct", ""),
+            "early_days": e.get("early_days", 0), "early_hours": e.get("early_hours", 0),
+            "early_ded": e.get("early_ded", 0.0), "hourly_rate": e.get("hourly_rate", 0.0),
+            "attendance_earned": e.get("attendance_earned", e["gross"]),
+            "incentive_details": incentive_details, "ot_pay": ot_pay,
         }
     })
 
@@ -228,17 +241,31 @@ def api_update_my_profile():
 
 @employee_portal_bp.route("/api/employee/bank_details", methods=["POST"])
 @employee_api_required
+@limiter.limit("5 per minute")   # a bank change checks the current password: not a
+@limiter.limit("20 per hour")    # free guessing oracle for a stolen token (review 2026-12-15)
 def api_update_my_bank_details():
-    """Bearer-token twin of update_my_bank_details()."""
+    """Bearer-token twin of update_my_bank_details(): a change of the bank
+    name, account number or IFSC needs current_password, the password of the
+    login the token was issued on (utils/bank_change.py)."""
     from flask import g as _g
     emp_id = _g.api_emp_id
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    bank = bank_change.submitted(data.get)
+    before = bank_change.current(emp_id)
+    changed = before is not None and bank_change.is_change(before.bank, bank)
+    if changed:
+        account = getattr(_g, "api_signed_in_as", None) or ("employees", emp_id)
+        verdict = bank_change.confirm(emp_id, account, data.get("current_password"), "app")
+        if verdict != "ok":
+            msg = bank_change.NO_PASSWORD_MSG if verdict == "none" else bank_change.APP_PASSWORD_MSG
+            return jsonify({"ok": False, "msg": msg}), 403
     fields = {
         "aadhar_number": encrypt_pii((data.get("aadhar_number") or "").strip() or None),
         "pan_number": encrypt_pii((data.get("pan_number") or "").upper().strip() or None),
-        "bank_name": encrypt_pii((data.get("bank_name") or "").strip() or None),
-        "bank_account": encrypt_pii((data.get("bank_account") or "").strip() or None),
-        "bank_ifsc": encrypt_pii((data.get("bank_ifsc") or "").upper().strip() or None),
+        "bank_name": encrypt_pii(bank["bank_name"]),
+        "bank_account": encrypt_pii(bank["bank_account"]),
+        "bank_ifsc": encrypt_pii(bank["bank_ifsc"]),
         "uan_number": encrypt_pii((data.get("uan_number") or "").strip() or None),
     }
     db = get_db_connection()
@@ -253,6 +280,8 @@ def api_update_my_bank_details():
     cursor.close()
     db.close()
     _audit("update_bank_details", "employees", emp_id, "Updated via mobile")
+    if changed:
+        bank_change.notify(emp_id, before, bank, "You, in the HRZEST app")
     return jsonify({"ok": True, "msg": "Bank details updated."})
 
 
@@ -390,9 +419,13 @@ def api_delete_my_education(entry_id):
 @employee_portal_bp.route("/api/employee/photo", methods=["POST"])
 @employee_api_required
 def api_employee_upload_photo():
+    """The app's twin of /update_my_photo: an employee sets their check-in
+    photo only when none is on file; replacing it goes through HR."""
     from flask import g as _g
     from PIL import Image
     emp_id = _g.api_emp_id
+    if own_photo_change_refused(emp_id, "app"):
+        return jsonify({"ok": False, "msg": PHOTO_MANAGED_BY_HR_MSG}), 403
     file = request.files.get("photo")
     ok, err = _validate_image_file(file, person_photo=True)
     if not ok:

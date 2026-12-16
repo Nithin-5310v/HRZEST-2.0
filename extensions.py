@@ -114,6 +114,11 @@ def log_security_event(event_type: str, message: str, level: str = "WARNING", **
         ip, path, method = _req.remote_addr, _req.path, _req.method
     except Exception:
         ip = path = method = None
+    # An event raised on a reset / app sign-in / offer-letter page would
+    # otherwise store that link's one-time token with it (security review
+    # 2026-12-15); same rules as the access logs.
+    from utils.log_redaction import redact_url
+    path = redact_url(path)
     safe_fields = {
         (f"field_{k}" if k in _LOGRECORD_RESERVED else k): v
         for k, v in fields.items()

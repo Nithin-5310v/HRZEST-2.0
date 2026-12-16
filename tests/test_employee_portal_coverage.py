@@ -238,8 +238,10 @@ class TestUpdateMyProfile:
             "bank_account": "123456789",
             "bank_ifsc":    "CIBN0000001",
             "uan_number":   "100123456789",
+            "current_password": seed_employee["password"],   # a bank change needs it (review 2026-12-15)
         })
         assert rv.status_code == 302
+        assert "bank_saved=1" in rv.headers["Location"]
 
     def test_web_bank_change_reaches_the_soc_rules(self, client, db_engine, seed_employee):
         """The app's twin always wrote this audit row; the web route didn't,
@@ -251,7 +253,8 @@ class TestUpdateMyProfile:
         cur.execute("SELECT COALESCE(MAX(id), 0) FROM audit_logs")
         before = cur.fetchone()[0]
         _emp_session(client, seed_employee)
-        client.post("/update_my_bank_details", data={"bank_account": "123456789", "bank_ifsc": "CIBN0000001"})
+        client.post("/update_my_bank_details", data={"bank_account": "123456789", "bank_ifsc": "CIBN0000001",
+                                                     "current_password": seed_employee["password"]})
         cur.execute("SELECT actor, actor_type, target_id, detail FROM audit_logs "
                     "WHERE id > %s AND action='update_bank_details'", (before,))
         assert cur.fetchall() == [(emp_id, "employee", emp_id, "Updated via web portal")]

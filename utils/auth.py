@@ -1299,7 +1299,8 @@ def _owner_token_as_own_employee(cursor, token_hash):
     in without a second login. Makes api_required's checks on the admin
     token (unexpired, not stale, account active); only the owner role maps,
     and only to an active linked employee. Returns (employee_id,
-    employment_ended) like employee_api_required's own query, or None."""
+    employment_ended, owner username) -- employee_api_required's own query
+    gives the first two -- or None."""
     from utils.own_profile import OWNER_ROLE, linked_employee_id
     cursor.execute(
         "SELECT t.identity FROM api_tokens t JOIN admin_users u ON u.username = t.identity "
@@ -1313,7 +1314,7 @@ def _owner_token_as_own_employee(cursor, token_hash):
     if not emp_id:
         return None
     cursor.execute(f"SELECT {_employment_ended_sql('%s')}", (emp_id, access_cutoff_date()))  # nosec B608
-    return emp_id, cursor.fetchone()[0]
+    return emp_id, cursor.fetchone()[0], row[0]
 
 
 def employee_api_required(f):
@@ -1347,6 +1348,10 @@ def employee_api_required(f):
             return jsonify({"ok": False, "access_ended": True,
                             "msg": "Your access ended after your last working day."}), 401
         _flask_g.api_emp_id = row[0]
+        # The login the token was issued on, (table, id): the employee's own,
+        # or the owner admin's for its linked profile. A bank change asks
+        # for that login's password (utils/bank_change.py).
+        _flask_g.api_signed_in_as = ("admin_users", row[2]) if len(row) > 2 else ("employees", row[0])
         return f(*args, **kwargs)
     wrapper._hrz_auth_guard = "employee_api"  # read by tests/test_route_auth_guards.py
     return wrapper

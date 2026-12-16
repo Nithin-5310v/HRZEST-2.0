@@ -50,23 +50,36 @@ const TAB_ICONS = {
   More: "grid",
 };
 
-// Keeps user.linkedEmployeeId in step with the server: asked when the bar
-// opens and whenever the app returns to the foreground, so a profile made on
-// the website meanwhile brings up the Me tab without signing in again.
+// Keeps user.linkedEmployeeId, and the Roles & Access levels
+// (user.access / user.teamScope, see utils/access.js), in step with the
+// server: asked when the bar opens and whenever the app returns to the
+// foreground, so a profile made -- or a role changed -- on the website
+// meanwhile shows up without signing in again.
 function useOwnProfileLink() {
   const { user, updateUser } = useAuth();
-  const current = useRef(user?.linkedEmployeeId || null);
-  current.current = user?.linkedEmployeeId || null;
+  const current = useRef({});
+  current.current = {
+    linked: user?.linkedEmployeeId || null,
+    access: JSON.stringify(user?.access || null),
+    teamScope: !!user?.teamScope,
+  };
   const ownerAdmin = !user?.adminRole || user.adminRole === "admin";
 
   useEffect(() => {
-    if (!ownerAdmin) return undefined;
     let cancelled = false;
     const check = async () => {
       try {
         const { data } = await fetchAdminMe();
-        const linked = data?.linked_employee_id || null;
-        if (!cancelled && linked !== current.current) updateUser({ linkedEmployeeId: linked });
+        if (cancelled || !data?.ok) return;
+        const patch = {};
+        const linked = ownerAdmin ? data.linked_employee_id || null : null;
+        if (ownerAdmin && linked !== current.current.linked) patch.linkedEmployeeId = linked;
+        if (data.access && typeof data.access === "object"
+            && JSON.stringify(data.access) !== current.current.access) patch.access = data.access;
+        if (typeof data.team_scope === "boolean" && data.team_scope !== current.current.teamScope) {
+          patch.teamScope = data.team_scope;
+        }
+        if (Object.keys(patch).length) updateUser(patch);
       } catch (_) {
         // Offline or an older server without /api/admin/me: keep what we have.
       }

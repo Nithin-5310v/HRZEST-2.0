@@ -43,6 +43,16 @@ CHAINED_TABLES = {
         "id", "event_type", "level", "message", "identifier", "ip", "path",
         "method", "extra_json", "created_at",
     ),
+    # Unlike the two above, soc_audit_log exists only in att_master (SOC
+    # console actions). Its chain is set up there by migrations/soc_tables.py's
+    # ensure_soc_tables(), not init_audit_integrity() below -- att_master has
+    # no audit_logs/security_events and never runs init_audit_integrity(). It
+    # is listed here so hash_sql_expr(), the verifier and the anchor emitter
+    # know its column order; every one of those skips a schema that lacks the
+    # table, so adding it is a no-op for public and the tenant schemas.
+    "soc_audit_log": (
+        "id", "actor", "action", "target", "detail", "ip", "created_at",
+    ),
 }
 
 # Every append-only table. Their row triggers refuse UPDATE and DELETE, but a

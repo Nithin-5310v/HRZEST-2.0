@@ -99,6 +99,14 @@ def main(argv=None):
     run(sql.SQL("GRANT CONNECT, CREATE ON DATABASE {} TO {}").format(sql.Identifier(dbname), sql.Identifier(owner)))
     run(sql.SQL("REVOKE CREATE ON SCHEMA public FROM PUBLIC"))
     run(sql.SQL("REVOKE ALL ON DATABASE {} FROM PUBLIC").format(sql.Identifier(dbname)))
+    # Belt and suspenders (audit finding F04): the app role must never be able
+    # to CREATE a schema. It is never granted CREATE ON DATABASE above, and
+    # PUBLIC's was just revoked, so by default it already cannot -- but state it
+    # explicitly so a future hand-grant or a changed Postgres default cannot
+    # quietly let the restricted role attach a hash-chain trigger to a schema of
+    # its own. CREATE ON DATABASE controls schema creation; schema-level CREATE
+    # (table creation inside a schema) is handled per-schema below.
+    run(sql.SQL("REVOKE CREATE ON DATABASE {} FROM {}").format(sql.Identifier(dbname), sql.Identifier(app_role)))
     run(sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(sql.Identifier(dbname), sql.Identifier(app_role)))
     run(sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(sql.Identifier(dbname), sql.Identifier(owner)))
 
