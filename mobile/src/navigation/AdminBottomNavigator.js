@@ -25,6 +25,7 @@ import OnboardingScreen from "../screens/admin/OnboardingScreen";
 import OrgChartScreen from "../screens/admin/OrgChartScreen";
 import DepartmentsScreen from "../screens/admin/DepartmentsScreen";
 import LeavesHolidaysScreen from "../screens/admin/LeavesHolidaysScreen";
+import LeaveBalancesScreen from "../screens/admin/LeaveBalancesScreen";
 import SeatsBillingScreen from "../screens/admin/SeatsBillingScreen";
 import RegistrationCompanyScreen from "../screens/admin/RegistrationCompanyScreen";
 import RegistrationDocumentsScreen from "../screens/admin/RegistrationDocumentsScreen";
@@ -194,6 +195,13 @@ export default function AdminBottomNavigator() {
         <Tab.Screen
           name="LeavesHolidays"
           component={LeavesHolidaysScreen}
+          options={{ tabBarItemStyle: { display: "none" } }}
+        />
+
+        {/* The website's Leave Balance page (Approvals > Leave balances) */}
+        <Tab.Screen
+          name="LeaveBalances"
+          component={LeaveBalancesScreen}
           options={{ tabBarItemStyle: { display: "none" } }}
         />
 

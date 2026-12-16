@@ -424,9 +424,10 @@ class TestLeaveApprovalRoleGating:
     their /api/* twins used to only check @admin_required/@api_required --
     any authenticated admin-side session or token, regardless of role,
     could read and approve/reject every employee's leave/resignation/
-    overtime data. They're now role-gated to admin/hr/manager (see
-    blueprints/leave.py's _LEAVE_APPROVER_ROLES) -- a lower-privilege role
-    like soc_analyst must be rejected, while manager (previously
+    overtime data. They now follow the role's access in Settings -> Roles &
+    Access (require_access / api_require_access; the app routes used a fixed
+    admin/hr/manager list until 2026-12) -- a role with no access granted,
+    like soc_analyst, must be rejected, while manager (previously
     indistinguishable from admin here) must still work for its own direct
     reports (employees.manager_id -- see utils/helpers.py's
     manager_scope_denied, added once manager accounts became a real,

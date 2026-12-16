@@ -422,3 +422,22 @@ class TestScheduledJobs:
         hit = [e for e in events
                if e[0] == "audit.chain_violation" and e[2].get("identifier") == f"{SCHEMA}.audit_logs"]
         assert hit and hit[0][1] == "CRITICAL"
+
+
+def test_secure_audit_installer_sql_is_pure_and_safe():
+    """F01 stage-2 primitive: the owner-owned reclaim function builds from
+    constant identifiers only, and an unsafe role name yields nothing to run."""
+    sql = ai.secure_audit_installer_sql("hrzest_owner", ["hrzest_app", "hrzest_provision"])
+    assert "CREATE OR REPLACE FUNCTION public._hrzest_secure_audit(target_schema text)" in sql
+    assert "SECURITY DEFINER SET search_path = pg_catalog, pg_temp" in sql
+    assert "ALTER TABLE %I.%I OWNER TO %I" in sql
+    assert "REVOKE UPDATE, DELETE, TRUNCATE" in sql
+    assert "REVOKE ALL ON %I.%I FROM %I" in sql       # chain head
+    assert "ALTER FUNCTION %I.%I() OWNER TO %I" in sql  # trigger functions
+    assert "'hrzest_app', 'hrzest_provision'" in sql
+    # unsafe identifiers => empty string, so nothing is ever executed
+    assert ai.secure_audit_installer_sql("bad owner", ["x"]) == ""
+    assert ai.secure_audit_installer_sql("hrzest_owner", ["bad;role"]) == ""
+    assert ai.secure_audit_installer_sql("", ["x"]) == ""
+    # no restricted roles => an empty loop array, still a valid function body
+    assert "ARRAY[]::text[]" in ai.secure_audit_installer_sql("hrzest_owner", [])

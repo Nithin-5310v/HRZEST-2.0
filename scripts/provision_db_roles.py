@@ -29,6 +29,14 @@ Then in the app's .env:
     DB_USER=hrzest_app        DB_PASS=<HRZEST_APP_PASS>
     DB_OWNER_USER=hrzest_owner  DB_OWNER_PASS=<HRZEST_OWNER_PASS>
 
+Optional third role (audit finding F01, scoped provisioner). Supply BOTH to
+also create a narrower provisioner -- CREATE schemas and own its own tables,
+full DML for backfills, but no way to weaken the audit tables once they are
+owner-owned (see database.provision_grant_statements). Omit both to keep the
+owner+app layout unchanged:
+    HRZEST_PROVISION_ROLE=hrzest_provision  HRZEST_PROVISION_PASS=...
+It is not yet consulted at runtime, so creating it changes no app behaviour.
+
 Idempotent: safe to re-run (also after adding tenants) -- it re-asserts
 ownership and grants. `--dry-run` prints the statements without executing.
 """
@@ -56,17 +64,26 @@ def main(argv=None):
 
     import psycopg2
     from psycopg2 import sql
-    from database import runtime_grant_statements
+    from database import runtime_grant_statements, provision_grant_statements
 
     owner = _need("HRZEST_OWNER_ROLE")
     app_role = _need("HRZEST_APP_ROLE")
     owner_pw = _need("HRZEST_OWNER_PASS")
     app_pw = _need("HRZEST_APP_PASS")
-    for r in (owner, app_role):
+    # Optional scoped provisioner role (F01). Only provisioned when BOTH the
+    # role name and password are supplied; otherwise this script behaves
+    # exactly as before (owner + app only).
+    prov_role = os.environ.get("HRZEST_PROVISION_ROLE", "").strip()
+    prov_pw = os.environ.get("HRZEST_PROVISION_PASS", "")
+    want_prov = bool(prov_role and prov_pw)
+    names = [owner, app_role] + ([prov_role] if prov_role else [])
+    for r in names:
         if not _IDENT.match(r):
             sys.exit(f"unsafe role name {r!r} (letters, digits, underscore only)")
     if owner == app_role:
         sys.exit("owner and app roles must be different")
+    if prov_role and prov_role in (owner, app_role):
+        sys.exit("provisioner role must differ from the owner and app roles")
 
     dbname = os.environ.get("DB_NAME", "employee_attendance")
     conn = psycopg2.connect(
@@ -94,9 +111,26 @@ def main(argv=None):
         verb = "ALTER" if role_exists(name) else "CREATE"
         run(sql.SQL(verb + " ROLE {} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD {}")
             .format(sql.Identifier(name), sql.Literal(pw)))
+    if want_prov:
+        verb = "ALTER" if role_exists(prov_role) else "CREATE"
+        run(sql.SQL(verb + " ROLE {} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD {}")
+            .format(sql.Identifier(prov_role), sql.Literal(prov_pw)))
     # The owner needs to create tenant schemas; the app role only connects.
     run(sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(sql.Identifier(dbname), sql.Identifier(app_role)))
     run(sql.SQL("GRANT CONNECT, CREATE ON DATABASE {} TO {}").format(sql.Identifier(dbname), sql.Identifier(owner)))
+    if want_prov:
+        # The provisioner also stands up tenant schemas, so it needs CREATE on
+        # the database -- but NOT ownership of existing objects (step 2 leaves
+        # those with the owner), which is the whole point of the split.
+        run(sql.SQL("GRANT CONNECT, CREATE ON DATABASE {} TO {}").format(
+            sql.Identifier(dbname), sql.Identifier(prov_role)))
+        # Make the owner a member of the provisioner so the owner-owned
+        # SECURITY DEFINER reclaim function (public._hrzest_secure_audit, F01
+        # stage 2) can ALTER ... OWNER TO the owner on audit objects the
+        # provisioner created. Membership is one-directional: the provisioner
+        # gains nothing from the owner.
+        run(sql.SQL("GRANT {} TO {}").format(
+            sql.Identifier(prov_role), sql.Identifier(owner)))
     run(sql.SQL("REVOKE CREATE ON SCHEMA public FROM PUBLIC"))
     run(sql.SQL("REVOKE ALL ON DATABASE {} FROM PUBLIC").format(sql.Identifier(dbname)))
     # Belt and suspenders (audit finding F04): the app role must never be able
@@ -152,6 +186,17 @@ def main(argv=None):
         for stmt in stmts:
             run(stmt)
         run("RESET ROLE")
+
+    # 4) scoped-provisioner grants, same shape, only when that role exists.
+    if want_prov:
+        for schema in schemas:
+            stmts = provision_grant_statements(schema, prov_role)
+            if not stmts:
+                continue
+            run(f"SET ROLE {owner}")
+            for stmt in stmts:
+                run(stmt)
+            run("RESET ROLE")
 
     cur.close()
     conn.close()

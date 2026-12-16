@@ -4,7 +4,7 @@ from flask import Blueprint, request, redirect, jsonify, flash
 from database import get_db_connection
 from utils.auth import (
     admin_required, any_user_required, api_required, employee_api_required,
-    api_role_required, require_access,
+    api_require_access, require_access,
 )
 from utils.email_utils import get_email_config, send_email_async
 from utils.data_cache import data_cache
@@ -13,13 +13,10 @@ from utils.helpers import (
     self_service_emp_id, self_service_return_path,
 )
 
-# Roles allowed to read or act on company-wide support tickets via the
-# Bearer-token API below (/api/tickets, /api/tickets/<id>/action) -- the
-# web /tickets and /ticket_action routes are gated by the role's Tickets
-# access in Settings -> Roles & Access instead. The app's API keeps the
-# admin/hr split used elsewhere for HR-adjacent, company-wide data (see
-# blueprints/leave.py's _LEAVE_APPROVER_ROLES, minus 'manager').
-_TICKET_ADMIN_ROLES = ("admin", "hr")
+# The app's ticket routes (/api/tickets, /api/tickets/<id>/action) follow the
+# role's Tickets access in Settings -> Roles & Access, like the website's
+# /tickets and /ticket_action, plus the caller's team scope. (They used to
+# allow a fixed admin/hr list.)
 
 tickets_bp = Blueprint("tickets", __name__)
 
@@ -64,6 +61,52 @@ def tickets_view():
     return render_hr_hub("tickets", "tickets")
 
 
+def _email_ticket_update(row, new_status, admin_response):
+    """Email the employee the admin's reply on a ticket (website and app
+    share this). `row` is (subject, category, priority, description,
+    employee name, employee email, employee id). Returns (message, type)
+    for the caller to show."""
+    from html import escape
+    subject_raw, category, priority, _description, emp_name, emp_email, _emp_id = row
+    # Escape what people typed before it goes into the HTML email.
+    subject_text = escape(str(subject_raw or ""))
+    category, priority = escape(str(category or "")), escape(str(priority or ""))
+    emp_name, admin_response = escape(str(emp_name or "")), escape(admin_response)
+    if emp_email:
+        _ecfg = get_email_config()
+        if _ecfg:
+            status_color = {"Resolved": "#16a34a", "Closed": "#64748b",
+                            "In Progress": "#d97706"}.get(new_status, "#2563eb")
+            _html = f"""
+<div style="font-family:'Segoe UI',sans-serif;max-width:560px;margin:0 auto;background:#f8fafc;border-radius:16px;overflow:hidden;border:1px solid #dbeafe;">
+  <div style="background:linear-gradient(135deg,#1e3a8a,#2563eb);padding:24px 28px;color:white;">
+<div style="font-size:20px;font-weight:700;">🎫 Ticket Update</div>
+<div style="font-size:13px;opacity:0.75;margin-top:4px;">HRzest.com</div>
+  </div>
+  <div style="padding:28px;">
+<p style="font-size:15px;color:#1e293b;margin-bottom:20px;">Hi <strong>{emp_name}</strong>, your ticket has been updated.</p>
+<div style="background:#fff;border:1px solid #dbeafe;border-radius:12px;padding:18px 20px;margin-bottom:20px;">
+  <div style="font-size:12px;color:#64748b;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px;">Ticket Subject</div>
+  <div style="font-size:15px;color:#1e293b;font-weight:700;margin-bottom:14px;">{subject_text}</div>
+  <div style="display:flex;gap:12px;flex-wrap:wrap;">
+    <span style="background:#dbeafe;color:#1d4ed8;padding:3px 10px;border-radius:20px;font-size:12px;font-weight:600;">{category}</span>
+    <span style="background:#fef9c3;color:#92400e;padding:3px 10px;border-radius:20px;font-size:12px;font-weight:600;">{priority} Priority</span>
+    <span style="background:{status_color}22;color:{status_color};padding:3px 10px;border-radius:20px;font-size:12px;font-weight:700;">{new_status}</span>
+  </div>
+</div>
+<div style="background:#f0fdf4;border:1px solid #86efac;border-radius:12px;padding:18px 20px;margin-bottom:20px;">
+  <div style="font-size:12px;color:#15803d;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:8px;">Admin Response</div>
+  <div style="font-size:14px;color:#1e293b;white-space:pre-line;">{admin_response}</div>
+</div>
+<p style="font-size:12px;color:#94a3b8;text-align:center;margin:0;">This is an automated message -- please do not reply.</p>
+  </div>
+</div>"""
+            send_email_async(emp_email, f"Ticket Update: {subject_raw}", _html, _ecfg)
+            return f"✅ Ticket updated -- notification queued for {emp_email}", "success"
+        return "Ticket updated. SMTP not configured -- email not sent.", "warning"
+    return "Ticket updated. Employee has no email on record.", "warning"
+
+
 @tickets_bp.route("/ticket_action/<int:tid>", methods=["POST"])
 @admin_required
 @require_access("tickets", "edit")
@@ -106,49 +149,10 @@ def ticket_action(tid):
             row[6]
         )
 
-    msg = ""
-    msg_type = "success"
     if row and admin_response:
-        subject_text, category, priority, _description, emp_name, emp_email, _emp_id = row
-        if emp_email:
-            _ecfg = get_email_config()
-            if _ecfg:
-                status_color = {"Resolved": "#16a34a", "Closed": "#64748b",
-                                "In Progress": "#d97706"}.get(new_status, "#2563eb")
-                _html = f"""
-<div style="font-family:'Segoe UI',sans-serif;max-width:560px;margin:0 auto;background:#f8fafc;border-radius:16px;overflow:hidden;border:1px solid #dbeafe;">
-  <div style="background:linear-gradient(135deg,#1e3a8a,#2563eb);padding:24px 28px;color:white;">
-    <div style="font-size:20px;font-weight:700;">🎫 Ticket Update</div>
-    <div style="font-size:13px;opacity:0.75;margin-top:4px;">HRzest.com</div>
-  </div>
-  <div style="padding:28px;">
-    <p style="font-size:15px;color:#1e293b;margin-bottom:20px;">Hi <strong>{emp_name}</strong>, your ticket has been updated.</p>
-    <div style="background:#fff;border:1px solid #dbeafe;border-radius:12px;padding:18px 20px;margin-bottom:20px;">
-      <div style="font-size:12px;color:#64748b;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px;">Ticket Subject</div>
-      <div style="font-size:15px;color:#1e293b;font-weight:700;margin-bottom:14px;">{subject_text}</div>
-      <div style="display:flex;gap:12px;flex-wrap:wrap;">
-        <span style="background:#dbeafe;color:#1d4ed8;padding:3px 10px;border-radius:20px;font-size:12px;font-weight:600;">{category}</span>
-        <span style="background:#fef9c3;color:#92400e;padding:3px 10px;border-radius:20px;font-size:12px;font-weight:600;">{priority} Priority</span>
-        <span style="background:{status_color}22;color:{status_color};padding:3px 10px;border-radius:20px;font-size:12px;font-weight:700;">{new_status}</span>
-      </div>
-    </div>
-    <div style="background:#f0fdf4;border:1px solid #86efac;border-radius:12px;padding:18px 20px;margin-bottom:20px;">
-      <div style="font-size:12px;color:#15803d;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:8px;">Admin Response</div>
-      <div style="font-size:14px;color:#1e293b;white-space:pre-line;">{admin_response}</div>
-    </div>
-    <p style="font-size:12px;color:#94a3b8;text-align:center;margin:0;">This is an automated message -- please do not reply.</p>
-  </div>
-</div>"""
-                send_email_async(emp_email, f"Ticket Update: {subject_text}", _html, _ecfg)
-                msg = f"✅ Ticket updated -- notification queued for {emp_email}"
-            else:
-                msg = "Ticket updated. SMTP not configured -- email not sent."
-                msg_type = "warning"
-        else:
-            msg = "Ticket updated. Employee has no email on record."
-            msg_type = "warning"
+        msg, msg_type = _email_ticket_update(row, new_status, admin_response)
     else:
-        msg = "✅ Ticket status updated."
+        msg, msg_type = "✅ Ticket status updated.", "success"
 
     if is_ajax:
         return jsonify({"ok": True, "msg": msg, "type": msg_type, "new_status": new_status})
@@ -208,7 +212,7 @@ def api_employee_raise_ticket():
 
 @tickets_bp.route("/api/tickets", methods=["GET"])
 @api_required
-@api_role_required(*_TICKET_ADMIN_ROLES)
+@api_require_access("tickets")
 @data_cache("tickets")
 def api_tickets():
     # A team-scoped token sees only its team's tickets (security review 2026-11-20).
@@ -239,23 +243,30 @@ def api_tickets():
 
 @tickets_bp.route("/api/tickets/<int:tid>/action", methods=["POST"])
 @api_required
-@api_role_required(*_TICKET_ADMIN_ROLES)
+@api_require_access("tickets", "edit")
 def api_ticket_action(tid):
     data = request.get_json(silent=True) or {}
-    new_status = data.get("status", "").strip()
-    admin_response = data.get("admin_response", "").strip()
+    new_status = str(data.get("status") or "").strip()
+    admin_response = str(data.get("admin_response") or "").strip()
     allowed = ("Open", "In Progress", "Resolved", "Closed")
     if new_status not in allowed:
-        return jsonify({"ok": False, "msg": f"status must be one of {allowed}"}), 400
+        return jsonify({"ok": False, "msg": "Validation error: status must be Open, In Progress, Resolved or Closed."}), 400
+    if len(admin_response) > 2000:
+        return jsonify({"ok": False, "msg": "Validation error: the reply must be 2000 characters or fewer."}), 400
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
-    cursor.execute("SELECT subject, employee_id FROM tickets WHERE id=%s", (tid,))
+    cursor.execute("""
+        SELECT t.subject, t.category, t.priority, t.description,
+               e.name, e.email, t.employee_id
+        FROM tickets t
+        JOIN employees e ON t.employee_id = e.employee_id
+        WHERE t.id = %s
+    """, (tid,))
     row = cursor.fetchone()
-    from utils.helpers import hr_scope_denied
-    if not row or hr_scope_denied(row[1]):
+    if not row or hr_scope_denied(row[6]) or manager_scope_denied(row[6]):
         cursor.close()
         db.close()
-        return jsonify({"ok": False, "msg": "Ticket not found."}), 404
+        return jsonify({"ok": False, "msg": "Not found: ticket not found."}), 404
     cursor.execute(
         "UPDATE tickets SET status=%s, admin_response=%s WHERE id=%s",
         (new_status, admin_response or None, tid)
@@ -264,10 +275,14 @@ def api_ticket_action(tid):
     invalidate_pending_counts_cache()   # refresh the sidebar badges now (QA UX-01)
     cursor.close()
     db.close()
-    if row:
-        _create_notification(
-            'employee', f"🎫 Ticket Update: {row[0]}",
-            f"Your ticket status is now {new_status}." + (f" -- {admin_response}" if admin_response else ""),
-            row[1]
-        )
-    return jsonify({"ok": True, "status": new_status})
+    _create_notification(
+        'employee', f"🎫 Ticket Update: {row[0]}",
+        f"Your ticket status is now {new_status}." + (f" -- {admin_response}" if admin_response else ""),
+        row[6]
+    )
+    # Same reply email the website sends (blueprints/tickets.py ticket_action).
+    if admin_response:
+        msg, msg_type = _email_ticket_update(row, new_status, admin_response)
+    else:
+        msg, msg_type = "✅ Ticket status updated.", "success"
+    return jsonify({"ok": True, "status": new_status, "msg": msg, "type": msg_type})

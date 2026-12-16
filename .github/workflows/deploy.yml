@@ -380,6 +380,10 @@ jobs:
       HRZEST_OWNER_PASS: owner_ci_pass
       HRZEST_APP_ROLE: hrzest_app
       HRZEST_APP_PASS: app_ci_pass
+      # Scoped provisioner (F01). Provisioning it also grants the owner
+      # membership in it, which the SECURITY DEFINER reclaim primitive needs.
+      HRZEST_PROVISION_ROLE: hrzest_provision
+      HRZEST_PROVISION_PASS: prov_ci_pass
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -414,6 +418,8 @@ jobs:
           DB_PASS: app_ci_pass
           DB_OWNER_USER: hrzest_owner
           DB_OWNER_PASS: owner_ci_pass
+          DB_PROVISION_USER: hrzest_provision
+          DB_PROVISION_PASS: prov_ci_pass
           SECRET_KEY: ci-test-secret-key-not-used-in-prod
           FLASK_ENV: testing
         # Fails on any skip too: these tests skip themselves when the split is not

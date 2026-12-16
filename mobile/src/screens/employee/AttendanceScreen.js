@@ -22,6 +22,7 @@ import AttendanceCalendar from "../../components/attendance/AttendanceCalendar";
 import AttendanceLegend from "../../components/attendance/AttendanceLegend";
 import AttendanceHistoryCard from "../../components/attendance/AttendanceHistoryCard";
 import AttendanceEmptyState from "../../components/attendance/AttendanceEmptyState";
+import AttendanceReportButton from "../../components/attendance/AttendanceReportButton";
 
 import ProfileHeader from "../../components/profile/ProfileHeader";
 import { localISODate } from "../../utils/dates";
@@ -176,6 +177,7 @@ export default function AttendanceScreen() {
             {formatUpdated(lastUpdated)}
           </Text>
         )}
+        <AttendanceReportButton year={year} month={month} />
 
         <AttendanceSummaryCard
           percentage={percentage}

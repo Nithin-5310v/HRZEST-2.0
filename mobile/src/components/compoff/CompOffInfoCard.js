@@ -8,7 +8,9 @@ import { Ionicons } from "@expo/vector-icons";
 
 import { useTheme } from "../../store/ThemeContext";
 
-export default function CompOffInfoCard() {
+// The company's comp-off rules (Overtime settings on the website), from
+// /api/employee/compoff; the defaults are the website's own defaults.
+export default function CompOffInfoCard({ minOtMinutes = 120, minutesPerDay = 480 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
@@ -29,7 +31,7 @@ export default function CompOffInfoCard() {
         <Text style={styles.description}>
           Employees who work more than{" "}
           <Text style={styles.highlight}>
-            120 minutes
+            {minOtMinutes} minutes
           </Text>{" "}
           of approved overtime in a day become eligible for
           comp-off credit.
@@ -47,9 +49,9 @@ export default function CompOffInfoCard() {
           <Text style={styles.ruleText}>
             Every{" "}
             <Text style={styles.highlight}>
-              480 OT minutes
+              {minutesPerDay} OT minutes
             </Text>{" "}
-            (8 hours) earns{" "}
+            ({+(minutesPerDay / 60).toFixed(1)} hours) earns{" "}
             <Text style={styles.highlight}>
               1 Comp-off Day
             </Text>.
@@ -64,8 +66,8 @@ export default function CompOffInfoCard() {
           />
 
           <Text style={styles.ruleText}>
-            Overtime must be approved by your reporting
-            manager before credit is added.
+            Overtime must be approved before credit is
+            added.
           </Text>
         </View>
       </View>
