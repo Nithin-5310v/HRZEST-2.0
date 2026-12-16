@@ -9,7 +9,7 @@ from .column_migrations import _run_schema_migrations
 from .seed import _seed_defaults_and_admin
 
 
-def init_db(seed_admin=True):
+def init_db(seed_admin=True, privileges=owner_privileges):
     """Create/upgrade the schema, then seed defaults. Split into three
     ordered phases -- table creation, ALTER-TABLE migrations for existing
     installs, and one-time seeding -- so each phase is independently
@@ -19,11 +19,17 @@ def init_db(seed_admin=True):
 
     seed_admin=False skips seeding the env-var admin (but still creates
     the blank company_settings row) -- see _seed_defaults_and_admin's
-    docstring; used by init_tenant_db() for new SaaS tenant schemas."""
+    docstring; used by init_tenant_db() for new SaaS tenant schemas.
+
+    `privileges` is the context manager the DDL runs under. The default,
+    owner_privileges, is right for the public and master schemas. A new tenant
+    passes database.provisioning_privileges so signup can run as the scoped
+    provisioner (F01) instead of the owner; the body never nests a privilege
+    context, so the one passed here is the only one in effect."""
     # DDL + seeding run on the owner role when DB_OWNER_USER is configured
     # (no-op otherwise); the runtime role is then granted DML on whatever
     # tables this just created/changed -- see database.owner_privileges().
-    with owner_privileges():
+    with privileges():
         db = get_db_connection()
         cursor = db.cursor(buffered=True)
         _init_core_tables(cursor, db)
@@ -203,5 +209,11 @@ def init_tenant_db(schema_name: str):
     _seed_defaults_and_admin's docstring for why seeding the env-var admin
     here too was a real bug, not a redundant no-op."""
     from flask import g as _g
+    from database import provisioning_privileges, secure_tenant_schema
     _g.tenant_db = schema_name
-    init_db(seed_admin=False)
+    # Run the tenant's DDL as the scoped provisioner when one is configured
+    # (F01), then hand the whole new schema back to the owner so the
+    # provisioner cannot weaken its audit trail. Both are no-ops without the
+    # split.
+    init_db(seed_admin=False, privileges=provisioning_privileges)
+    secure_tenant_schema(schema_name)
