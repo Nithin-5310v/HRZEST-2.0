@@ -196,3 +196,94 @@ def test_provision_role_configured_requires_a_distinct_role(monkeypatch):
     assert database.provision_role_configured() is False
     monkeypatch.setattr(database, "_PROVISION_USER", "hrzest_provision")
     assert database.provision_role_configured() is True
+
+
+# ── F01 stage 2: the owner-owned SECURITY DEFINER reclaim primitive ──────────
+requires_provision_split = pytest.mark.skipif(
+    not (database.owner_role_configured() and database.provision_role_configured()),
+    reason="DB_PROVISION_USER split not configured",
+)
+
+
+def _connect(user_env, pass_env):
+    conn = psycopg2.connect(
+        host=os.environ["DB_HOST"], port=int(os.environ.get("DB_PORT", "5432")),
+        user=os.environ[user_env], password=os.environ.get(pass_env, ""),
+        dbname=os.environ["DB_NAME"])
+    conn.autocommit = True
+    return conn
+
+
+@pytest.fixture
+def owner_cur():
+    """A raw autocommit cursor as the owner role (installs DDL / primitives)."""
+    conn = _connect("DB_OWNER_USER", "DB_OWNER_PASS")
+    yield conn.cursor()
+    conn.close()
+
+
+@pytest.fixture
+def provisioner():
+    """A raw autocommit cursor as the scoped provisioner role."""
+    conn = _connect("DB_PROVISION_USER", "DB_PROVISION_PASS")
+    yield conn.cursor()
+    conn.close()
+
+
+@pytest.fixture
+def secure_audit_installed(owner_cur):
+    """Install public._hrzest_secure_audit as the owner and let the provisioner
+    EXECUTE it -- exactly what migrations.audit_integrity does at boot."""
+    from migrations import audit_integrity as ai
+    prov = os.environ["DB_PROVISION_USER"]
+    owner_cur.execute(ai.secure_audit_installer_sql(
+        os.environ["DB_OWNER_USER"], [os.environ["DB_USER"], prov]))
+    owner_cur.execute("REVOKE ALL ON FUNCTION public._hrzest_secure_audit(text) FROM PUBLIC")
+    owner_cur.execute(f'GRANT EXECUTE ON FUNCTION public._hrzest_secure_audit(text) TO "{prov}"')
+    return True
+
+
+@requires_provision_split
+def test_secure_audit_reclaims_a_provisioner_made_audit_table(
+        owner_cur, provisioner, secure_audit_installed):
+    """The provisioner creates a tenant schema and its own audit_logs, then
+    hands it to the owner through public._hrzest_secure_audit (SECURITY
+    DEFINER). After that the provisioner no longer owns the table and cannot
+    rewrite or truncate it -- even though it created the schema. This is the
+    whole point of F01 stage 2."""
+    owner = os.environ["DB_OWNER_USER"]
+    schema = "rolesplit_prov_it"
+    owner_cur.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+    try:
+        # Provisioner stands up a tenant schema and its own audit table...
+        provisioner.execute(f"CREATE SCHEMA {schema}")
+        provisioner.execute(
+            f"CREATE TABLE {schema}.audit_logs "
+            "(id bigserial PRIMARY KEY, actor text, action text, created_at timestamptz DEFAULT now())")
+        provisioner.execute(f"INSERT INTO {schema}.audit_logs (actor, action) VALUES ('p','x')")
+        # ...and while it still owns the table it can rewrite it.
+        provisioner.execute(f"UPDATE {schema}.audit_logs SET action='y'")
+
+        # Hand the schema's audit objects to the owner via the primitive.
+        provisioner.execute(f"SELECT public._hrzest_secure_audit('{schema}')")
+
+        # Ownership has moved to the owner role...
+        provisioner.execute(
+            "SELECT tableowner FROM pg_tables WHERE schemaname=%s AND tablename='audit_logs'", (schema,))
+        assert provisioner.fetchone()[0] == owner
+        # ...so the provisioner can no longer rewrite history or re-take control.
+        _denied(provisioner, f"UPDATE {schema}.audit_logs SET action='nope'")
+        _denied(provisioner, f"DELETE FROM {schema}.audit_logs")
+        _denied(provisioner, f"TRUNCATE {schema}.audit_logs")
+        _denied(provisioner, f"ALTER TABLE {schema}.audit_logs ADD COLUMN sneaky text")
+
+        # The reclaim is idempotent (re-running changes nothing, raises nothing).
+        provisioner.execute(f"SELECT public._hrzest_secure_audit('{schema}')")
+    finally:
+        owner_cur.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+
+
+@requires_provision_split
+def test_secure_audit_rejects_an_unsafe_schema_name(provisioner, secure_audit_installed):
+    with pytest.raises(psycopg2.errors.RaiseException):
+        provisioner.execute("SELECT public._hrzest_secure_audit('bad; drop schema public')")
