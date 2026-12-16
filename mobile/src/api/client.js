@@ -417,6 +417,8 @@ export const requestOvertime = (date, start, end, reason) =>
   client.post('/api/employee/request_overtime', { date, start, end, reason });
 
 export const fetchMyOvertime = () => client.get('/api/employee/my_overtime');
+// Comp-off balance, rules and comp-off leave, as the website's comp-off page.
+export const fetchEmployeeCompOff = () => client.get('/api/employee/compoff');
 
 // Both return { ok, image_base64 } rather than a raw image stream -- same
 // reason as fetchSalaryReportExport above (axios in React Native has no

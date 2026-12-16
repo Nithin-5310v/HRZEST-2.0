@@ -2300,6 +2300,28 @@ def _build_compoff_context(emp_id):
     }
 
 
+@leave_bp.route("/api/employee/compoff", methods=["GET"])
+@employee_api_required
+@data_cache("leave")
+def api_employee_compoff():
+    """The app's comp-off page: the website's /my_compoff figures
+    (_build_compoff_context) -- earned / used / available days, the company's
+    comp-off rules, the Comp-off leave type to apply with, and this
+    employee's comp-off leave requests. Overtime rows come from
+    /api/employee/my_overtime."""
+    ctx = _build_compoff_context(g.api_emp_id)
+    return jsonify({
+        "ok": True,
+        "earned_days": ctx["earned_days"], "used_days": ctx["used_days"], "available_days": ctx["avail_days"],
+        "minutes_per_day": ctx["minutes_per_day"], "min_ot_minutes": ctx["min_ot_minutes"],
+        "compoff_leave_type_id": ctx["compoff_lt_id"],
+        "leaves": [
+            {"leave_date": str(r[0]), "status": r[1], "reason": r[2], "created_at": str(r[3]) if r[3] else None}
+            for r in ctx["compoff_leaves"]
+        ],
+    })
+
+
 @leave_bp.route("/my_compoff")
 @employee_required
 def my_compoff():

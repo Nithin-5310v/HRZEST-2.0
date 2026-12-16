@@ -5,7 +5,7 @@ import {
   RefreshControl,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
-import { fetchMyOvertime, fetchEmployeeProfile } from "../../api/client";
+import { fetchMyOvertime, fetchEmployeeProfile, fetchEmployeeCompOff } from "../../api/client";
 import { useAuth } from "../../store/AuthContext";
 import { useTheme } from "../../store/ThemeContext";
 
@@ -14,6 +14,7 @@ import CompOffStatsGrid from "../../components/compoff/CompOffStatsGrid";
 import CompOffInfoCard from "../../components/compoff/CompOffInfoCard";
 import OvertimeHistoryCard from "../../components/compoff/OvertimeHistoryCard";
 import RequestOvertimeCard from "../../components/compoff/RequestOvertimeCard";
+import ApplyCompOffCard from "../../components/compoff/ApplyCompOffCard";
 import ProfileHeader from "../../components/profile/ProfileHeader";
 import { reportError } from "../../utils/crashReporting";
 
@@ -26,13 +27,17 @@ export default function CompOffScreen() {
   // Whom a request goes to and the From-To the form starts at (my_overtime).
   const [requestInfo, setRequestInfo] = React.useState({});
   const [profile, setProfile] = React.useState(null);
+  // Balance, rules and comp-off leave as the website's comp-off page shows them.
+  const [compoff, setCompoff] = React.useState(null);
 
   const load = async () => {
     try {
-      const [otRes, profRes] = await Promise.all([
+      const [otRes, profRes, coRes] = await Promise.all([
         fetchMyOvertime(),
         fetchEmployeeProfile().catch(() => null),
+        fetchEmployeeCompOff().catch(() => null),
       ]);
+      if (coRes?.data?.ok) setCompoff(coRes.data);
       if (otRes?.data?.ok && Array.isArray(otRes.data.records)) {
         setOvertimeRecords(otRes.data.records);
         setRequestInfo({
@@ -57,9 +62,8 @@ export default function CompOffScreen() {
     setRefreshing(false);
   };
 
-  // Real total from actual overtime records. No employee-facing API exposes
-  // a comp-off day balance (only an admin-only endpoint does), so that
-  // figure is shown as "--" rather than a fabricated number.
+  // "--" only until /api/employee/compoff answers (or on an older server).
+  const days = (v) => (compoff && v != null ? Number(v).toFixed(1) : "--");
   const totalOtHours = (
     overtimeRecords.reduce((sum, r) => sum + (r.ot_minutes || 0), 0) / 60
   ).toFixed(1);
@@ -97,17 +101,27 @@ export default function CompOffScreen() {
         employeeName={profile?.name || user?.name}
         designation={profile?.role}
         department={profile?.department}
-        availableDays="--"
+        availableDays={days(compoff?.available_days)}
       />
 
       <CompOffStatsGrid
         otHours={totalOtHours}
-        availableDays="--"
-        usedDays="--"
-        earnedDays="--"
+        availableDays={days(compoff?.available_days)}
+        usedDays={days(compoff?.used_days)}
+        earnedDays={days(compoff?.earned_days)}
       />
 
-      <CompOffInfoCard />
+      <CompOffInfoCard
+        minOtMinutes={compoff?.min_ot_minutes ?? 120}
+        minutesPerDay={compoff?.minutes_per_day ?? 480}
+      />
+
+      <ApplyCompOffCard
+        availableDays={compoff?.available_days ?? 0}
+        leaveTypeId={compoff?.compoff_leave_type_id}
+        leaves={compoff?.leaves || []}
+        onSubmitted={onRefresh}
+      />
 
       <RequestOvertimeCard
         approver={requestInfo.approver}

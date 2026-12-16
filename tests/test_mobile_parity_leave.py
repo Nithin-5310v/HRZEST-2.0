@@ -154,3 +154,52 @@ class TestWebsiteFormStillFilesTheSame:
         })
         rows = _rows(db_engine, seed_employee["employee_id"])
         assert [r[0] for r in rows] == working and {r[1] for r in rows} == {leave_type["id"]}
+
+
+@pytest.fixture
+def compoff_balance(db_engine, seed_employee):
+    emp_id = seed_employee["employee_id"]
+    cur = db_engine.cursor()
+    cur.execute("SELECT COALESCE(compoff_minutes_per_day,480) FROM company_settings LIMIT 1")
+    row = cur.fetchone()
+    mpd = int(row[0]) if row else 480
+    cur.execute("INSERT INTO compoff_balance (employee_id, earned_minutes, used_minutes) VALUES (%s,%s,%s) "
+                "ON CONFLICT (employee_id) DO UPDATE SET earned_minutes=EXCLUDED.earned_minutes, "
+                "used_minutes=EXCLUDED.used_minutes", (emp_id, 3 * mpd, mpd))
+    yield mpd
+    cur.execute("DELETE FROM compoff_balance WHERE employee_id=%s", (emp_id,))
+    cur.close()
+
+
+class TestAppCompOff:
+    """/api/employee/compoff carries the website's /my_compoff figures."""
+
+    def test_balance_rules_and_type_match_the_website(self, client, seed_employee, compoff_balance, clean_leave):
+        token = _emp_token(client, seed_employee)
+        d = client.get("/api/employee/compoff", headers=_bearer(token)).get_json()
+        assert d["ok"] is True
+        assert (d["earned_days"], d["used_days"], d["available_days"]) == (3.0, 1.0, 2.0)
+        assert d["minutes_per_day"] == compoff_balance
+
+        from blueprints.leave import _build_compoff_context
+        with client.application.test_request_context("/my_compoff"):
+            ctx = _build_compoff_context(seed_employee["employee_id"])
+        assert d["min_ot_minutes"] == ctx["min_ot_minutes"]
+        assert d["compoff_leave_type_id"] == ctx["compoff_lt_id"]
+
+    def test_applying_with_the_comp_off_type_shows_in_its_list(self, client, seed_employee, compoff_balance,
+                                                               clean_leave):
+        token = _emp_token(client, seed_employee)
+        lt_id = client.get("/api/employee/compoff", headers=_bearer(token)).get_json()["compoff_leave_type_id"]
+        assert lt_id
+        day = _first_working_day()
+        resp = client.post("/api/employee/leave_request", headers=_bearer(token), json={
+            "leave_date_start": day.isoformat(), "leave_type_id": lt_id, "reason": "Comp-off day",
+        })
+        assert resp.status_code == 200, resp.get_json()
+        leaves = client.get("/api/employee/compoff", headers=_bearer(token)).get_json()["leaves"]
+        assert [x["leave_date"] for x in leaves] == [day.isoformat()]
+        assert leaves[0]["status"] == "Pending"
+
+    def test_needs_an_employee_sign_in(self, client):
+        assert client.get("/api/employee/compoff").status_code == 401
