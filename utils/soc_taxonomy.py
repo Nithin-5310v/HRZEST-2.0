@@ -35,6 +35,7 @@ MITRE = {
     "T1595.003": "Active Scanning: Wordlist Scanning",
     "T1539": "Steal Web Session Cookie",
     "T1098": "Account Manipulation",
+    "T1098.005": "Account Manipulation: Device Registration",
     "T1556.006": "Modify Authentication Process: Multi-Factor Authentication",
     "T1070": "Indicator Removal",
     "T1565.001": "Data Manipulation: Stored Data Manipulation",
@@ -109,6 +110,11 @@ _EXACT = {
     "auth.mobile_bridge_login": ("auth", "Mobile-to-web bridge login", ["T1078"]),
     "auth.step_up_verified": ("auth", "Step-up MFA passed", []),
     "auth.mfa_email_missing": ("auth", "MFA email missing", []),
+    # Kiosk passkey enrolment: face match -> emailed code -> passkey.
+    "webauthn.kiosk_code_sent": ("auth", "Kiosk passkey enrolment code emailed", []),
+    "webauthn.kiosk_code_failed": ("auth", "Kiosk passkey enrolment code rejected", ["T1110"]),
+    "webauthn.kiosk_no_email": ("auth", "Kiosk passkey enrolment refused: no email on file", []),
+    "webauthn.kiosk_enrolled": ("auth", "Passkey enrolled at the attendance kiosk", ["T1098.005"]),
     # --- access ---
     "access.denied": ("access", "Access denied", []),
     "access.private_file_refused": ("access", "Stored file path outside private uploads refused", []),
@@ -164,6 +170,7 @@ _EXACT = {
     # --- integrity / fraud (no ATT&CK equivalent) ---
     "attendance.combo_rejected": ("attendance", "Punch rejected: factor policy", []),
     "attendance.office_networks_changed": ("attendance", "Office network list changed", ["T1098"]),
+    "employee.photo_change_refused": ("attendance", "Employee's own check-in photo change refused", []),
     "device.wifi_risk_reported": ("device", "Risky Wi-Fi reported by device", []),
     # --- app health ---
     "app.server_error": ("app", "Unhandled server error", []),
@@ -207,6 +214,7 @@ _PREFIX = {
     "db": ("app", []),          # db.unavailable: PostgreSQL down, requests answered 503
     "tenant": ("access", []),
     "mfa": ("auth", []),
+    "webauthn": ("auth", []),
     "soc": ("soc", []),
     "detection": ("detection", []),
 }

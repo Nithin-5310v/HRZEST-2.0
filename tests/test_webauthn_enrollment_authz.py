@@ -6,10 +6,14 @@ anyone could enroll their own biometric against any employee_id (sourced
 from an unverified QR scan or typed input) and then check in as that
 employee indefinitely. Fixed via _wa_authorize_enrollment: only an admin
 session, a matching employee session, or a fresh server-verified face match
-(api_kiosk_enroll_face_verify) may obtain enrollment options for a given
-employee_id.
+(api_kiosk_enroll_face_verify) followed by the code it emails to the
+employee (api_kiosk_enroll_code_verify, security review 2026-12-15) may
+obtain enrollment options for a given employee_id. The code step itself is
+covered in tests/test_checkin_identity_2026_12_15.py.
 """
 import io
+import re
+
 import pytest
 from PIL import Image
 import utils.face_utils as face_utils
@@ -51,6 +55,25 @@ def _mock_face_match(monkeypatch, result):
     monkeypatch.setattr(face_utils.face_recognition, "face_encodings", lambda img: ["enc"])
     monkeypatch.setattr(face_utils.face_recognition, "compare_faces",
                         lambda known, test, tolerance=0.5: [result])
+
+
+def _face_and_code(client, emp_id, monkeypatch):
+    """A kiosk face match, then the code it emailed to the employee: since
+    2026-12-15 a face match alone authorises nothing. Returns the last
+    response (the face step's, if that one failed)."""
+    import blueprints.auth as auth_module
+    sent = []
+    monkeypatch.setattr(auth_module, "get_email_config", lambda: {"host": "smtp.test"})
+    monkeypatch.setattr(auth_module, "send_email_async",
+                        lambda to, subject, html, cfg, **_: sent.append(html))
+    resp = client.post("/api/employee/kiosk-enroll-face-verify", data={
+        "employee_id": emp_id,
+        "face_photo": (io.BytesIO(_fake_jpeg_bytes()), "f.jpg"),
+    })
+    if resp.status_code != 200:
+        return resp
+    code = re.search(r">(\d{6})</div>", sent[-1]).group(1)
+    return client.post("/api/employee/kiosk-enroll-code-verify", json={"employee_id": emp_id, "code": code})
 
 
 class TestRegistrationOptionsAuthorization:
@@ -128,14 +151,12 @@ class TestKioskFaceVerifyGate:
         })
         assert resp.status_code == 401
 
-    def test_face_match_authorizes_registration_options(self, client, seed_employee_with_face, monkeypatch):
+    def test_face_match_and_emailed_code_authorize_registration_options(
+            self, client, seed_employee_with_face, monkeypatch):
         _mock_face_match(monkeypatch, True)
         emp_id = seed_employee_with_face["employee_id"]
 
-        verify_resp = client.post("/api/employee/kiosk-enroll-face-verify", data={
-            "employee_id": emp_id,
-            "face_photo": (io.BytesIO(_fake_jpeg_bytes()), "f.jpg"),
-        })
+        verify_resp = _face_and_code(client, emp_id, monkeypatch)
         assert verify_resp.get_json()["ok"] is True
 
         opts_resp = client.get(f"/webauthn/registration-options?emp_id={emp_id}")
@@ -145,27 +166,28 @@ class TestKioskFaceVerifyGate:
                                                            db_engine, monkeypatch):
         """A kiosk face match may enroll a first passkey, never overwrite
         one -- that would let a fooled face check lock out the real
-        employee and enroll the attacker's device."""
+        employee and enroll the attacker's device. Refused at the face step
+        (no code is sent), and again at the options step for a passkey
+        enrolled in between."""
         _mock_face_match(monkeypatch, True)
         emp_id = seed_employee_with_face["employee_id"]
+        assert _face_and_code(client, emp_id, monkeypatch).status_code == 200
         cur = db_engine.cursor()
         cur.execute("UPDATE employees SET fingerprint_credential_id='existing-cred' WHERE employee_id=%s", (emp_id,))
         cur.close()
-        client.post("/api/employee/kiosk-enroll-face-verify", data={
+        resp = client.get(f"/webauthn/registration-options?emp_id={emp_id}")
+        assert resp.status_code == 409
+        face = client.post("/api/employee/kiosk-enroll-face-verify", data={
             "employee_id": emp_id,
             "face_photo": (io.BytesIO(_fake_jpeg_bytes()), "f.jpg"),
         })
-        resp = client.get(f"/webauthn/registration-options?emp_id={emp_id}")
-        assert resp.status_code == 409
+        assert face.status_code == 409
 
     def test_face_match_is_single_use(self, client, seed_employee_with_face, monkeypatch):
         _mock_face_match(monkeypatch, True)
         emp_id = seed_employee_with_face["employee_id"]
 
-        client.post("/api/employee/kiosk-enroll-face-verify", data={
-            "employee_id": emp_id,
-            "face_photo": (io.BytesIO(_fake_jpeg_bytes()), "f.jpg"),
-        })
+        _face_and_code(client, emp_id, monkeypatch)
         first = client.get(f"/webauthn/registration-options?emp_id={emp_id}")
         assert first.status_code == 200
 
@@ -176,9 +198,6 @@ class TestKioskFaceVerifyGate:
         _mock_face_match(monkeypatch, True)
         emp_id = seed_employee_with_face["employee_id"]
 
-        client.post("/api/employee/kiosk-enroll-face-verify", data={
-            "employee_id": emp_id,
-            "face_photo": (io.BytesIO(_fake_jpeg_bytes()), "f.jpg"),
-        })
+        assert _face_and_code(client, emp_id, monkeypatch).status_code == 200
         resp = client.get("/webauthn/registration-options?emp_id=SOMEONE_ELSE_ENTIRELY")
         assert resp.status_code == 403
