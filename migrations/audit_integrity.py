@@ -27,9 +27,21 @@ compiled into the trigger function when APP_ENV=development or
 FLASK_ENV=testing; a production boot installs the strict variant, so the
 GUC no longer does anything there.
 """
+import logging
 import os
+import re
+
+_log = logging.getLogger(__name__)
 
 GENESIS_HASH = "0" * 64
+
+# Letters, digits, underscore only -- every role/identifier embedded in the
+# SECURITY DEFINER installer below is checked against this first.
+_ROLE_IDENT_RE = re.compile(r"^[A-Za-z0-9_]+$")
+
+# The owner-owned reclaim function (F01 stage 2 primitive). Fully qualified so
+# it resolves regardless of the caller's search_path.
+SECURE_AUDIT_FN = "public._hrzest_secure_audit"
 
 # Column order is part of the hash -- change it only with a hash version bump.
 # Explicit lists (not to_jsonb(NEW)) so a future ALTER TABLE ADD COLUMN does
@@ -142,6 +154,97 @@ def _chain_fn_sql(table: str) -> str:
     """  # nosec B608
 
 
+def secure_audit_installer_sql(owner_role, restricted_roles):
+    """Pure: the CREATE OR REPLACE text for public._hrzest_secure_audit(text),
+    a SECURITY DEFINER function. Returns '' for an unsafe identifier.
+
+    Install it on an OWNER connection so the function is owner-owned; then,
+    because a SECURITY DEFINER function runs as its owner, anyone who may merely
+    EXECUTE it can hand a schema's audit objects to the owner. That is the F01
+    stage-2 primitive: the scoped provisioner creates a tenant schema and its
+    data tables, calls this for that schema, and the audit tables + chain head +
+    trigger functions become OWNER-owned -- so the provisioner, not being the
+    owner, is bound by the REVOKEs below and cannot DROP the triggers or rewrite
+    history, even though it created the schema.
+
+    For a given target schema it, idempotently:
+      * re-asserts owner ownership of every present append-only table, the
+        chain head, and the chain/immutability trigger functions;
+      * strips UPDATE/DELETE/TRUNCATE (ALL, for the chain head) from each
+        `restricted_roles` entry that exists.
+    `ALTER ... OWNER TO owner` needs the owner to be a member of the role that
+    currently owns the object; scripts/provision_db_roles.py grants that."""
+    if not (owner_role and _ROLE_IDENT_RE.match(owner_role)):
+        return ""
+    roles = [r for r in restricted_roles if r]
+    for r in roles:
+        if not _ROLE_IDENT_RE.match(r):
+            return ""
+    tbls = ", ".join(f"'{t}'" for t in APPEND_ONLY_TABLES)
+    chain_fns = ", ".join(f"'_audit_chain_{t}'" for t in CHAINED_TABLES)
+    role_arr = ("ARRAY[" + ", ".join(f"'{r}'" for r in roles) + "]::text[]"
+                if roles else "ARRAY[]::text[]")
+    # owner_role / role names are validated above; they are passed to format()
+    # as text literals and re-quoted as identifiers with %I.
+    return f"""
+        CREATE OR REPLACE FUNCTION {SECURE_AUDIT_FN}(target_schema text)
+        RETURNS void AS $sa$
+        DECLARE
+            t  text;
+            r  text;
+            fn text;
+        BEGIN
+            IF target_schema !~ '^[A-Za-z0-9_]+$' THEN
+                RAISE EXCEPTION 'unsafe schema name: %', target_schema;
+            END IF;
+            -- 1) append-only tables + chain head -> owner, roles fenced off.
+            FOREACH t IN ARRAY (ARRAY[{tbls}]::text[] || ARRAY['audit_chain_head']::text[]) LOOP
+                IF to_regclass(format('%I.%I', target_schema, t)) IS NOT NULL THEN
+                    EXECUTE format('ALTER TABLE %I.%I OWNER TO %I', target_schema, t, '{owner_role}');
+                    FOREACH r IN ARRAY ({role_arr}) LOOP
+                        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+                            IF t = 'audit_chain_head' THEN
+                                EXECUTE format('REVOKE ALL ON %I.%I FROM %I', target_schema, t, r);
+                            ELSE
+                                EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON %I.%I FROM %I',
+                                               target_schema, t, r);
+                            END IF;
+                        END IF;
+                    END LOOP;
+                END IF;
+            END LOOP;
+            -- 2) trigger functions -> owner, so the roles cannot CREATE OR
+            --    REPLACE them (that requires owning the existing function).
+            FOREACH fn IN ARRAY (ARRAY[{chain_fns}]::text[] || ARRAY['_reject_audit_mutation']::text[]) LOOP
+                IF to_regprocedure(format('%I.%I()', target_schema, fn)) IS NOT NULL THEN
+                    EXECUTE format('ALTER FUNCTION %I.%I() OWNER TO %I', target_schema, fn, '{owner_role}');
+                END IF;
+            END LOOP;
+        END;
+        $sa$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp;
+    """
+
+
+def ensure_secure_audit_function(cursor):
+    """Install SECURE_AUDIT_FN and let the scoped provisioner EXECUTE it.
+    Call on an OWNER connection. No-op unless the owner-role split is
+    configured (nothing to reclaim to without a distinct owner)."""
+    import database
+    if not database.owner_role_configured():
+        return
+    sql = secure_audit_installer_sql(
+        database._OWNER_USER,
+        [database._DB_CONFIG.get("user"), database._PROVISION_USER],
+    )
+    if not sql:
+        return
+    cursor.execute(sql)
+    # Only the owner (definer) and the scoped provisioner may run it.
+    cursor.execute(f"REVOKE ALL ON FUNCTION {SECURE_AUDIT_FN}(text) FROM PUBLIC")
+    if database.provision_role_configured() and _ROLE_IDENT_RE.match(database._PROVISION_USER):
+        cursor.execute(f'GRANT EXECUTE ON FUNCTION {SECURE_AUDIT_FN}(text) TO "{database._PROVISION_USER}"')
+
+
 def init_audit_integrity(cursor, db):
     """Idempotent; runs on every boot for every schema (public + tenants).
 
@@ -192,3 +295,17 @@ def init_audit_integrity(cursor, db):
             FOR EACH ROW EXECUTE FUNCTION _audit_chain_{tbl}()
         """)
     db.commit()
+
+    # Install the owner-owned reclaim primitive (F01 stage 2) once, centrally,
+    # in public. Runs in its own transaction after the commit above so a
+    # problem here can never roll back the trigger setup that just succeeded,
+    # and is best-effort: the primitive is unused by the request path for now,
+    # so its absence must not keep an app from booting.
+    cursor.execute("SELECT current_schema()")
+    if cursor.fetchone()[0] == "public":
+        try:
+            ensure_secure_audit_function(cursor)
+            db.commit()
+        except Exception as e:  # pragma: no cover - defensive
+            db.rollback()
+            _log.warning("secure-audit installer not applied: %s", e)

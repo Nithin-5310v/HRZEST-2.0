@@ -124,6 +124,13 @@ def main(argv=None):
         # those with the owner), which is the whole point of the split.
         run(sql.SQL("GRANT CONNECT, CREATE ON DATABASE {} TO {}").format(
             sql.Identifier(dbname), sql.Identifier(prov_role)))
+        # Make the owner a member of the provisioner so the owner-owned
+        # SECURITY DEFINER reclaim function (public._hrzest_secure_audit, F01
+        # stage 2) can ALTER ... OWNER TO the owner on audit objects the
+        # provisioner created. Membership is one-directional: the provisioner
+        # gains nothing from the owner.
+        run(sql.SQL("GRANT {} TO {}").format(
+            sql.Identifier(prov_role), sql.Identifier(owner)))
     run(sql.SQL("REVOKE CREATE ON SCHEMA public FROM PUBLIC"))
     run(sql.SQL("REVOKE ALL ON DATABASE {} FROM PUBLIC").format(sql.Identifier(dbname)))
     # Belt and suspenders (audit finding F04): the app role must never be able
