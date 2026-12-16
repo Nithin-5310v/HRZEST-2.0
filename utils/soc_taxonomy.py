@@ -97,6 +97,9 @@ _EXACT = {
     "auth.password_changed": ("auth", "Password changed", ["T1098"]),
     "auth.recovery_email_changed": ("auth", "Recovery email changed", ["T1098"]),
     "auth.recovery_email_change_refused": ("auth", "Recovery email change refused (wrong password)", ["T1098"]),
+    # utils/bank_change.py: someone holding a session tried to move where salary is paid.
+    "employee.bank_change_refused": ("auth", "Salary bank account change refused (password missing or wrong)",
+                                     ["T1657"]),
     "auth.new_login_ip": ("auth", "Sign-in from a new address", ["T1078"]),
     "auth.password_accepted": ("auth", "Password accepted", ["T1078"]),
     "auth.admin_login_success": ("auth", "Admin login", ["T1078"]),

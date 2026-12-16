@@ -85,6 +85,7 @@ class TestEmployeeProfileApi:
         resp = client.post("/api/employee/bank_details", json={
             "aadhar_number": "123456789012", "pan_number": "abcde1234f",
             "bank_name": "Test Bank", "bank_account": "000111222", "bank_ifsc": "test0001", "uan_number": "UAN123",
+            "current_password": seed_employee["password"],   # a bank change needs it (review 2026-12-15)
         }, headers=_auth(token))
         assert resp.status_code == 200
         assert resp.get_json()["ok"] is True

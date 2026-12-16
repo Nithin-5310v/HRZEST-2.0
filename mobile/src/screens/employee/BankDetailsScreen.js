@@ -19,6 +19,11 @@ import ProfileHeader from "../../components/profile/ProfileHeader";
 import DetailCard from "../../components/profile/DetailCard";
 
 import { errorMessage } from "../../api/errors";
+
+// "Not Provided" is what an empty field shows, not a value: saved as-is it
+// became the bank name or account number (and now counts as a bank change).
+const asSent = (value) => (value === "Not Provided" ? "" : value);
+
 export default function BankDetailsScreen() {
   const { user } = useAuth();
   const { colors } = useTheme();
@@ -47,6 +52,14 @@ export default function BankDetailsScreen() {
   const [editIfscCode, setEditIfscCode] = useState(bankInfo.ifscCode);
   const [editPanNumber, setEditPanNumber] = useState(bankInfo.panNumber);
   const [editAadharNumber, setEditAadharNumber] = useState(bankInfo.aadharNumber);
+  // The server asks for it only when the bank name, account number or IFSC
+  // changes (security review 2026-12-15); never kept once the form closes.
+  const [currentPassword, setCurrentPassword] = useState("");
+
+  const closeModal = () => {
+    setCurrentPassword("");
+    setModalVisible(false);
+  };
 
   useEffect(() => {
     fetchEmployeeProfile()
@@ -79,19 +92,20 @@ export default function BankDetailsScreen() {
     setSaving(true);
     try {
       const res = await updateMyBankDetails({
-        aadhar_number: editAadharNumber,
-        pan_number: editPanNumber,
-        bank_name: editBankName,
-        bank_account: editAccountNumber,
-        bank_ifsc: editIfscCode,
+        aadhar_number: asSent(editAadharNumber),
+        pan_number: asSent(editPanNumber),
+        bank_name: asSent(editBankName),
+        bank_account: asSent(editAccountNumber),
+        bank_ifsc: asSent(editIfscCode),
         uan_number: rawProfile.uan_number,
+        current_password: currentPassword,
       });
       if (res?.data?.ok) {
         setBankInfo((prev) => ({
           ...prev, bankName: editBankName, accountNumber: editAccountNumber,
           ifscCode: editIfscCode, panNumber: editPanNumber, aadharNumber: editAadharNumber,
         }));
-        setModalVisible(false);
+        closeModal();
         Alert.alert("Saved", "Bank and identity details updated.");
       } else {
         Alert.alert("Save Failed", res?.data?.msg || "Could not update bank details.");
@@ -139,12 +153,12 @@ export default function BankDetailsScreen() {
       )}
 
       {/* Edit Bank Details Modal */}
-      <Modal visible={modalVisible} transparent animationType="slide" onRequestClose={() => setModalVisible(false)}>
+      <Modal visible={modalVisible} transparent animationType="slide" onRequestClose={closeModal}>
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Edit Bank & Identity Details</Text>
-              <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close" onPress={() => setModalVisible(false)}>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close" onPress={closeModal}>
                 <Ionicons name="close-circle" size={24} color={colors.textSecondary} />
               </TouchableOpacity>
             </View>
@@ -166,6 +180,21 @@ export default function BankDetailsScreen() {
 
             <Text style={styles.inputLabel}>AADHAR NUMBER</Text>
             <TextInput style={styles.input} value={editAadharNumber} onChangeText={setEditAadharNumber} keyboardType="number-pad" />
+
+            <Text style={styles.inputLabel}>CURRENT PASSWORD</Text>
+            <TextInput
+              style={styles.input}
+              value={currentPassword}
+              onChangeText={setCurrentPassword}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              textContentType="password"
+              autoComplete="current-password"
+              accessibilityLabel="Current password"
+              placeholderTextColor={colors.placeholder}
+              placeholder="Needed to change bank details"
+            />
 
             <TouchableOpacity accessibilityRole="button" style={styles.saveModalBtn} onPress={handleSave} disabled={saving}>
               {saving ? (
