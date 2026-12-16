@@ -30,6 +30,7 @@ ANY_ADMIN_ROLE = {
     "auth.api_change_admin_password": "the caller's own password",
     "auth.admin_set_recovery_email": "the caller's own recovery email (asks for their password)",
     "auth.switch_to_my_employee_portal": "the caller's own employee view",
+    "core.api_hr_my_employee_session": "the caller's own employee view (the app's twin of the line above)",
     "core.my_workspace": "the caller's own self-service",
     "core.api_admin_me": "the caller's own account",
     "core.api_admin_profile": "the caller's own account",
@@ -39,11 +40,13 @@ ANY_ADMIN_ROLE = {
     "notifications.web_admin_notifications_clear": "the admin-side notification inbox",
     "notifications.api_get_notifications": "the admin-side notification inbox",
     "notifications.api_mark_notifications_read": "the admin-side notification inbox",
+    "notifications.api_clear_notifications": "the admin-side notification inbox",
     "notifications.api_register_push_token": "the caller's own device",
 
     # ── shared by every role; module-sensitive parts are filtered inside ──
     "admin_views.admin": "the dashboard; each widget checks can_access() in admin.html",
     "admin_views.api_admin_search": "dashboard search; each kind of result is filtered by module and team",
+    "admin_views.api_app_search": "the app's twin of api_admin_search, same filtering",
     "core.api_dashboard": "app dashboard; attendance figures only with Attendance access",
     "employees.admin_action": "checks the module for each action inline (_ADMIN_ACTION_MODULES)",
 

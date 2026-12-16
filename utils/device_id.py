@@ -168,9 +168,12 @@ def known_device():
 # account or organisation is created or looked up before sign-in. Broad on
 # purpose (every /api/x also answers as /api/v1/x): a path matched here by
 # mistake only keeps the per-address limit every path had before device ids.
+# bank_details: a salary-account change checks the current password
+# (utils/bank_change.py), and a stolen session mints a signed-in token per
+# request, so a bucket per token there would multiply the guesses.
 _CREDENTIAL_PATH_RE = re.compile(
     r"login|sign[-_]?in|sign[-_]?up|password|mfa|2fa|otp|passkey|webauthn|oauth|"
-    r"biometric|bridge|session_link|recovery|create_org|company/resolve|kiosk|reset|verify",
+    r"biometric|bridge|session_link|recovery|create_org|company/resolve|kiosk|reset|verify|bank_details",
     re.IGNORECASE)
 
 

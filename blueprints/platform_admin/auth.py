@@ -1,9 +1,11 @@
 # -*- coding: utf-8 -*-
-"""platform_admin: login (password + emailed MFA code) and logout"""
+"""platform_admin: login (password + emailed MFA code, then an authenticator
+code for an operator who has added one) and logout"""
 import time
 from database import get_master_db
 from extensions import app_log, limiter, log_security_event
 from flask import current_app, flash, jsonify, redirect, render_template, request, session
+from utils import platform_totp
 from utils.auth import (
     _LOGIN_LOCKOUT_MINUTES, _account_key, _count_failure, _forget_failures, _lock_ends, _lockout_key,
     _mask_identifier, check_password_hash, dummy_password_check, log_password_accepted,
@@ -17,14 +19,21 @@ from utils.totp import send_mfa_login_email
 from . import _MFA_OTP_TTL_SEC, platform_admin_bp, platform_admin_password_version
 
 
-def _complete_platform_admin_login(username):
+def _complete_platform_admin_login(username, totp=False):
     """Build the real session once credentials (and MFA, when required)
-    have checked out -- shared by the MFA-verify completion below and the
-    direct-login path taken when MANDATORY_PLATFORM_ADMIN_MFA is off."""
+    have checked out -- shared by the authenticator step, the emailed-code
+    completion below and the direct-login path taken when
+    MANDATORY_PLATFORM_ADMIN_MFA is off. `totp`: the sign-in passed an
+    authenticator code (read by PLATFORM_ADMIN_REQUIRE_TOTP's gate)."""
     session.clear()
     session["platform_admin_logged_in"] = True
     session["platform_admin_username"] = username
     session["platform_admin_last_activity"] = time.time()
+    session["platform_admin_totp"] = bool(totp)
+    # Signing in is a fresh confirmation of the password (and authenticator):
+    # destructive actions don't ask again for the next 15 minutes
+    # (authenticator.py's _recent_confirmation_required).
+    session["platform_admin_confirmed_at"] = time.time()
     # Picked up by app.py's _enforce_session_lifetime before_request hook
     # (not gated on admin_logged_in -- it checks this key on every
     # request), giving this identity the same 8-hour absolute session cap
@@ -45,9 +54,56 @@ def _complete_platform_admin_login(username):
     log_security_event(
         "auth.platform_admin_login_success",
         f"Platform admin session established for '{username}'",
-        level="INFO", identifier=username,
+        level="INFO", identifier=username, totp=bool(totp),
     )
     return redirect("/super_admin")
+
+
+# The authenticator step (security review 2026-12-15): after the password
+# and the emailed code, an operator who has added an authenticator app types
+# its current code before the session is signed in, so the password plus the
+# operator's mailbox no longer open the console. The waiting sign-in lives in
+# the session for _MFA_OTP_TTL_SEC; the code is checked against att_master
+# (utils/platform_totp.py: single-use, 4 wrong codes lock it for 15 minutes).
+_TOTP_WRONG_MSG = "Invalid code: that is not the current code in your authenticator app. Try again."
+_TOTP_REUSED_MSG = "Invalid code: that code was already used. Wait for the next one in your authenticator app."
+_TOTP_EXPIRED_MSG = "Sign-in expired: sign in again."
+
+
+def _after_first_factors(username):
+    """The password (and emailed code, when required) checked out: sign in,
+    or first ask for the authenticator code if the operator has one."""
+    if not platform_totp.enrolled(username):
+        return _complete_platform_admin_login(username)
+    session.clear()
+    session["platform_totp_pending"] = True
+    session["platform_totp_user"] = username
+    session["platform_totp_started"] = time.time()
+    return redirect("/super_admin/login")
+
+
+def _totp_step(error=None):
+    return render_template("super_admin_login.html", totp_step=True, error=error,
+                           totp_user=session.get("platform_totp_user"))
+
+
+def _totp_step_post():
+    username = session.get("platform_totp_user") or ""
+    result = platform_totp.check(username, request.form.get("totp_code"))
+    if result == "ok":
+        return _complete_platform_admin_login(username, totp=True)
+    if result != "locked":
+        log_security_event(
+            "auth.platform_admin_mfa_failure", "Invalid platform admin authenticator code",
+            level="WARNING", identifier=_mask_identifier(username), factor="totp", result=result,
+            account_key=_account_key(_lockout_key(username)),
+        )
+    if result in ("locked", "none") or platform_totp.locked(username):
+        # Locked: this sign-in is over; the next one meets the same lock.
+        session.clear()
+        msg = _TOTP_EXPIRED_MSG if result == "none" else platform_totp.LOCKED_MSG
+        return render_template("super_admin_login.html", error=msg)
+    return _totp_step(_TOTP_REUSED_MSG if result == "reused" else _TOTP_WRONG_MSG)
 
 
 # The code step's messages ("Type: reason", never markup).
@@ -137,6 +193,36 @@ def _discard_platform_challenge(challenge_id):
         app_log.warning("Could not discard platform admin login challenge: %s", type(exc).__name__)
 
 
+def operator_password_ok(username, password):
+    """Re-check a signed-in operator's password (adding or removing the
+    authenticator, confirming a destructive action) under the sign-in's own
+    lock: refused unchecked while the name is locked, and a wrong one counts
+    towards it, so a copied session cookie can't be used to guess the
+    password. -> (ok, message for the page or None)."""
+    password = (password or "").strip()  # as the sign-in form does
+    if _platform_attempts("locked", username):
+        return False, _LOCKED_MSG
+    conn = get_master_db()
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT password FROM platform_admins WHERE username=%s", (username,))
+        row = cur.fetchone()
+    finally:
+        cur.close()
+        conn.close()
+    if row and check_password_hash(row[0], password):
+        _platform_attempts("cleared", username)
+        return True, None
+    if not row:
+        dummy_password_check(password)
+    _platform_attempts("failed", username)
+    log_security_event(
+        "auth.platform_admin_reauth_failed", "Wrong password when a platform admin confirmed it in the console",
+        level="WARNING", identifier=_mask_identifier(username), account_key=_account_key(_lockout_key(username)),
+    )
+    return False, "Wrong password."
+
+
 @platform_admin_bp.route("/super_admin/login", methods=["GET", "POST"])
 @limiter.limit("10 per 15 minutes")
 def platform_admin_login():
@@ -145,7 +231,9 @@ def platform_admin_login():
     state (platform_mfa_pending), not by a second page: submitting
     username/password here starts the OTP step in place (re-renders this
     same route); submitting otp_code here while that session state is set
-    completes it via _complete_platform_admin_login."""
+    completes it via _complete_platform_admin_login. An operator with an
+    authenticator app then gets a third step the same way
+    (platform_totp_pending, field totp_code)."""
     if session.get("platform_admin_logged_in"):
         return redirect("/super_admin")
 
@@ -156,7 +244,18 @@ def platform_admin_login():
         session.pop("platform_mfa_challenge_id", None)
         session.pop("platform_mfa_issued_at", None)
         session.pop("platform_mfa_resends", None)
+        session.pop("platform_totp_pending", None)
+        session.pop("platform_totp_user", None)
+        session.pop("platform_totp_started", None)
         return redirect("/super_admin/login")
+
+    if session.get("platform_totp_pending"):
+        if (time.time() - (session.get("platform_totp_started") or 0)) > _MFA_OTP_TTL_SEC:
+            session.clear()
+            return render_template("super_admin_login.html", error=_TOTP_EXPIRED_MSG)
+        if request.method == "POST" and "totp_code" in request.form:
+            return _totp_step_post()
+        return _totp_step()
 
     mfa_pending = bool(session.get("platform_mfa_pending"))
     if mfa_pending:
@@ -180,9 +279,9 @@ def platform_admin_login():
             cur.close()
             conn.close()
         if verified:
-            resp = _complete_platform_admin_login(verified[1])
+            resp = _after_first_factors(verified[1])
             # The glass code page verifies with fetch() and opens the
-            # console itself (static/glass-otp.js).
+            # console -- or the authenticator step -- itself (static/glass-otp.js).
             return _reply(True, dest=resp.location) if json_requested() else resp
 
         log_security_event(
@@ -222,9 +321,10 @@ def platform_admin_login():
             # Local-dev escape hatch, same convention as blueprints/auth.py's
             # MANDATORY_LOGIN_MFA -- defaults True (secure by default), only
             # off when explicitly set in .env. Password is still checked
-            # above either way; this only skips the emailed-OTP step.
+            # above either way; this only skips the emailed-OTP step, never
+            # the authenticator step.
             if not current_app.config["MANDATORY_PLATFORM_ADMIN_MFA"]:
-                return _complete_platform_admin_login(username)
+                return _after_first_factors(username)
 
             email = row[1]
             conn = get_master_db()

@@ -14,7 +14,10 @@ Migrated from app.py (lines 13255–13354). Routes:
 """
 from flask import Blueprint, jsonify, session, request, g as _g
 from database import get_db_connection
-from utils.auth import admin_required, any_user_required, api_required, api_role_required, employee_api_required, employee_required
+from utils.auth import (
+    admin_required, any_user_required, api_required, api_require_access,
+    employee_api_required, employee_required,
+)
 from utils.helpers import post_announcement
 from utils.push_utils import register_push_token
 from utils.data_cache import data_cache
@@ -62,9 +65,26 @@ def api_mark_notifications_read():
     return jsonify({"ok": True})
 
 
+@notifications_bp.route("/api/notifications/clear", methods=["POST"])
+@api_required
+def api_clear_notifications():
+    """The app's "Clear all" on the admin bell: the twin of the website's
+    /web/admin/notifications/clear (same shared admin/HR feed, same rule:
+    any admin-side sign-in)."""
+    db = get_db_connection()
+    cursor = db.cursor()
+    try:
+        cursor.execute("DELETE FROM notifications WHERE recipient_type='admin'")
+        db.commit()
+    finally:
+        cursor.close()
+        db.close()
+    return jsonify({"ok": True})
+
+
 @notifications_bp.route("/api/notifications/broadcast", methods=["POST"])
 @api_required
-@api_role_required("admin")
+@api_require_access("announcements", "edit")   # as the website's Announcements page
 def api_broadcast_notification():
     """Bearer-token twin of blueprints/admin_views.py's announcements_admin()
     (session-only /announcements POST action=add) -- same two side effects
@@ -83,6 +103,13 @@ def api_broadcast_notification():
 
     is_public = audience == "all"
     target_emp = None if is_public else audience
+    if not is_public:
+        from utils.helpers import hr_scope_denied
+        if hr_scope_denied(target_emp):
+            # As on the website: a team-scoped role writes privately only to
+            # its own people.
+            return jsonify({"ok": False, "msg": "Access denied: a private announcement can only go "
+                            "to employees in your team."}), 403
 
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
@@ -150,6 +177,25 @@ def api_employee_mark_notifications_read():
     db.commit()
     cursor.close()
     db.close()
+    return jsonify({"ok": True})
+
+
+@notifications_bp.route("/api/employee/notifications/clear", methods=["POST"])
+@employee_api_required
+def api_employee_clear_notifications():
+    """The app's "Clear all" on the employee bell: the twin of the website's
+    /web/notifications/clear -- only this employee's own notifications."""
+    db = get_db_connection()
+    cursor = db.cursor()
+    try:
+        cursor.execute(
+            "DELETE FROM notifications WHERE recipient_type='employee' AND employee_id=%s",
+            (_g.api_emp_id,),
+        )
+        db.commit()
+    finally:
+        cursor.close()
+        db.close()
     return jsonify({"ok": True})
 
 

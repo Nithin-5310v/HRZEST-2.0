@@ -819,28 +819,36 @@ def api_settings_toggle_feature():
 @api_role_required("admin")
 def api_settings_save_salary_rules():
     data = request.get_json(silent=True) or {}
+    # Only the rules the caller sent change; the rest keep their saved
+    # values. The app's form had no half-day hours field, so every save from
+    # the app used to reset half_day_min_hours to the 3.0 default.
+    sets, params = [], []
     try:
-        late_pct = max(0.0, min(100.0, float(data.get("late_deduction_pct", 10))))
-        half_pct = max(0.0, min(100.0, parse_finite_float(data.get("half_day_deduction_pct", 50))))
-        half_min_h = max(0.5, min(8.0, parse_finite_float(
-            data.get("half_day_min_hours", cfg.DEFAULT_HALF_DAY_MIN_HOURS))))
-        grace_min = max(0, min(120, int(data.get("grace_minutes", 15))))
+        if "late_deduction_pct" in data:
+            sets.append("late_deduction_pct=%s")
+            params.append(max(0.0, min(100.0, parse_finite_float(data.get("late_deduction_pct")))))
+        if "half_day_deduction_pct" in data:
+            sets.append("half_day_deduction_pct=%s")
+            params.append(max(0.0, min(100.0, parse_finite_float(data.get("half_day_deduction_pct")))))
+        if "half_day_min_hours" in data:
+            sets.append("half_day_min_hours=%s")
+            params.append(max(0.5, min(8.0, parse_finite_float(data.get("half_day_min_hours")))))
+        if "grace_minutes" in data:
+            sets.append("grace_minutes=%s")
+            params.append(max(0, min(120, int(data.get("grace_minutes")))))
     except (ValueError, TypeError):
         return jsonify({"ok": False, "msg": "Validation error: the salary rule values are not valid numbers."}), 400
-    holiday_pay = data.get("holiday_pay", "paid")
-    leave_pay = data.get("leave_pay", "exclude")
-    if holiday_pay not in ("paid", "unpaid"):
-        holiday_pay = "paid"
-    if leave_pay not in ("exclude", "absent"):
-        leave_pay = "exclude"
+    if "holiday_pay" in data:
+        sets.append("holiday_pay=%s")
+        params.append(data.get("holiday_pay") if data.get("holiday_pay") in ("paid", "unpaid") else "paid")
+    if "leave_pay" in data:
+        sets.append("leave_pay=%s")
+        params.append(data.get("leave_pay") if data.get("leave_pay") in ("exclude", "absent") else "exclude")
 
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
-    cursor.execute(
-        "UPDATE company_settings SET late_deduction_pct=%s, half_day_deduction_pct=%s, "
-        "grace_minutes=%s, holiday_pay=%s, leave_pay=%s, half_day_min_hours=%s",
-        (late_pct, half_pct, grace_min, holiday_pay, leave_pay, half_min_h)
-    )
+    if sets:
+        cursor.execute("UPDATE company_settings SET " + ", ".join(sets), tuple(params))  # nosec B608 -- fixed column fragments
     if "early_logout_hourly" in data:
         _save_early_logout_switch(cursor, "1" if data.get("early_logout_hourly") in (True, 1, "1", "true", "on")
                                   else "0")

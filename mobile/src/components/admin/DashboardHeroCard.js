@@ -31,7 +31,8 @@ export default function DashboardHeroCard({
   totalEmployees = 0,
   present = 0,
   attendance = "0%",
-  payroll = "₹0",
+  extraValue = "0",
+  extraLabel = "Late",
   profileImage,
   verification,
 }) {
@@ -202,11 +203,11 @@ export default function DashboardHeroCard({
         <View style={styles.stat}>
 
           <Text style={styles.value}>
-            {payroll}
+            {extraValue}
           </Text>
 
           <Text style={styles.label}>
-            Payroll
+            {extraLabel}
           </Text>
 
         </View>

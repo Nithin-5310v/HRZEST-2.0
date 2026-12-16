@@ -127,17 +127,47 @@ class TestSwitchToMyEmployeeView:
         assert client.get("/api/employee/profile", headers=_bearer(body["token"])).status_code == 200
         assert client.get("/api/admin/profile", headers=_bearer(admin_token)).status_code == 200
 
-    def test_managers_and_employees_cannot(self, client, db_engine, seed_admin, seed_employee):
+    def test_a_linked_profile_is_only_ever_the_owners(self, client, db_engine, seed_admin, seed_employee):
+        """Any admin-side role may switch (the website's switch is
+        @admin_required), but only to its own record: a manager whose login
+        isn't an employee gets nothing, even with a linked profile set --
+        only the owner admin's link counts."""
         cur = db_engine.cursor()
         cur.execute("UPDATE admin_users SET role='manager', linked_employee_id=%s WHERE username=%s",
                     (seed_employee["employee_id"], seed_admin["username"]))
         db_engine.commit()
         cur.close()
         manager_token = _signin(client, seed_admin["username"], seed_admin["password"]).get_json()["token"]
-        assert client.post("/api/hr/my_employee_session", headers=_bearer(manager_token)).status_code == 403
+        resp = client.post("/api/hr/my_employee_session", headers=_bearer(manager_token))
+        assert resp.status_code == 404 and "token" not in resp.get_json()
         emp_token = _signin(client, seed_employee["employee_id"], seed_employee["password"]).get_json()["token"]
         assert client.post("/api/hr/my_employee_session", headers=_bearer(emp_token)).status_code == 401
         assert client.post("/api/hr/my_employee_session").status_code == 401
+
+    def test_custom_role_staff_switch_to_their_own_view(self, client, db_engine, seed_employee):
+        import secrets
+        from utils.auth import _hash_token, generate_password_hash
+        emp_id = seed_employee["employee_id"]
+        cur = db_engine.cursor()
+        cur.execute(
+            "INSERT INTO admin_users (username, password, role, is_active) VALUES (%s,%s,'custom_ops',1) "
+            "ON CONFLICT (username) DO UPDATE SET role='custom_ops', is_active=1",
+            (emp_id, generate_password_hash("Unused@Pass-2026")))
+        token = secrets.token_hex(32)
+        cur.execute("INSERT INTO api_tokens (token, token_type, identity, expires_at) "
+                    "VALUES (%s, 'admin', %s, NOW() + INTERVAL '1 hour')", (_hash_token(token), emp_id))
+        db_engine.commit()
+        try:
+            resp = client.post("/api/hr/my_employee_session", headers=_bearer(token))
+            body = resp.get_json()
+            assert resp.status_code == 200, body
+            assert body["employee_id"] == emp_id
+            assert client.get("/api/employee/profile", headers=_bearer(body["token"])).status_code == 200
+        finally:
+            cur.execute("DELETE FROM api_tokens WHERE identity=%s", (emp_id,))
+            cur.execute("DELETE FROM admin_users WHERE username=%s", (emp_id,))
+            db_engine.commit()
+            cur.close()
 
     def test_hr_account_without_an_employee_record(self, client, seed_hr_admin):
         token = _signin(client, seed_hr_admin["username"], seed_hr_admin["password"]).get_json()["token"]

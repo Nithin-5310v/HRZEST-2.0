@@ -185,12 +185,12 @@ def _init_master_db_impl():
         # Platform-operator identity (blueprints/platform_admin.py) --
         # lives in att_master, not any tenant schema, since tenant
         # admin_users rows only exist inside their own schema and this
-        # identity must not be tied to one. No totp_secret/totp_enabled
-        # columns: login MFA is a plain emailed one-time code (session-held,
-        # like blueprints/auth.py's _start_login_mfa), not enrolled TOTP --
-        # reusing utils/totp.py's enrollment helpers here would silently
-        # read/write the wrong schema's admin_users table anyway, since
-        # /super_admin/* deliberately has no resolved g.tenant_db.
+        # identity must not be tied to one. Sign-in is the password, then an
+        # emailed one-time code, then -- for an operator who has added one --
+        # an authenticator-app code (the totp_* columns below, read through
+        # utils/platform_totp.py: utils/totp.py's helpers would read the
+        # wrong schema's admin_users, since /super_admin/* deliberately has
+        # no resolved g.tenant_db).
         cur.execute("""
             CREATE TABLE IF NOT EXISTS platform_admins (
                 id SERIAL PRIMARY KEY,
@@ -206,6 +206,17 @@ def _init_master_db_impl():
         # also signs out whoever held the old password. NULL until the
         # first reset, which matches sessions made before this column.
         cur.execute("ALTER TABLE platform_admins ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMP DEFAULT NULL")
+        # The operator's authenticator app (security review 2026-12-15):
+        # the secret, encrypted like admin_users.totp_secret and saved only
+        # once a code from it is confirmed; the last 30-second step accepted
+        # (each code works once); and when it was added, which is part of a
+        # console session's version like password_changed_at above, so
+        # adding or removing one signs out the operator's other sessions.
+        # All NULL until the operator adds one; seed_platform_admin.py
+        # --reset clears them.
+        cur.execute("ALTER TABLE platform_admins ADD COLUMN IF NOT EXISTS totp_secret TEXT DEFAULT NULL")
+        cur.execute("ALTER TABLE platform_admins ADD COLUMN IF NOT EXISTS totp_last_step BIGINT DEFAULT NULL")
+        cur.execute("ALTER TABLE platform_admins ADD COLUMN IF NOT EXISTS totp_enabled_at TIMESTAMP DEFAULT NULL")
         # Internal messaging between the platform operator and a company's
         # own admin/HR staff (blueprints/platform_admin.py's per-tenant chat
         # panel, and admin_base.html's company-side widget). Lives here, not

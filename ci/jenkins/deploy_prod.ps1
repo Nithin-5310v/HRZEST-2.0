@@ -132,9 +132,13 @@ Invoke-Native git push --quiet "https://github.com/$GitHubRepo.git" "+${Commit}:
 # ── 4. Wait until it's live ──
 Write-Host "Waiting for $ProdUrl to run $short (the server checks every 2 minutes, backs up the database, deploys and checks itself)..."
 $deadline = (Get-Date).AddMinutes($LiveWaitMinutes)
+# With HEALTHZ_COMMIT_TOKEN set on the server, /healthz answers the commit
+# check only to a caller sending the same value (blueprints/health.py).
+$checkHeaders = @{}
+if ($env:HEALTHZ_COMMIT_TOKEN) { $checkHeaders['X-HRZest-Deploy-Check'] = $env:HEALTHZ_COMMIT_TOKEN }
 while ($true) {
   try {
-    $live = (Invoke-RestMethod -Uri "$ProdUrl/healthz?commit=$Commit" -TimeoutSec 20).commit_match -eq $true
+    $live = (Invoke-RestMethod -Uri "$ProdUrl/healthz?commit=$Commit" -Headers $checkHeaders -TimeoutSec 20).commit_match -eq $true
   } catch {
     $live = $false   # restarting, or briefly unreachable
   }

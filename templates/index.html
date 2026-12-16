@@ -653,6 +653,15 @@
           Place your finger on the sensor or tap the button to verify your biometric.
         </p>
 
+        {# Kiosk enrolment, step 2: the code the face match emailed to the employee. #}
+        <div class="fp-id-group u-d-none" id="fpCodeGroup">
+          <input type="text" id="fpCodeInput" class="fp-id-input" inputmode="numeric" maxlength="6"
+            autocomplete="one-time-code" placeholder="6-digit code from your email">
+          <button type="button" class="fp-verify-btn fp-enrol-btn" id="fpCodeBtn">
+            <i class="ti ti-mail-check hz-ico" aria-hidden="true"></i> Confirm code
+          </button>
+        </div>
+
         <button class="fp-verify-btn" id="fpVerifyBtn">
           <i class="ti ti-fingerprint hz-ico" aria-hidden="true"></i> Verify Biometric
         </button>
@@ -938,6 +947,8 @@
         $("fpVerifyBtn").disabled    = false;
         $("fpVerifyBtn").textContent = "👆 Verify Biometric";
         $("fpEnrolBtn").classList.add("u-d-none");
+        $("fpCodeGroup").classList.add("u-d-none");
+        $("fpCodeInput").value = "";
         $("fingerprintOverlay").style.display = "flex";
       }
 
@@ -1103,7 +1114,7 @@
         }
       }
 
-      /* ── Kiosk enrolment (triggered when no passkey found) ── */
+      /* ── Kiosk enrolment, step 1: face match (triggered when no passkey found) ── */
       async function handleFingerprintEnroll() {
         const btn   = $("fpEnrolBtn");
         const empId = btn.dataset.empId || ($("fpEmpIdInput").value || "").trim().toUpperCase();
@@ -1124,6 +1135,94 @@
           return;
         }
 
+        btn.disabled    = true;
+        btn.textContent = "⏳ Starting…";
+        $("fpHint").style.color = "";
+
+        try {
+          // Identity gate, step 1: a real face match against the photo on
+          // file. With no liveness check a photo of a colleague would pass,
+          // so a match only emails a one-time code to the employee's own
+          // address; that code (step 2, handleEnrolCode) is what lets the
+          // server hand out enrolment options for this employee_id.
+          $("fpHint").textContent = "⏳ Verifying your identity — look at the camera…";
+          await openCamera("user");
+          await new Promise(r => setTimeout(r, 1200)); // let the camera settle before capturing
+          const faceB64  = captureFrame();
+          const faceBlob = await (await fetch("data:image/jpeg;base64," + faceB64)).blob();
+          stopCamera();
+
+          const faceForm = new FormData();
+          faceForm.append("employee_id", empId);
+          faceForm.append("face_photo", faceBlob, "enrol_face.jpg");
+          const faceR = await fetch("/api/employee/kiosk-enroll-face-verify", { method: "POST", body: faceForm });
+          const faceJson = await faceR.json().catch(() => ({ ok: false, msg: "Server returned non-JSON response (HTTP " + faceR.status + ")" }));
+          btn.disabled = false; btn.textContent = "🔐 Enrol Fingerprint";
+          if (!faceJson.ok) {
+            $("fpHint").textContent = "❌ " + (faceJson.msg || "Identity verification failed.");
+            $("fpHint").style.color = "#f59e0b";
+            return;
+          }
+
+          btn.classList.add("u-d-none");
+          $("fpCodeBtn").dataset.empId = empId;
+          $("fpCodeInput").value = "";
+          $("fpCodeGroup").classList.remove("u-d-none");
+          $("fpHint").textContent = "📧 We emailed a 6-digit code to " + (faceJson.email_hint || "your email on file")
+                                  + ". Enter it below to continue.";
+          $("fpCodeInput").focus();
+        } catch (err) {
+          console.error("Enrolment face step exception:", err.name, err.message, err);
+          stopCamera();
+          $("fpHint").textContent = "❌ " + errText(err, "Identity verification failed. Please try again.");
+          $("fpHint").style.color = "#f59e0b";
+          btn.disabled = false; btn.textContent = "🔐 Enrol Fingerprint";
+        }
+      }
+
+      /* ── Kiosk enrolment, step 2: the emailed code ── */
+      async function handleEnrolCode() {
+        const codeBtn = $("fpCodeBtn");
+        const empId   = codeBtn.dataset.empId || "";
+        const code    = ($("fpCodeInput").value || "").trim();
+        if (!/^\d{6}$/.test(code)) {
+          $("fpHint").textContent = "⚠ Enter the 6-digit code from your email.";
+          $("fpHint").style.color = "#f59e0b";
+          return;
+        }
+        codeBtn.disabled = true;
+        $("fpHint").textContent = "⏳ Checking the code…";
+        $("fpHint").style.color = "";
+        let res;
+        try {
+          const r = await fetch("/api/employee/kiosk-enroll-code-verify", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ employee_id: empId, code: code }),
+          });
+          res = await r.json().catch(() => ({ ok: false, msg: "Server returned non-JSON response (HTTP " + r.status + ")" }));
+        } catch (err) {
+          res = { ok: false, msg: errText(err, "The code couldn't be checked. Please try again.") };
+        }
+        codeBtn.disabled = false;
+        if (!res.ok) {
+          $("fpHint").textContent = "❌ " + (res.msg || "That code didn't work.");
+          $("fpHint").style.color = "#f59e0b";
+          if (res.restart) {
+            // Code used up or expired: start again from the face check.
+            $("fpCodeGroup").classList.add("u-d-none");
+            $("fpEnrolBtn").classList.remove("u-d-none");
+          }
+          return;
+        }
+        $("fpCodeGroup").classList.add("u-d-none");
+        $("fpEnrolBtn").classList.remove("u-d-none");
+        await finishFingerprintEnroll(empId);
+      }
+
+      /* ── Kiosk enrolment, step 3: create and save the passkey ── */
+      async function finishFingerprintEnroll(empId) {
+        const btn = $("fpEnrolBtn");
         btn.disabled    = true;
         btn.textContent = "⏳ Starting…";
         $("fpHint").style.color = "";
@@ -1152,29 +1251,8 @@
         }
 
         try {
-          // Identity gate: the server refuses to hand out enrolment options
-          // for this employee_id unless this session already proved (via a
-          // real face match) that the person here is actually that employee
-          // — a QR scan or typed ID alone doesn't prove that.
-          $("fpHint").textContent = "⏳ Verifying your identity — look at the camera…";
-          await openCamera("user");
-          await new Promise(r => setTimeout(r, 1200)); // let the camera settle before capturing
-          const faceB64  = captureFrame();
-          const faceBlob = await (await fetch("data:image/jpeg;base64," + faceB64)).blob();
-          stopCamera();
-
-          const faceForm = new FormData();
-          faceForm.append("employee_id", empId);
-          faceForm.append("face_photo", faceBlob, "enrol_face.jpg");
-          const faceR = await fetch("/api/employee/kiosk-enroll-face-verify", { method: "POST", body: faceForm });
-          const faceJson = await faceR.json().catch(() => ({ ok: false, msg: "Server returned non-JSON response (HTTP " + faceR.status + ")" }));
-          if (!faceJson.ok) {
-            $("fpHint").textContent = "❌ " + (faceJson.msg || "Identity verification failed.");
-            $("fpHint").style.color = "#f59e0b";
-            btn.disabled = false; btn.textContent = "🔐 Enrol Fingerprint";
-            return;
-          }
-
+          // The server hands out enrolment options for this employee_id only
+          // to the session that just passed the face match AND the emailed code.
           $("fpHint").textContent = "⏳ Getting enrolment options…";
           const optR = await fetch(`/webauthn/registration-options?emp_id=${encodeURIComponent(empId)}&name=${encodeURIComponent(empId)}`);
           if (!optR.ok) {
@@ -1496,6 +1574,8 @@
       $("fpBackBtn")?.addEventListener("click", () => fpBack());
       $("fpVerifyBtn")?.addEventListener("click", () => handleFingerprintVerify());
       $("fpEnrolBtn")?.addEventListener("click", () => handleFingerprintEnroll());
+      $("fpCodeBtn")?.addEventListener("click", () => handleEnrolCode());
+      $("fpCodeInput")?.addEventListener("keydown", e => { if (e.key === "Enter") handleEnrolCode(); });
     </script>
   <script src="{{ static_url('darkmode.min.js') }}"></script>
 

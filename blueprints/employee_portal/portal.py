@@ -668,3 +668,123 @@ def api_employee_portal():
             for r in ann_rows
         ],
     })
+
+
+def _plain(v):
+    """A template value as JSON: dates and datetimes as ISO text, times and
+    timedeltas as HH:MM:SS, Decimals as floats."""
+    import decimal
+    if v is None or isinstance(v, (bool, int, float, str)):
+        return v
+    if isinstance(v, decimal.Decimal):
+        return float(v)
+    if isinstance(v, (datetime.datetime, datetime.date)):
+        return v.isoformat()
+    if isinstance(v, (datetime.time, datetime.timedelta)):
+        return _fmt_t(v)
+    return str(v)
+
+
+@employee_portal_bp.route("/api/employee/portal_summary", methods=["GET"])
+@employee_api_required
+@data_cache("employee_portal")
+def api_employee_portal_summary():
+    """Everything the website's employee portal shows, from the same
+    _build_portal_context() the portal renders, so the app's dashboard,
+    attendance calendar, leave balances, comp-off, overtime, incentives and
+    documents show exactly the website's figures instead of the app working
+    them out on its own. ?year=&month= pick the attendance month, ?hol_year=
+    the holiday list, as on the website."""
+    from flask import g as _g
+    # employee_api_required: an employee's app token, or the owner admin's
+    # token for their linked employee profile (the app's "Me" tab).
+    ctx = _build_portal_context(_g.api_emp_id)
+    if ctx is None:
+        return jsonify({"ok": False, "msg": "Not found: no employee record for this sign-in"}), 404
+    emp = ctx["emp"]
+    att = ctx["today_att"]
+    cfg = ctx.get("attendance_auth_cfg") or {}
+    return jsonify({
+        "ok": True,
+        "profile": {
+            "employee_id": emp[0], "name": emp[1], "role": emp[2], "email": emp[3],
+            "date_of_joining": _plain(emp[5]), "salary_per_day": float(emp[6] or 0),
+            "shift": {"name": emp[7], "start": _plain(emp[8]), "end": _plain(emp[9])} if emp[7] else None,
+            "work_mode": emp[28], "about_me": emp[29], "manager_name": emp[30], "department": emp[31],
+            "fingerprint_enrolled": bool(ctx.get("fp_enrolled")),
+        },
+        "today": {
+            "date": _plain(ctx["today_date"]),
+            "login_time": _plain(att[0]) if att else None,
+            "logout_time": _plain(att[1]) if att else None,
+            "login_status": att[2] if att else None,
+            "logout_status": att[3] if att else None,
+            "attendance_type": att[4] if att else None,
+            "next_action": ctx["att_next"],
+        },
+        "month": {
+            "year": ctx["sel_year"], "month": ctx["sel_month"], "name": ctx["month_name"],
+            "full_days": ctx["full_days"], "late_days": ctx["late_days"],
+            "half_days": ctx["half_days"], "absent_days": ctx["absent_days"],
+            "working_days": ctx["billable"], "attendance_pct": ctx["att_pct"],
+            "total_hours": ctx["total_hours"],
+            # day of month -> full | late | half | absent | holiday | weekend | future
+            "calendar": {str(d): s for d, s in ctx["cal_data"].items()},
+            "holiday_names": {str(d): n for d, n in ctx["cal_hol_names"].items()},
+            "first_weekday": ctx["cal_first_dow"],   # 0 = Monday
+        },
+        "leave": {
+            "balance": _plain(ctx["leave_balance"]), "used": _plain(ctx["leaves_used"]),
+            "annual_quota": _plain(ctx["annual_leave_quota"]),
+            "by_type": [{k: _plain(v) for k, v in b.items()} for b in ctx["leave_type_balances"]],
+            "types": ctx["leave_types_for_form"],
+            "pending_count": ctx["pending_leaves_count"],
+            "recent": [
+                {"leave_date": _plain(r[0]), "reason": r[1], "status": r[2],
+                 "requested_at": _plain(r[3]), "leave_type": r[4] or None, "id": r[5]}
+                for r in ctx["my_leaves"]
+            ],
+        },
+        "compoff": {"available_days": ctx["compoff_avail_days"], "earned_days": ctx["compoff_earned_days"]},
+        "earnings": {
+            "salary_per_day": ctx["salary_per_day"], "gross": ctx["gross_this_month"],
+            "deduction": ctx["deduction_this_month"], "incentive": ctx["incentives_this_month"],
+            "statutory": ctx["statutory_this_month"], "ot_pay": ctx["ot_pay_this_month"],
+            "net": ctx["net_this_month"],
+        },
+        "incentives": {
+            "year_total": ctx["total_incentive_year"],
+            "history": [
+                {"title": r[0], "description": r[1], "month": r[2], "year": r[3],
+                 "amount": float(amount(r[4])), "notes": r[5] or "", "awarded_at": _plain(r[6])}
+                for r in ctx["my_incentives"]
+            ],
+        },
+        "overtime": {
+            "approver": ctx["ot_approver"], "default_from": ctx["ot_from"], "default_to": ctx["ot_to"],
+            "min_date": ctx["ot_min_date"], "max_date": ctx["ot_max_date"],
+            "history": [
+                {"date": _plain(r[0]), "shift_end": _plain(r[1]), "actual_logout": _plain(r[2]),
+                 "ot_minutes": r[3], "ot_pay": float(amount(r[4])), "status": r[5],
+                 "self_requested": bool(r[6]), "reason": r[7], "requested_minutes": r[8],
+                 "notes": r[9], "window": r[12]}
+                for r in ctx["my_overtime"]
+            ],
+        },
+        "announcements": [
+            {"id": r[0], "title": r[1], "content": r[2], "priority": r[3],
+             "created_at": _plain(r[4]), "attachment_name": r[5] if len(r) > 5 else None}
+            for r in ctx["announcements"]
+        ],
+        "upcoming_holidays": [{"date": _plain(d), "name": n} for d, n in ctx["upcoming_holidays"]],
+        "documents": [
+            {"id": r[0], "doc_type": r[1], "original_name": r[2], "uploaded_by": r[3],
+             "uploaded_at": _plain(r[4]), "expiry_date": _plain(r[5]),
+             "expiry_status": r[6] if len(r) > 6 else None, "days_left": r[7] if len(r) > 7 else None}
+            for r in ctx["my_docs"]
+        ],
+        "open_tickets_count": ctx["open_tickets_count"],
+        "unread_notifications": ctx["unread_notifications_web"],
+        "checkin_methods": {k: bool(cfg.get(k)) for k in
+                            ("face_enabled", "qr_enabled", "fingerprint_enabled", "location_enabled")},
+    })
