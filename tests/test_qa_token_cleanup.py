@@ -25,7 +25,13 @@ def _count_token_purges(monkeypatch):
             return getattr(self._cur, name)
 
     monkeypatch.setattr(database._PooledConnection, "cursor", lambda self, *a, **k: _Counting(real_cursor(self, *a, **k)))
-    return lambda: sum(1 for sql in log if "DELETE FROM api_tokens WHERE expires_at" in sql)
+    # The patch is process-wide, so the log also holds other threads' queries:
+    # utils/http_telemetry.py's background flush runs psycopg2's execute_values,
+    # which sends bytes. `str in bytes` raised TypeError whenever that flush
+    # landed inside the five requests, failing this test now and then in CI.
+    return lambda: sum(1 for sql in log
+                       if "DELETE FROM api_tokens WHERE expires_at" in (
+                           sql.decode("utf-8", "replace") if isinstance(sql, (bytes, bytearray)) else str(sql)))
 
 
 def test_repeated_api_calls_purge_expired_tokens_at_most_once(client, seed_admin, monkeypatch):
