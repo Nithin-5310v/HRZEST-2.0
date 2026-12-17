@@ -197,11 +197,12 @@ def _iso(v):
 @api_required
 @api_require_access("employees")   # as the website's /employee_profile
 @limiter.limit("30 per minute")
-@data_cache("employees")
 def api_employee_detail(emp_id):
     """The website's employee profile for the app (manage.employee_profile_context):
     the caller's team only; Aadhaar/PAN/bank account/UAN masked and daily
-    pay hidden unless the caller is the owner Administrator."""
+    pay hidden unless the caller is the owner Administrator. Not cached
+    (data_cache): an unmasked view is logged every time, like the website's
+    profile page, and a cached answer would skip the log."""
     if hr_scope_denied(emp_id):
         return jsonify({"ok": False, "msg": "Not found: that employee isn't in your team."}), 404
     from .manage import employee_profile_context
