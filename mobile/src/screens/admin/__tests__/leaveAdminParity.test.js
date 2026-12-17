@@ -101,6 +101,8 @@ describe('leaveAdmin helpers', () => {
   it('words the bulk result and balance cells', () => {
     expect(bulkResultText('approve', { done: 3, skipped: 0 })).toBe('3 approved.');
     expect(bulkResultText('reject', { done: 1, skipped: 2 })).toMatch(/^1 rejected\. 2 skipped/);
+    expect(bulkResultText('approve', { done: 1, skipped: 3, short_balance: 2 }))
+      .toBe('1 approved. 2 not approved: not enough leave balance. 1 skipped (outside your team, your own, or already decided).');
     expect(balanceCellText({ total: 12, used: 4, remaining: 8 })).toBe('8 of 12 left · 4 used');
     expect(balanceCellText({ total: 12, used: 1.5, remaining: 10.5 })).toBe('10.5 of 12 left · 1.5 used');
   });
