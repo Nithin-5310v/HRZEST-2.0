@@ -87,9 +87,28 @@ class TestAdminDocumentsApiGuards:
     @pytest.mark.parametrize("method,url", [
         ("get", "/api/documents"), ("post", "/api/documents/upload"), ("delete", "/api/documents/1"),
     ])
-    def test_a_manager_token_is_refused(self, client, db_engine, seed_manager_admin, method, url):
-        headers = _bearer(db_engine, seed_manager_admin["username"], "admin")
-        assert getattr(client, method)(url, headers=headers).status_code == 403
+    def test_a_role_without_employees_access_is_refused(self, client, db_engine, seed_manager_admin,
+                                                        method, url):
+        """The app's document routes follow the role's Employees access in
+        Settings -> Roles & Access, like the website's (they used a fixed
+        admin/hr list until 2026-12-17)."""
+        cur = db_engine.cursor()
+        cur.execute("SELECT access FROM role_permissions WHERE role_key='manager' AND module='employees'")
+        saved = cur.fetchone()
+        cur.execute("INSERT INTO role_permissions (role_key, module, access) VALUES ('manager','employees','none') "
+                    "ON CONFLICT (role_key, module) DO UPDATE SET access='none'")
+        db_engine.commit()
+        try:
+            headers = _bearer(db_engine, seed_manager_admin["username"], "admin")
+            assert getattr(client, method)(url, headers=headers).status_code == 403
+        finally:
+            if saved:
+                cur.execute("UPDATE role_permissions SET access=%s WHERE role_key='manager' AND module='employees'",
+                            (saved[0],))
+            else:
+                cur.execute("DELETE FROM role_permissions WHERE role_key='manager' AND module='employees'")
+            db_engine.commit()
+            cur.close()
 
 
 class TestAdminDocumentsApi:
