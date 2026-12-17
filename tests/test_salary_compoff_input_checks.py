@@ -104,7 +104,7 @@ class TestCompoffSettings:
         return row
 
     @pytest.mark.parametrize("min_ot,mpd", [("120", "0"), ("120", "-480"), ("-1", "480"), ("abc", "480"),
-                                            ("120", "59"), ("1441", "480"), ("120", "2000")])
+                                            ("120", "1.5"), ("1441", "480"), ("120", "2000")])
     def test_out_of_range_saves_nothing(self, client, seed_admin, db_engine, defaults, min_ot, mpd):
         _admin_session(client, seed_admin["username"])
         before = self._saved(db_engine)
@@ -114,8 +114,10 @@ class TestCompoffSettings:
 
     def test_in_range_saves(self, client, seed_admin, db_engine, defaults):
         _admin_session(client, seed_admin["username"])
-        client.post("/compoff_settings", data={"min_ot_minutes": "0", "minutes_per_day": "60"})
-        assert tuple(self._saved(db_engine)) == (0, 60)
+        client.post("/compoff_settings", data={"min_ot_minutes": "0", "minutes_per_day": "1"})
+        assert tuple(self._saved(db_engine)) == (0, 1)
+        client.post("/compoff_settings", data={"min_ot_minutes": "1440", "minutes_per_day": "1440"})
+        assert tuple(self._saved(db_engine)) == (1440, 1440)
 
 
 # ── 3. No leave or comp-off overdraft on approval ───────────────────────────
