@@ -8,6 +8,8 @@ import {
   FlatList,
   Modal,
   RefreshControl,
+  Alert,
+  ActivityIndicator,
 } from "react-native";
 import SafeAreaView from "../../components/SafeAreaView";
 import { DrawerActions } from "@react-navigation/native";
@@ -18,7 +20,9 @@ import AdminHeader from "../../components/admin/AdminHeader";
 import AdminSearchBar from "../../components/admin/AdminSearchBar";
 import TodayAttendance from "../../components/admin/TodayAttendance";
 import SaasFilterSheet from "../../components/common/SaasFilterSheet";
-import { fetchDashboard, fetchMonthlyReport } from "../../api/client";
+import { fetchDashboard, fetchMonthlyReport, fetchMonthlyReportExport } from "../../api/client";
+import { errorMessage } from "../../api/errors";
+import { shareBase64File } from "../../utils/fileShare";
 import useLiveRefresh, { formatUpdated } from "../../utils/useLiveRefresh";
 import { useTheme } from "../../store/ThemeContext";
 
@@ -53,6 +57,24 @@ export default function AttendanceScreen({ navigation }) {
   });
 
   const [refreshing, setRefreshing] = useState(false);
+  const [exporting, setExporting] = useState(false);
+
+  // The website's monthly Excel for the month on screen, through the share sheet.
+  const handleExport = async () => {
+    setExporting(true);
+    try {
+      const res = await fetchMonthlyReportExport(parseInt(selectedYear, 10), MONTHS.indexOf(selectedMonth) + 1);
+      if (!res?.data?.ok) {
+        Alert.alert("Export failed", res?.data?.msg || "Server error: the report could not be made.");
+        return;
+      }
+      await shareBase64File(res.data.filename, res.data.data, res.data.mime);
+    } catch (e) {
+      Alert.alert("Export failed", errorMessage(e, "Network error: the report could not be made."));
+    } finally {
+      setExporting(false);
+    }
+  };
 
   // Which month the report on screen belongs to: a failed background
   // refresh keeps it instead of replacing it with the empty state.
@@ -255,6 +277,18 @@ export default function AttendanceScreen({ navigation }) {
               <Ionicons name="time-outline" size={16} color={colors.primaryText} />
               <Text style={styles.selectorPillText}>{selectedYear}</Text>
               <Ionicons name="chevron-down" size={14} color={colors.textSecondary} />
+            </TouchableOpacity>
+
+            <TouchableOpacity accessibilityRole="button"
+              accessibilityLabel={`Download ${selectedMonth} ${selectedYear} as Excel`}
+              style={styles.selectorPill}
+              activeOpacity={0.8}
+              onPress={handleExport}
+              disabled={exporting}
+            >
+              {exporting ? <ActivityIndicator size="small" color={colors.primaryText} />
+                : <Ionicons name="download-outline" size={16} color={colors.primaryText} />}
+              <Text style={styles.selectorPillText}>Excel</Text>
             </TouchableOpacity>
           </View>
 

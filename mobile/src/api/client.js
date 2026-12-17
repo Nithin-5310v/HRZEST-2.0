@@ -244,6 +244,10 @@ export const createShift = (name, start_time, half_time, end_time) =>
 export const fetchMonthlyReport = (year, month) =>
   client.get('/api/monthly_report', { params: { year, month } });
 
+// The website's monthly attendance Excel (base64 for the share sheet).
+export const fetchMonthlyReportExport = (year, month) =>
+  client.get('/api/attendance/monthly_report_export', { params: { year, month }, timeout: 30000 });
+
 export const fetchSalaryReport = (year, month) =>
   client.get('/api/salary_report', { params: { year, month } });
 

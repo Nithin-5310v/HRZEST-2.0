@@ -159,3 +159,47 @@ class TestListAndDelete:
                                                    "priority": "Whenever"}, follow_redirects=True)
         assert resp.status_code == 200
         assert _rows(db_engine, "Parity ann web") == []
+
+
+# ── The monthly attendance Excel in the app ─────────────────────────────────
+class TestMonthlyExport:
+    def test_owner_gets_the_websites_workbook(self, client, seed_admin, seed_employee, db_engine):
+        import datetime
+        from openpyxl import load_workbook
+        token = _admin_token(client, seed_admin["username"], seed_admin["password"])
+        today = datetime.date.today()
+        resp = client.get(f"/api/attendance/monthly_report_export?year={today.year}&month={today.month}",
+                          headers=_bearer(token))
+        body = resp.get_json()
+        assert resp.status_code == 200, body
+        assert body["filename"] == f"attendance_{today.year}_{today.month:02d}.xlsx"
+        ws = load_workbook(io.BytesIO(base64.b64decode(body["data"]))).active
+        assert ws["A3"].value == "Emp ID" and ws["H3"].value == "Attendance %"
+        ids = [ws.cell(row=r, column=1).value for r in range(4, ws.max_row + 1)]
+        assert seed_employee["employee_id"] in ids
+        cur = db_engine.cursor()
+        cur.execute("SELECT 1 FROM audit_logs WHERE action='export_attendance_report' AND target_id=%s",
+                    (f"{today.year}-{today.month:02d}",))
+        assert cur.fetchone() is not None
+        cur.close()
+
+    def test_hr_gets_only_its_team(self, client, seed_hr_admin, seed_employee, seed_assigned_employee,
+                                   role_access):
+        import datetime
+        from openpyxl import load_workbook
+        role_access("hr", "attendance", "view")
+        token = _admin_token(client, seed_hr_admin["username"], seed_hr_admin["password"])
+        today = datetime.date.today()
+        body = client.get(f"/api/attendance/monthly_report_export?year={today.year}&month={today.month}",
+                          headers=_bearer(token)).get_json()
+        ws = load_workbook(io.BytesIO(base64.b64decode(body["data"]))).active
+        ids = [ws.cell(row=r, column=1).value for r in range(4, ws.max_row + 1)]
+        assert "TST002" in ids and "TST001" not in ids
+
+    def test_refusals(self, client, seed_admin, seed_hr_admin, role_access):
+        role_access("hr", "attendance", "none")
+        hr = _admin_token(client, seed_hr_admin["username"], seed_hr_admin["password"])
+        assert client.get("/api/attendance/monthly_report_export", headers=_bearer(hr)).status_code == 403
+        owner = _admin_token(client, seed_admin["username"], seed_admin["password"])
+        bad = client.get("/api/attendance/monthly_report_export?year=2026&month=13", headers=_bearer(owner))
+        assert bad.status_code == 400 and bad.get_json()["msg"].startswith("Validation error:")
