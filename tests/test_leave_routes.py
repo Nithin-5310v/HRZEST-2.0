@@ -976,6 +976,18 @@ class TestCompoffRedirectAndSettings:
         cur.execute("UPDATE company_settings SET compoff_min_ot_minutes=120, compoff_minutes_per_day=480")
         cur.close()
 
+    def test_compoff_settings_rejects_nonpositive_minutes_per_day(self, client, seed_admin, db_engine):
+        _admin_session(client, seed_admin["username"])
+        resp = client.post("/compoff_settings", data={
+            "min_ot_minutes": "-5", "minutes_per_day": "0",
+        }, follow_redirects=False)
+        assert resp.status_code == 302
+        cur = db_engine.cursor()
+        cur.execute("SELECT compoff_min_ot_minutes, compoff_minutes_per_day FROM company_settings LIMIT 1")
+        min_ot, mpd = cur.fetchone()
+        assert min_ot >= 0 and mpd >= 1
+        cur.close()
+
 
 class TestMyCompoff:
     def test_renders(self, client, seed_employee):

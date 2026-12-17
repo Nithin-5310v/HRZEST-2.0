@@ -2395,6 +2395,9 @@ def compoff():
 def compoff_settings():
     min_ot = int_param(request.form.get("min_ot_minutes", 120))
     mpd = int_param(request.form.get("minutes_per_day", 480))
+    if min_ot < 0 or mpd < 1:
+        flash("Minimum OT must be >= 0 and minutes per day must be >= 1.", "danger")
+        return redirect(tpath("/overtime?tab=settings"))
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
     cursor.execute("""
