@@ -59,8 +59,11 @@ class TestWebSalary:
         _admin_session(client, seed_admin["username"])
         client.post("/update_salary", data={"emp_id": no_salary["employee_id"], "salary": "812.50",
                                             "hike_date": "2026-04-01"})
-        from utils.helpers import amount
-        assert float(amount(_salary_row(db_engine, no_salary["employee_id"])[0])) == 812.5
+        # db_engine is a raw connection with no decrypt-on-read, so salary_per_day
+        # comes back as ciphertext; decrypt it as the app does. (amount() only
+        # parses an already-plain number, so on ciphertext it returns 0.)
+        from utils.helpers import decrypt_pii
+        assert float(decrypt_pii(_salary_row(db_engine, no_salary["employee_id"])[0])) == 812.5
 
 
 class TestAppSalary:
