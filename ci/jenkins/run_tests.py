@@ -42,6 +42,24 @@ if not env_file or not os.path.isfile(env_file):
     sys.exit("HRZEST_ENV_FILE must point at an .env file with the PostgreSQL login (DB_HOST, DB_USER, DB_PASS, ...)")
 load_dotenv(env_file)
 
+# This suite creates and drops throwaway databases and builds their schema from
+# scratch, which needs a createdb/superuser login. When HRZEST_ENV_FILE is a
+# deployment .env that uses the F01 DB role split, its DB_USER is the app's
+# least-privilege runtime role (no CREATEDB, not the databases' owner): it fails
+# at "DROP DATABASE ... must be owner" and would fail the same way at CREATE.
+#
+# So when a dedicated admin login is given (DB_ADMIN_USER/DB_ADMIN_PASS), run the
+# WHOLE suite under it and drop the split's role vars -- exactly how the GitHub
+# Actions suite runs on its single postgres role. The role split itself is
+# exercised by its own CI job ("least-privilege database roles"), not here. With
+# no DB_ADMIN_USER set (GitHub Actions, a single-role local Postgres) nothing
+# changes and DB_USER is used as before.
+if os.environ.get("DB_ADMIN_USER"):
+    os.environ["DB_USER"] = os.environ["DB_ADMIN_USER"]
+    os.environ["DB_PASS"] = os.environ.get("DB_ADMIN_PASS", "")
+    for _split_var in ("DB_OWNER_USER", "DB_OWNER_PASS", "DB_PROVISION_USER", "DB_PROVISION_PASS"):
+        os.environ.pop(_split_var, None)
+
 branch = re.sub(r"[^a-z0-9]+", "_", os.environ.get("BRANCH_NAME", "local").lower()).strip("_")
 base = f"att_test_jenkins_{branch}"
 os.environ["HRZEST_TEST_DB"] = base

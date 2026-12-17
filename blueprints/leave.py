@@ -16,7 +16,7 @@ from flask import (
 )
 
 from extensions import app_log, log_security_event
-from database import get_db_connection
+from database import get_db_connection, transaction
 from utils.attendance_utils import is_company_working_day, scan_overtime
 from utils import overtime as ot
 from utils import overtime_requests as otr
@@ -557,6 +557,11 @@ def render_hr_hub(tab, page):
                            )
 
 
+class LeaveBalanceShort(Exception):
+    """Approving would take the employee's leave (or comp-off) balance below
+    zero. str() is the "Insufficient balance: ..." message to show."""
+
+
 def _decide_leave(cursor, db, lid, action):
     """Approve or reject one Pending leave request -- the single path for the
     web, bulk and mobile approvals (QA BUG-31/32/33, BUG-36). The request
@@ -564,51 +569,74 @@ def _decide_leave(cursor, db, lid, action):
     can't deduct the balance twice, and a decided request can't be flipped.
     On approval the day is marked 'Approved Leave' (or 'Half Day') and the
     leave balance -- and comp-off minutes for a Comp-off leave -- deducted.
-    Returns (employee_id, leave_date) or None if the request isn't Pending.
-    The caller commits."""
-    cursor.execute(
-        "UPDATE leave_requests SET status=%s WHERE id=%s AND status='Pending' "
-        "RETURNING employee_id, leave_date, COALESCE(is_half_day, 0), leave_type_id",
-        (action, lid),
-    )
-    row = cursor.fetchone()
-    if not row:
-        return None
-    emp_id, leave_date, is_half, leave_type_id = row
-    if action != "Approved":
-        return emp_id, leave_date
-    att_type = 'Half Day' if is_half else 'Approved Leave'
-    cursor.execute("""
-        INSERT INTO attendance (employee_id, date, attendance_type)
-        VALUES (%s, %s, %s)
-        ON CONFLICT (employee_id, date) DO UPDATE SET attendance_type=%s
-    """, (emp_id, leave_date, att_type, att_type))
-    deduction = 0.5 if is_half else 1
-    if leave_type_id:
+
+    No overdraft (backend evaluation 2026-12-17): a paid leave type needs
+    used + this request <= the year's total, and a Comp-off leave needs the
+    earned minutes still available. Each check is a conditional UPDATE in
+    one transaction with the status change, so two approvals at once can't
+    both pass on the same last day. Unpaid types and requests without a
+    type have no balance to protect. Raises LeaveBalanceShort (nothing
+    changed) when the balance is short; returns (employee_id, leave_date),
+    or None if the request isn't Pending."""
+    with transaction(db):
+        cursor.execute(
+            "UPDATE leave_requests SET status=%s WHERE id=%s AND status='Pending' "
+            "RETURNING employee_id, leave_date, COALESCE(is_half_day, 0), leave_type_id",
+            (action, lid),
+        )
+        row = cursor.fetchone()
+        if not row:
+            return None
+        emp_id, leave_date, is_half, leave_type_id = row
+        if action != "Approved":
+            return emp_id, leave_date
+        att_type = 'Half Day' if is_half else 'Approved Leave'
+        cursor.execute("""
+            INSERT INTO attendance (employee_id, date, attendance_type)
+            VALUES (%s, %s, %s)
+            ON CONFLICT (employee_id, date) DO UPDATE SET attendance_type=%s
+        """, (emp_id, leave_date, att_type, att_type))
+        deduction = 0.5 if is_half else 1
+        if not leave_type_id:
+            return emp_id, leave_date
         year = leave_date.year if hasattr(leave_date, 'year') else company_today().year
+        cursor.execute("SELECT name, COALESCE(is_paid, 1), COALESCE(annual_quota, 0) FROM leave_types "
+                       "WHERE id=%s", (leave_type_id,))
+        lt_name, lt_paid, lt_quota = cursor.fetchone() or ("", 1, 0)
+        is_compoff = lt_name == 'Comp-off'
+        # Comp-off days are counted in minutes (below); unpaid leave has no
+        # balance. Every other type must fit in what's left this year.
+        guarded = bool(lt_paid) and not is_compoff
         cursor.execute("""
             INSERT INTO leave_balances (employee_id, leave_type_id, year, total_days, used_days)
-            VALUES (%s, %s, %s,
-                (SELECT annual_quota FROM leave_types WHERE id=%s),
-                %s)
-            ON CONFLICT (employee_id, leave_type_id, year) DO UPDATE SET
-                used_days = leave_balances.used_days + %s
-        """, (emp_id, leave_type_id, year, leave_type_id, deduction, deduction))
-        cursor.execute("SELECT name FROM leave_types WHERE id=%s", (leave_type_id,))
-        lt_name_row = cursor.fetchone()
-        if lt_name_row and lt_name_row[0] == 'Comp-off':
-            cfg_cur = db.cursor(buffered=True)
-            cfg_cur.execute("SELECT COALESCE(compoff_minutes_per_day,480) FROM company_settings LIMIT 1")
-            mpd_row = cfg_cur.fetchone()
-            cfg_cur.close()
+            VALUES (%s, %s, %s, %s, 0)
+            ON CONFLICT (employee_id, leave_type_id, year) DO NOTHING
+        """, (emp_id, leave_type_id, year, lt_quota))
+        cursor.execute(
+            "UPDATE leave_balances SET used_days = used_days + %s "
+            "WHERE employee_id=%s AND leave_type_id=%s AND year=%s"
+            + (" AND used_days + %s <= COALESCE(total_days, 0)" if guarded else "")
+            + " RETURNING used_days",
+            (deduction, emp_id, leave_type_id, year) + ((deduction,) if guarded else ()),
+        )
+        if cursor.fetchone() is None:
+            raise LeaveBalanceShort(
+                f"Insufficient balance: {emp_id} has less than {deduction:g} day(s) of {lt_name or 'this leave'} "
+                f"left for {year}.")
+        if is_compoff:
+            cursor.execute("SELECT COALESCE(compoff_minutes_per_day,480) FROM company_settings LIMIT 1")
+            mpd_row = cursor.fetchone()
             mpd = int(mpd_row[0]) if mpd_row else 480
             deduct_minutes = int(deduction * mpd)
-            cursor.execute("""
-                INSERT INTO compoff_balance (employee_id, earned_minutes, used_minutes)
-                VALUES (%s, 0, %s)
-                ON CONFLICT (employee_id) DO UPDATE SET
-                    used_minutes = compoff_balance.used_minutes + %s
-            """, (emp_id, deduct_minutes, deduct_minutes))
+            cursor.execute(
+                "UPDATE compoff_balance SET used_minutes = used_minutes + %s "
+                "WHERE employee_id=%s AND COALESCE(earned_minutes,0) - COALESCE(used_minutes,0) >= %s "
+                "RETURNING used_minutes",
+                (deduct_minutes, emp_id, deduct_minutes),
+            )
+            if cursor.fetchone() is None:
+                raise LeaveBalanceShort(
+                    f"Insufficient balance: {emp_id} has less than {deduction:g} comp-off day(s) earned and unused.")
     return emp_id, leave_date
 
 
@@ -638,7 +666,13 @@ def leave_action(lid):
         db.close()
         return "Forbidden", 403
 
-    decided = _decide_leave(cursor, db, lid, action) if leave_row else None
+    try:
+        decided = _decide_leave(cursor, db, lid, action) if leave_row else None
+    except LeaveBalanceShort as short:
+        cursor.close()
+        db.close()
+        flash(str(short).split(": ", 1)[-1], "error")
+        return redirect(tpath("/leave_holidays?tab=leaves"))
     if not decided:
         cursor.close()
         db.close()
@@ -984,6 +1018,7 @@ def bulk_leave_action():
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
     done = 0
+    short = 0
     cfg_row = get_email_config()
 
     for lid in ids:
@@ -1003,7 +1038,11 @@ def bulk_leave_action():
             continue
         # Same decision path as a single approval: deducts the balance and
         # handles half days, which the bulk path used to skip (QA BUG-36).
-        if not _decide_leave(cursor, db, lid, action):
+        try:
+            if not _decide_leave(cursor, db, lid, action):
+                continue
+        except LeaveBalanceShort:
+            short += 1
             continue
         done += 1
         if emp_email and cfg_row and email_alerts_enabled:
@@ -1013,7 +1052,9 @@ def bulk_leave_action():
     invalidate_pending_counts_cache()   # refresh the sidebar badges now (QA UX-01)
     cursor.close()
     db.close()
-    flash(f"Bulk action: {action} applied to {done} leave request(s).", "success")
+    flash(f"Bulk action: {action} applied to {done} leave request(s)."
+          + (f" {short} not approved: not enough leave balance left." if short else ""),
+          "success" if not short else "warning")
     return redirect(tpath("/leave_holidays?tab=leaves"))
 
 
@@ -1190,7 +1231,12 @@ def api_leave_action(lid):
         return jsonify({"ok": False, "msg": "Leave request not found."}), 404
     # Same decision path as the web approval (QA BUG-32): only from Pending,
     # and approving deducts the balance and marks the day.
-    decided = _decide_leave(cursor, db, lid, action) if row else None
+    try:
+        decided = _decide_leave(cursor, db, lid, action) if row else None
+    except LeaveBalanceShort as short:
+        cursor.close()
+        db.close()
+        return jsonify({"ok": False, "msg": str(short)}), 409
     db.commit()
     invalidate_pending_counts_cache()   # refresh the sidebar badges now (QA UX-01)
     cursor.close()
@@ -1229,13 +1275,17 @@ def api_bulk_leave_action():
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
     decided = []
+    short = 0
     for lid in dict.fromkeys(int(i) for i in ids):
         cursor.execute("SELECT employee_id, leave_date FROM leave_requests WHERE id=%s AND status='Pending'", (lid,))
         row = cursor.fetchone()
         if not row or _api_manager_scope_denied(row[0]) or _api_approving_own_record(row[0]):
             continue
-        if _decide_leave(cursor, db, lid, action):
-            decided.append(row)
+        try:
+            if _decide_leave(cursor, db, lid, action):
+                decided.append(row)
+        except LeaveBalanceShort:
+            short += 1
     db.commit()
     invalidate_pending_counts_cache()
     cursor.close()
@@ -1245,7 +1295,8 @@ def api_bulk_leave_action():
         _create_notification('employee', f"{icon} Leave Request {action}",
                              f"Your leave request for {leave_date} has been {action.lower()}.", emp_id)
     _api_email_leave_decisions(decided, action)
-    return jsonify({"ok": True, "status": action, "done": len(decided), "skipped": len(ids) - len(decided)})
+    return jsonify({"ok": True, "status": action, "done": len(decided), "skipped": len(ids) - len(decided),
+                    "short_balance": short})
 
 
 @leave_bp.route("/api/leave_balances", methods=["GET"])

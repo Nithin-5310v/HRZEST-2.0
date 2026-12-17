@@ -135,9 +135,19 @@ backup() {
 # Called from if-conditions, where set -e is off: every step returns on failure.
 deploy_to() {  # $1 = commit to run, $2 = commit running now
   git -c advice.detachedHead=false checkout --quiet --detach "$1" || return 1
-  if ! git diff --quiet "$2" "$1" -- requirements.txt; then
-    log "requirements.txt changed -- installing"
-    .venv/bin/pip install --quiet --disable-pip-version-check -r requirements.txt || return 1
+  if ! git diff --quiet "$2" "$1" -- requirements.txt requirements.lock; then
+    # The hash-pinned set (requirements.lock, scripts/relock.sh): exact
+    # versions, and pip refuses any file whose hash doesn't match, so a
+    # tampered or hijacked release can't reach production. A failed install
+    # fails the deploy (the previous commit stays). HRZEST_DEPS_FROM_LOCK=0
+    # in /etc/hrzest/autodeploy.env falls back to requirements.txt.
+    if [ -f requirements.lock ] && [ "${HRZEST_DEPS_FROM_LOCK:-1}" = "1" ]; then
+      log "dependencies changed -- installing requirements.lock (hash-checked)"
+      .venv/bin/pip install --quiet --disable-pip-version-check --require-hashes -r requirements.lock || return 1
+    else
+      log "requirements.txt changed -- installing"
+      .venv/bin/pip install --quiet --disable-pip-version-check -r requirements.txt || return 1
+    fi
   fi
   sudo -n systemctl restart "$SERVICE" || return 1
 }

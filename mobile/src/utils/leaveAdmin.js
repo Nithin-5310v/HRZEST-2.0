@@ -46,12 +46,15 @@ export function sortLeaveRows(rows, sort) {
   return list.sort((a, b) => Number(b.id) - Number(a.id));
 }
 
-// "3 approved. 1 skipped (outside your team, your own, or already decided)."
+// "3 approved. 1 not approved: not enough leave balance. 1 skipped (...)."
+// The server counts short balances (short_balance) inside `skipped`.
 export function bulkResultText(action, data) {
   const done = Number(data?.done) || 0;
-  const skipped = Number(data?.skipped) || 0;
+  const short = Number(data?.short_balance) || 0;
+  const skipped = Math.max(0, (Number(data?.skipped) || 0) - short);
   const verb = action === 'approve' ? 'approved' : 'rejected';
   let text = `${done} ${verb}.`;
+  if (short) text += ` ${short} not approved: not enough leave balance.`;
   if (skipped) text += ` ${skipped} skipped (outside your team, your own, or already decided).`;
   return text;
 }
