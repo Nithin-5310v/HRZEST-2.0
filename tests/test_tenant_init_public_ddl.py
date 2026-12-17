@@ -30,6 +30,12 @@ class _FakeCursor:
         self._last = query
         self.sql.append(query)
 
+    def executemany(self, query, *args, **kwargs):
+        # Seed rows (leave_types, break_config, ...) go through executemany;
+        # record it the same way so the assertions see every statement.
+        self._last = query
+        self.sql.append(query)
+
     def fetchone(self):
         if "current_schema" in self._last:
             return (self._schema,)
