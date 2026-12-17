@@ -1293,6 +1293,31 @@ def api_require_access(module, action="view"):
     return decorator
 
 
+def api_refuse_roles(*roles):
+    """Deny an admin API route to specific admin-side roles, even when the role
+    would otherwise hold the module access the route requires. For a function
+    that is not in a role's remit and a route that is not scoped for it: the
+    documents API is an HR/admin function and is not manager-scoped, so a
+    manager -- who does carry 'employees' access -- must not reach it (it would
+    otherwise list every employee's documents). Layer this with
+    api_require_access; sits UNDER @api_required (which sets g.api_user)."""
+    refused = set(roles)
+
+    def decorator(f):
+        @wraps(f)
+        def wrapper(*args, **kwargs):
+            from utils.helpers import admin_actor
+            username, role = admin_actor()
+            if role in refused:
+                log_security_event("access.denied", "API token's role is not allowed on this route",
+                                   level="ERROR", actual_role=role, identifier=username)
+                return jsonify({"ok": False, "msg": "Insufficient permissions."}), 403
+            return f(*args, **kwargs)
+        wrapper._hrz_auth_guard = "admin_api_refuse_roles"  # read by tests/test_route_auth_guards.py
+        return wrapper
+    return decorator
+
+
 def _owner_token_as_own_employee(cursor, token_hash):
     """The owner admin's Bearer token standing in for its own employee
     profile (utils/own_profile.py), which is how the app's "Me" tab checks
