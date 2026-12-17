@@ -296,17 +296,14 @@ def api_edit_employee(emp_id):
     """The website's Edit Employee for the app, through the same
     save_employee_edit(): only the fields sent change (older app versions
     send name, email, role and date_of_joining), with the same rules on
-    team, sign-in email and assigned HR."""
-    # Team scope is answered here (403) before delegating, so a cross-team edit
-    # stays 403 for the app rather than save_employee_edit's 404.
+    team, sign-in email (employee_email_change_refused, audited and told to
+    the old address) and assigned HR."""
     if hr_scope_denied(emp_id):
         return jsonify({"ok": False, "msg": "Access denied: that employee isn't in your team."}), 403
-    # One implementation for web and app: save_employee_edit(partial=True)
-    # applies only the fields the app sent and enforces every rule (validation,
-    # the owner-only sign-in-email guard, HR reassignment, audit). It takes any
-    # .get()-able mapping, so the parsed JSON goes straight in.
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not data:
+        return jsonify({"ok": False, "msg": "Validation error: send the fields to change."}), 400
     from .manage import save_employee_edit
-    data = request.get_json(silent=True) or {}
     status, msg = save_employee_edit(emp_id, data, partial=True)
     return jsonify({"ok": status == 200, "msg": msg}), status
 

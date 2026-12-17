@@ -503,7 +503,7 @@ def save_employee_edit(emp_id, form, partial=False):
     cursor = db.cursor(buffered=True)
     try:
         # Read before the UPDATE so the audit log can record what changed.
-        _audit_cols = ("role", "assigned_hr_username", "access_role", "email", "email_bidx") \
+        _audit_cols = ("role", "assigned_hr_username", "email", "email_bidx") \
             + _EDIT_AUDIT_PLAIN + tuple(c for c in _EDIT_AUDIT_HIDDEN if c != "email")
         cursor.execute(f"SELECT {', '.join(_audit_cols)} FROM employees WHERE employee_id=%s",  # nosec B608 -- fixed column names
                        (emp_id,))
@@ -512,7 +512,6 @@ def save_employee_edit(emp_id, form, partial=False):
             return 404, "Not found: no such employee."
         _before = dict(zip(_audit_cols, _prev_row))
         _old_email_enc, _old_email_bidx = _before.pop("email"), _before.pop("email_bidx")
-        access_role = _before.pop("access_role")
         for _col in _EDIT_AUDIT_HIDDEN:
             if _col != "email":
                 _before[_col] = decrypt_pii(_before.get(_col))
@@ -525,14 +524,15 @@ def save_employee_edit(emp_id, form, partial=False):
             if col == "email":
                 enc, bidx = encrypt_contact("email", val)
                 # The email is where password-reset links and login codes go,
-                # so changing it changes who can sign in as this person
-                # (security review 2026-11-20).
+                # so changing it hands over the account: employee_email_change_refused()
+                # decides, for the website and the app alike (security reviews
+                # 2026-11-20 and 2026-12-16).
                 email_changed = (_old_email_bidx or None) != (bidx or None)
-                if email_changed and actor_role != "admin" and (access_role or emp_id == actor):
-                    log_security_event("access.denied", "Non-owner tried to change a role-holder's email",
-                                       level="WARNING", identifier=actor, target=emp_id)
-                    return 403, ("Access denied: only the Administrator can change the email of someone "
-                                 "with an access role.")
+                refused = employee_email_change_refused(emp_id) if email_changed else None
+                if refused:
+                    log_security_event("access.denied", "Non-owner tried to change a protected sign-in email",
+                                       level="WARNING", identifier=actor, target=emp_id, reason=refused)
+                    return 403, "Access denied: only the Administrator can change this person's email."
                 sets += ["email=%s", "email_bidx=%s"]
                 params += [enc, bidx]
             elif col == "phone":
@@ -594,14 +594,9 @@ def edit_employee():
     if status == 404:
         flash("Employee not found.", "error")
         return redirect(tpath("/employees"))
-    # save_employee_edit() is the single source of truth for the edit: it
-    # validates, enforces the owner-only sign-in-email rule (returning 403 and
-    # logging the attempt), runs the UPDATE, notifies the old address and writes
-    # the audit entries. This route only turns its (status, msg) into a flash +
-    # redirect. (Access Role is deliberately never touched here -- it is set
-    # only from Settings -> Roles & Access via assign_employee_role().)
     if status != 200:
-        flash(msg.split(": ", 1)[-1], "error")
+        reason = msg.split(": ", 1)[-1]
+        flash(reason[:1].upper() + reason[1:], "error")
         return redirect(tpath(f"/employee_profile/{emp_id}"))
     flash(msg, "success")
     return redirect(tpath("/employees"))
