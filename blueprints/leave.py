@@ -77,14 +77,22 @@ def import_indian_holidays():
     holidays_list = get_indian_holidays(year)
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
-    for date_obj, name in holidays_list:
+    if holidays_list:
         try:
-            cursor.execute(
+            cursor.executemany(
                 "INSERT INTO holidays (date, name) VALUES (%s, %s) ON CONFLICT (date) DO NOTHING",
-                (date_obj, name)
+                holidays_list,
             )
         except Exception as exc:
-            app_log.warning("Import Indian holiday '%s' (%s) failed: %s", name, date_obj, exc, exc_info=True)
+            app_log.warning("Batch import Indian holidays failed, falling back per-row: %s", exc, exc_info=True)
+            for date_obj, name in holidays_list:
+                try:
+                    cursor.execute(
+                        "INSERT INTO holidays (date, name) VALUES (%s, %s) ON CONFLICT (date) DO NOTHING",
+                        (date_obj, name)
+                    )
+                except Exception as row_exc:
+                    app_log.warning("Import Indian holiday '%s' (%s) failed: %s", name, date_obj, row_exc, exc_info=True)
     db.commit()
     cursor.close()
     db.close()
