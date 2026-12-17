@@ -656,24 +656,31 @@ class TestChangePassword:
         cur.close()
 
 
+def _forced_change_session(client, employee_id):
+    """A sign-in that must set a new password (blueprints/auth.py sets _fpc)."""
+    _employee_session(client, employee_id)
+    with client.session_transaction() as sess:
+        sess["_fpc"] = True
+
+
 class TestForceChangePin:
     def test_get_renders_form(self, client, seed_employee):
-        _employee_session(client, seed_employee["employee_id"])
+        _forced_change_session(client, seed_employee["employee_id"])
         assert client.get("/force_change_pin").status_code == 200
 
     def test_short_password_rejected(self, client, seed_employee):
-        _employee_session(client, seed_employee["employee_id"])
+        _forced_change_session(client, seed_employee["employee_id"])
         resp = client.post("/force_change_pin", data={"new_password": "short", "confirm_password": "short"})
         assert b"at least 12 characters" in resp.data
 
     def test_mismatched_rejected(self, client, seed_employee):
-        _employee_session(client, seed_employee["employee_id"])
+        _forced_change_session(client, seed_employee["employee_id"])
         resp = client.post("/force_change_pin", data={
             "new_password": "LongEnough12", "confirm_password": "Different1"})
         assert b"do not match" in resp.data
 
     def test_common_password_rejected(self, client, seed_employee):
-        _employee_session(client, seed_employee["employee_id"])
+        _forced_change_session(client, seed_employee["employee_id"])
         resp = client.post("/force_change_pin", data={
             "new_password": "password", "confirm_password": "password"})
         # Common passwords are refused by length (12+) and the breached-password
