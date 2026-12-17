@@ -59,8 +59,10 @@ class TestWebSalary:
         _admin_session(client, seed_admin["username"])
         client.post("/update_salary", data={"emp_id": no_salary["employee_id"], "salary": "812.50",
                                             "hike_date": "2026-04-01"})
-        from utils.helpers import amount
-        assert float(amount(_salary_row(db_engine, no_salary["employee_id"])[0])) == 812.5
+        # db_engine is a plain psycopg2 connection: pay columns come back
+        # encrypted (the app's own connections decrypt them on read).
+        from utils.helpers import decrypt_pii
+        assert float(decrypt_pii(_salary_row(db_engine, no_salary["employee_id"])[0])) == 812.5
 
 
 class TestAppSalary:
