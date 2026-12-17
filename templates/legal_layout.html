@@ -59,7 +59,10 @@
       <a href="/security-policy">Security</a>
     </nav>
     {% block footer_extra %}{% endblock %}
-    &copy; {{ legal_year }} HRzest by <strong>MAGZEST</strong> &middot; <a href="mailto:{{ contact_mailto() }}">{{ seller.email }}</a>
+    <div style="display:inline-flex;align-items:center;gap:7px;vertical-align:middle;">
+      <img src="{{ static_url('brand/magzest-logo.png') }}" alt="MAGZEST" width="18" height="18" style="border-radius:4px;object-fit:cover;">
+      <span>&copy; {{ legal_year }} HRzest &middot; Built by <strong style="letter-spacing:0.05em;">MAGZEST</strong> &middot; <a href="mailto:{{ contact_mailto() }}">{{ seller.email }}</a></span>
+    </div>
   </footer>
 </main>
 </body>
