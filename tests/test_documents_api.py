@@ -86,6 +86,18 @@ class TestAdminDocumentsApiGuards:
 
     @pytest.mark.parametrize("method,url", [
         ("get", "/api/documents"), ("post", "/api/documents/upload"), ("delete", "/api/documents/1"),
+        ("get", "/api/documents/1/file"), ("get", "/api/documents/expiring"),
+        ("post", "/api/documents/verification"), ("post", "/api/documents/1/verify"),
+    ])
+    def test_a_manager_token_is_refused(self, client, db_engine, seed_manager_admin, method, url):
+        """Employee documents are an HR/admin function and these routes are not
+        manager-scoped, so a manager is refused even with Employees access
+        (api_refuse_roles, #574) -- on every documents route."""
+        headers = _bearer(db_engine, seed_manager_admin["username"], "admin")
+        assert getattr(client, method)(url, headers=headers).status_code == 403
+
+    @pytest.mark.parametrize("method,url", [
+        ("get", "/api/documents"), ("post", "/api/documents/upload"), ("delete", "/api/documents/1"),
     ])
     def test_a_role_without_employees_access_is_refused(self, client, db_engine, seed_manager_admin,
                                                         method, url):

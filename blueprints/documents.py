@@ -603,6 +603,7 @@ def verify_employee_document(emp_id, did):
 @documents_bp.route("/api/documents/<int:did>/file", methods=["GET"])
 @api_required
 @api_require_access("employees")   # as the website's /download_document for admins
+@api_refuse_roles(MANAGER_ROLE)    # like the rest of the documents API (#574)
 def api_document_file(did):
     """One employee document as base64 JSON for the app's share sheet: the
     caller's team only; every download is recorded (audit_read), like the
@@ -631,6 +632,7 @@ def api_document_file(did):
 @documents_bp.route("/api/documents/expiring", methods=["GET"])
 @api_required
 @api_require_access("employees")   # as the website's /documents/expiring
+@api_refuse_roles(MANAGER_ROLE)    # like the rest of the documents API (#574)
 def api_documents_expiring():
     """The website's expiring-documents report: already expired, and
     expiring within ?days= (1-366, default 30), the caller's team only."""
@@ -653,6 +655,7 @@ def api_documents_expiring():
 @documents_bp.route("/api/documents/verification", methods=["POST"])
 @api_required
 @api_require_access("employees", "edit")   # as the website's /upload_verification_document
+@api_refuse_roles(MANAGER_ROLE)            # like the rest of the documents API (#574)
 def api_upload_verification_document():
     status, msg = _store_verification_document((request.form.get("employee_id") or "").strip(),
                                                (request.form.get("doc_kind") or "").strip(),
@@ -663,6 +666,7 @@ def api_upload_verification_document():
 @documents_bp.route("/api/documents/<int:did>/verify", methods=["POST"])
 @api_required
 @api_require_access("employees", "edit")   # as the website's verify_employee_document
+@api_refuse_roles(MANAGER_ROLE)            # like the rest of the documents API (#574)
 def api_verify_document(did):
     data = request.get_json(silent=True) or {}
     db = get_db_connection()
