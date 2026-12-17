@@ -504,7 +504,7 @@ def save_employee_edit(emp_id, form, partial=False):
     cursor = db.cursor(buffered=True)
     try:
         # Read before the UPDATE so the audit log can record what changed.
-        _audit_cols = ("role", "assigned_hr_username", "access_role", "email", "email_bidx") \
+        _audit_cols = ("role", "assigned_hr_username", "email", "email_bidx") \
             + _EDIT_AUDIT_PLAIN + tuple(c for c in _EDIT_AUDIT_HIDDEN if c != "email")
         cursor.execute(f"SELECT {', '.join(_audit_cols)} FROM employees WHERE employee_id=%s",  # nosec B608 -- fixed column names
                        (emp_id,))
@@ -513,7 +513,6 @@ def save_employee_edit(emp_id, form, partial=False):
             return 404, "Not found: no such employee."
         _before = dict(zip(_audit_cols, _prev_row))
         _old_email_enc, _old_email_bidx = _before.pop("email"), _before.pop("email_bidx")
-        access_role = _before.pop("access_role")
         for _col in _EDIT_AUDIT_HIDDEN:
             if _col != "email":
                 _before[_col] = decrypt_pii(_before.get(_col))
@@ -526,14 +525,15 @@ def save_employee_edit(emp_id, form, partial=False):
             if col == "email":
                 enc, bidx = encrypt_contact("email", val)
                 # The email is where password-reset links and login codes go,
-                # so changing it changes who can sign in as this person
-                # (security review 2026-11-20).
+                # so changing it hands over the account: employee_email_change_refused()
+                # decides, for the website and the app alike (security reviews
+                # 2026-11-20 and 2026-12-16).
                 email_changed = (_old_email_bidx or None) != (bidx or None)
-                if email_changed and actor_role != "admin" and (access_role or emp_id == actor):
-                    log_security_event("access.denied", "Non-owner tried to change a role-holder's email",
-                                       level="WARNING", identifier=actor, target=emp_id)
-                    return 403, ("Access denied: only the Administrator can change the email of someone "
-                                 "with an access role.")
+                refused = employee_email_change_refused(emp_id) if email_changed else None
+                if refused:
+                    log_security_event("access.denied", "Non-owner tried to change a protected sign-in email",
+                                       level="WARNING", identifier=actor, target=emp_id, reason=refused)
+                    return 403, "Access denied: only the Administrator can change this person's email."
                 sets += ["email=%s", "email_bidx=%s"]
                 params += [enc, bidx]
             elif col == "phone":
@@ -595,100 +595,9 @@ def edit_employee():
     if status == 404:
         flash("Employee not found.", "error")
         return redirect(tpath("/employees"))
-    name = request.form.get("name", "").strip()
-    email = request.form.get("email", "").strip() or None
-    role = request.form.get("role", "").strip() or None
-    # Access Role is set ONLY from Settings -> Roles & Access now
-    # (assign_employee_role(), which also keeps the admin_users shadow
-    # account that login routing actually reads in sync -- see
-    # utils/helpers/rbac.py). This route never touches it -- not even for
-    # the owner Administrator -- so editing someone's name/phone/department
-    # here can never silently clear or change their access role, and the two
-    # screens can't drift apart on who the real assignment mechanism is.
-    with _db() as (_arc, _ard):
-        _arc.execute("SELECT access_role FROM employees WHERE employee_id=%s", (emp_id,))
-        _arr = _arc.fetchone()
-    access_role = _arr[0] if _arr else None
-    date_of_joining = request.form.get("date_of_joining", "").strip() or None
-    department = request.form.get("department", "").strip() or None
-    manager_name = request.form.get("manager_name", "").strip() or None
-    manager_id = request.form.get("manager_id", "").strip() or None
-    # phone deliberately plaintext -- see the matching comment in add_employee().
-    phone = request.form.get("phone", "").strip() or None
-    gender = encrypt_pii(request.form.get("gender", "").strip() or None)
-    dob = encrypt_pii(request.form.get("dob", "").strip() or None)
-    blood_group = encrypt_pii(request.form.get("blood_group", "").strip() or None)
-    shift_id_raw = request.form.get("shift_id", "").strip()
-    shift_id = int(shift_id_raw) if shift_id_raw else None
-    address = encrypt_pii(request.form.get("address", "").strip() or None)
-    city = encrypt_pii(request.form.get("city", "").strip() or None)
-    state = encrypt_pii(request.form.get("state", "").strip() or None)
-    pincode = encrypt_pii(request.form.get("pincode", "").strip() or None)
-    ec_name = encrypt_pii(request.form.get("ec_name", "").strip() or None)
-    ec_phone = encrypt_pii(request.form.get("ec_phone", "").strip() or None)
-    ec_rel = encrypt_pii(request.form.get("ec_rel", "").strip() or None)
-    work_mode = request.form.get("work_mode", "office").strip() or "office"
-    work_lat_raw = request.form.get("work_lat", "").strip()
-    work_lon_raw = request.form.get("work_lon", "").strip()
-    work_lat = float(work_lat_raw) if work_lat_raw else None
-    work_lon = float(work_lon_raw) if work_lon_raw else None
-
-    db = get_db_connection()
-    cursor = db.cursor(buffered=True)
-    # Read before the UPDATE so the audit log can record what changed.
-    # `role` is the job title -- HR display data, not admin_users.role (the
-    # real privilege field, which has no write path outside account creation).
-    _audit_cols = ("role", "assigned_hr_username") + _EDIT_AUDIT_PLAIN + _EDIT_AUDIT_HIDDEN
-    cursor.execute(f"SELECT {', '.join(_audit_cols)} FROM employees WHERE employee_id=%s", (emp_id,))  # nosec B608 -- fixed column names
-    _prev_row = cursor.fetchone()
-    _before = dict(zip(_audit_cols, _prev_row)) if _prev_row else {}
-    for _col in _EDIT_AUDIT_HIDDEN:
-        _before[_col] = decrypt_pii(_before.get(_col))
-    _prev_hr = _before.get("assigned_hr_username")
-
-    # Reassigning which HR manages this employee is an admin-only action --
-    # an HR-scoped editor (already confirmed above to own this employee)
-    # never touches assigned_hr_username here, so they can't hand their
-    # own employee off to a different HR account. An admin editor may
-    # reassign to any real, active HR account, or clear it back to
-    # unassigned; anything else in the form is silently ignored (not
-    # trusted as free text) rather than erroring the whole save.
-    _reassign_sql = ""
-    _reassign_params = ()
-    _new_hr = _prev_hr
-    if session.get("admin_role") != HR_ROLE:
-        _new_hr_raw = request.form.get("assigned_hr_username", "").strip()
-        if _new_hr_raw:
-            from blueprints.hr_team import is_assignable_hr
-            if is_assignable_hr(cursor, _new_hr_raw):
-                _reassign_sql = ", assigned_hr_username=%s"
-                _reassign_params = (_new_hr_raw,)
-                _new_hr = _new_hr_raw
-        else:
-            _reassign_sql = ", assigned_hr_username=NULL"
-            _new_hr = None
-
-    _enc_email, _email_bidx = encrypt_contact("email", email)
-    _enc_phone, _phone_bidx = encrypt_contact("phone", phone)
-    # The email is where password-reset links and login codes go, so changing
-    # it is changing who can sign in as this person (security review
-    # 2026-11-20). Only the owner Administrator may change the email of
-    # someone holding an access role, or their own; every change is audited
-    # and the old address is told.
-    cursor.execute("SELECT email, email_bidx FROM employees WHERE employee_id=%s", (emp_id,))
-    _old_email_row = cursor.fetchone()
-    _email_changed = bool(_old_email_row) and (_old_email_row[1] or None) != (_email_bidx or None)
-    _email_refused = employee_email_change_refused(emp_id) if _email_changed else None
-    if _email_refused:
-        cursor.close()
-        db.close()
-        log_security_event("access.denied", "Non-owner tried to change a protected sign-in email",
-                           level="WARNING", identifier=session.get("admin_username"), target=emp_id,
-                           reason=_email_refused)
-        flash("Only the Administrator can change the email of someone with an access role.", "error")
-        return redirect(tpath(f"/employee_profile/{emp_id}"))
     if status != 200:
-        flash(msg.split(": ", 1)[-1], "error")
+        reason = msg.split(": ", 1)[-1]
+        flash(reason[:1].upper() + reason[1:], "error")
         return redirect(tpath(f"/employee_profile/{emp_id}"))
     flash(msg, "success")
     return redirect(tpath("/employees"))
