@@ -19,6 +19,7 @@ from utils.helpers import (
     can_access,
     decrypt_pii,
     encrypt_contact,
+    employee_email_change_refused,
     hr_scope_column,
     hr_scope_denied,
     int_param,
@@ -299,12 +300,51 @@ def api_edit_employee(emp_id):
     team, sign-in email and assigned HR."""
     if hr_scope_denied(emp_id):
         return jsonify({"ok": False, "msg": "Access denied: that employee isn't in your team."}), 403
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict) or not data:
-        return jsonify({"ok": False, "msg": "Validation error: send the fields to change."}), 400
-    from .manage import save_employee_edit
-    status, msg = save_employee_edit(emp_id, data, partial=True)
-    return jsonify({"ok": status == 200, "msg": msg}), status
+    data = request.get_json() or {}
+    name = data.get("name", "").strip()
+    email = data.get("email", "").strip() or None
+    role = data.get("role", "").strip() or None
+    date_of_joining = data.get("date_of_joining", "").strip() or None
+    if not name:
+        return jsonify({"ok": False, "msg": "name required"}), 400
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    cursor.execute("SELECT name, email, role, date_of_joining FROM employees WHERE employee_id=%s", (emp_id,))
+    _prev_row = cursor.fetchone()
+    _before = dict(zip(("name", "email", "role", "date_of_joining"), _prev_row)) if _prev_row else {}
+    _before["email"] = decrypt_pii(_before.get("email"))
+    _enc_email, _email_bidx = encrypt_contact("email", email)
+    # As the website's edit_employee: the email decides who receives reset
+    # links and login codes, so a protected one stays put and every change
+    # is audited and told to the old address (security review 2026-12-16).
+    cursor.execute("SELECT email, email_bidx FROM employees WHERE employee_id=%s", (emp_id,))
+    _old_email_row = cursor.fetchone()
+    _email_changed = bool(_old_email_row) and (_old_email_row[1] or None) != (_email_bidx or None)
+    _email_refused = employee_email_change_refused(emp_id) if _email_changed else None
+    if _email_refused:
+        cursor.close()
+        db.close()
+        log_security_event("access.denied", "Non-owner tried to change a protected sign-in email",
+                           level="WARNING", identifier=g.get("api_user"), target=emp_id,
+                           reason=_email_refused)
+        return jsonify({"ok": False, "msg": "Only the Administrator can change this person's email."}), 403
+    cursor.execute(
+        "UPDATE employees SET name=%s, email=%s, email_bidx=%s, role=%s, date_of_joining=%s WHERE employee_id=%s",
+        (name, _enc_email, _email_bidx, role, date_of_joining, emp_id)
+    )
+    db.commit()
+    if _email_changed:
+        _audit("change_employee_email", "employees", emp_id, "sign-in email changed")
+    cursor.close()
+    db.close()
+    if _email_changed:
+        from .manage import _notify_old_email
+        _notify_old_email(_old_email_row[0], name)
+    if _prev_row:
+        audit_changes("update_employee", "employees", emp_id, _before,
+                      {"name": name, "email": email, "date_of_joining": date_of_joining}, hidden=("email",))
+        audit_changes("update_employee_role", "employees", emp_id, _before, {"role": role})
+    return jsonify({"ok": True, "msg": "Employee updated."})
 
 
 @employees_bp.route("/api/employees/<emp_id>/photo", methods=["POST"])
@@ -354,6 +394,8 @@ def api_update_employee_photo(emp_id):
 def api_delete_employee(emp_id):
     if hr_scope_denied(emp_id):
         return jsonify({"ok": False, "msg": "Access denied: that employee isn't in your team."}), 403
+    if own_record_denied(emp_id):   # as the website: nobody below the owner deletes their own record
+        return jsonify({"ok": False, "msg": "You can't delete your own employee record."}), 403
     """Bearer-token twin of delete_employee() above -- same
     transaction-wrapped multi-table delete (all-or-nothing, and files are
     only removed AFTER the DB transaction actually commits, not before)
