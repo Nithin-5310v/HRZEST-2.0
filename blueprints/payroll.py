@@ -131,19 +131,11 @@ def _check_salary_change(emp_id, salary, hike_date=None):
 @require_access("payroll", "edit")
 @limiter.limit("20 per minute")
 def update_salary():
-    from decimal import Decimal, InvalidOperation
     emp_id = request.form.get("emp_id", "").strip()
     salary = request.form.get("salary", "").strip()
-    hike_date = request.form.get("hike_date") or None
+    hike_date = (request.form.get("hike_date") or "").strip() or None
     if not emp_id:
         flash("Employee ID is required.", "error")
-        return redirect(tpath("/settings?tab=salary"))
-    try:
-        salary_dec = Decimal(salary)
-        if not salary_dec.is_finite() or salary_dec < 0:
-            raise ValueError("negative or non-finite")
-    except (InvalidOperation, ValueError):
-        flash("Salary must be a valid non-negative number.", "error")
         return redirect(tpath("/settings?tab=salary"))
     # Team scope, and no self-raise for anyone below the owner (security
     # review 2026-11-20).
@@ -151,18 +143,14 @@ def update_salary():
             hr_scope_denied(emp_id) or emp_id == session.get("admin_username")):
         flash("You can't change this salary.", "error")
         return redirect(tpath("/settings?tab=salary"))
+    # One check for the website and the app (_check_salary_change): the
+    # employee exists, the rate is a number above 0, the date is a date.
     salary, problem = _check_salary_change(emp_id, salary, hike_date)
     if problem:
         flash(problem.split(": ", 1)[-1], "error")
         return redirect(tpath("/settings?tab=salary"))
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
-    cursor.execute("SELECT 1 FROM employees WHERE employee_id=%s", (emp_id,))
-    if not cursor.fetchone():
-        cursor.close()
-        db.close()
-        flash("Employee not found.", "error")
-        return redirect(tpath("/settings?tab=salary"))
     cursor.execute("SELECT salary_per_day, last_revised FROM salary_config WHERE employee_id=%s", (emp_id,))
     prev = cursor.fetchone()
     before = {"salary_per_day": amount(prev[0]), "last_revised": prev[1]} if prev else {}

@@ -2444,11 +2444,19 @@ def compoff():
 @leave_bp.route("/compoff_settings", methods=["POST"])
 @role_required("admin")
 def compoff_settings():
-    min_ot = int_param(request.form.get("min_ot_minutes", 120))
-    mpd = int_param(request.form.get("minutes_per_day", 480))
-    if min_ot < 0 or mpd < 1:
-        flash("Minimum OT must be >= 0 and minutes per day must be >= 1.", "danger")
+    """The company's comp-off rules: minimum overtime that earns comp-off
+    (0-1440 minutes) and minutes per comp-off day (1-1440). Below that a
+    comp-off day could deduct nothing (0) or add minutes (negative); above
+    1440 the numbers no longer describe a day. Text answers a message, not
+    a 400 page."""
+    raw_min_ot = str(request.form.get("min_ot_minutes", 120)).strip()
+    raw_mpd = str(request.form.get("minutes_per_day", 480)).strip()
+    if not (raw_min_ot.isdigit() and raw_mpd.isdigit()) or not (
+            0 <= int(raw_min_ot) <= 1440 and 1 <= int(raw_mpd) <= 1440):
+        flash("Comp-off settings not saved: minimum overtime must be 0-1440 minutes and a comp-off day "
+              "1-1440 minutes.", "danger")
         return redirect(tpath("/overtime?tab=settings"))
+    min_ot, mpd = int(raw_min_ot), int(raw_mpd)
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
     cursor.execute("""
