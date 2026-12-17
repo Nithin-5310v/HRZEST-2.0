@@ -520,6 +520,19 @@ def _purge_stale_fixture_rows(db_engine, _init_test_db):
     # test_tickets_coverage run made test_notifications_flow count 3 admin
     # notifications instead of 1 in every later session on that database.
     cur.execute("DELETE FROM notifications")
+    # tests/test_siem_ingest.py seeds att_master.siem_events directly and its
+    # ERROR findings emit into public.security_events (an append-only chain);
+    # an interrupted run would leave both behind and shift every later SIEM
+    # count. Detection cooldowns (detection_state) expire on their own, but a
+    # claim written moments before a kill makes the next run's rules silent.
+    for stmt in ("DELETE FROM public.security_events WHERE event_type LIKE 'detection.siem%'",
+                 "DELETE FROM att_master.siem_events",
+                 "DELETE FROM att_master.siem_collectors",
+                 "DELETE FROM public.detection_state WHERE rule LIKE 'siem%'"):
+        try:
+            cur.execute(stmt)
+        except Exception as _e:
+            print(f"_purge_stale_fixture_rows: {_e}")
     cur.close()
 
 

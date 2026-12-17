@@ -68,7 +68,7 @@ def _rules():
                 f"{r[0]}->{r[1]}",
                 f"{r[0]} made {r[2]} failed authentication attempts "
                 f"against {r[1]} in 10 minutes (SIEM collectors)",
-                {"ip": r[0], "hostname": r[1], "failed_count": r[2]},
+                {"identifier": r[0].split("/")[0], "ip": r[0], "hostname": r[1], "failed_count": r[2]},
             ),
         ),
         Rule(
@@ -85,7 +85,7 @@ def _rules():
                 r[0],
                 f"{r[0]} failed authentication against {r[1]} different accounts "
                 f"({r[2]} attempts in 15 minutes) -- password spraying",
-                {"ip": r[0], "failed_count": r[2]},
+                {"identifier": r[0].split("/")[0], "ip": r[0], "failed_count": r[2]},
             ),
         ),
         Rule(
@@ -117,7 +117,7 @@ def _rules():
                 r[0],
                 f"{r[0]} failed Windows logons against {r[1]} different accounts "
                 f"({r[2]} attempts in 15 minutes)",
-                {"ip": r[0], "failed_count": r[2]},
+                {"identifier": r[0].split("/")[0], "ip": r[0], "failed_count": r[2]},
             ),
         ),
         Rule(
@@ -151,7 +151,7 @@ def _rules():
                 r[0],
                 f"{r[0]} sent {r[2]} flagged web requests in 15 minutes "
                 f"(rules: {', '.join(sorted(set(r[1] or []))) or 'various'})",
-                {"ip": r[0], "count": r[2]},
+                {"identifier": r[0].split("/")[0], "ip": r[0], "count": r[2]},
             ),
         ),
         Rule(

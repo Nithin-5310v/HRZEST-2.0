@@ -179,14 +179,19 @@ def test_console_siem_endpoints(db_engine, soc):
         }
     )
     c, _ = soc("viewer1", "viewer")
-    counts = c.get("/socperson/api/siem").get_json()
+    # Window 720 hours (30 days): the lines carry Dec-15 syslog timestamps, so a
+    # narrow window would silently exclude the parsed rows whenever "today" has
+    # moved past them -- the assertion is about parsing, not the clock.
+    counts = c.get("/socperson/api/siem", query_string={"hours": "720"}).get_json()
     assert counts["ok"] and counts["total"] == 3
     assert counts["by_kind"]["ssh"] == 1 and counts["by_kind"]["windows"] == 1
     assert counts["collectors"][0]["collector"] == COLLECTOR
-    events = c.get("/socperson/api/siem/events", query_string={"kind": "ssh"}).get_json()
+    events = c.get("/socperson/api/siem/events",
+                   query_string={"hours": "720", "kind": "ssh"}).get_json()
     assert events["ok"] and len(events["events"]) == 1
     assert events["events"][0]["rule"] == "ssh.failed_password"
-    hunt = c.get("/socperson/api/siem/events", query_string={"q": "4625"}).get_json()
+    hunt = c.get("/socperson/api/siem/events",
+                 query_string={"hours": "720", "q": "4625"}).get_json()
     assert hunt["ok"] and len(hunt["events"]) == 1 and hunt["events"][0]["kind"] == "windows"
 
 
@@ -198,9 +203,10 @@ def test_csv_export_is_analyst_only(db_engine, soc):
         {"collector": COLLECTOR, "hostname": "web01", "lines": [
             "Dec 15 09:12:01 web01 sshd[4321]: Failed password for root from 203.0.113.7 port 40222 ssh2"]})
     viewer, _ = soc("vic", "viewer")
-    assert viewer.get("/socperson/api/siem/events.csv").status_code == 403
+    assert viewer.get("/socperson/api/siem/events.csv",
+                      query_string={"hours": "720"}).status_code == 403
     ann, _ = soc("ann", "analyst")
-    resp = ann.get("/socperson/api/siem/events.csv")
+    resp = ann.get("/socperson/api/siem/events.csv", query_string={"hours": "720"})
     assert resp.status_code == 200
     rows = list(_csv.reader(_io.StringIO(resp.get_data(as_text=True))))
     assert rows[0][0] == "id" and len(rows) == 2
@@ -285,16 +291,25 @@ def test_siem_rules_open_cases_like_platform_rules(client, db_engine):
                     "'ssh.failed_password', %s)", ("203.0.113.7", f"a{i}", COLLECTOR))
     db_engine.commit()
     cur.close()
-    box: list = []
-    findings = _run_siem_rules(box)
-    assert "siem_bruteforce" in [f["rule"] for f in findings], findings
-    assert any(e["event_type"] == "detection.siem_bruteforce" for e in box)
-    # the emit went through the real logger; drain the queue, then the row is
-    # in public.security_events beside the platform's own detections
-    from utils.async_writer import _write_queue
-    _write_queue.join()
+    # Run through the REAL emit (log_security_event): the finding lands in
+    # public.security_events like every other detection, and the case logic
+    # (utils/soc_actions.cases_for_detections) reads findings from there.
+    from database import get_db_connection
+    from utils.siem_correlations import run_siem_rules
+    from utils.detections import RunReport
+    db = get_db_connection()
+    cur = db.cursor()
+    try:
+        report = RunReport()
+        findings = run_siem_rules(cur, None, report)
+        db.commit()
+        assert not report.errors, report.errors
+        assert "siem_bruteforce" in [f["rule"] for f in findings], findings
+    finally:
+        cur.close()
+        db.close()
     cur = db_engine.cursor()
     cur.execute("SELECT COUNT(*) FROM public.security_events WHERE event_type='detection.siem_bruteforce' "
-                "AND identifier LIKE '203.0.113.7%'")
+                "AND identifier = '203.0.113.7'")
     assert cur.fetchone()[0] >= 1
     cur.close()
