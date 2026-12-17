@@ -18,7 +18,6 @@ from utils.auth import (
     admin_required, any_user_required, api_required, api_require_access,
     employee_api_required, employee_required,
 )
-from utils.helpers import post_announcement
 from utils.push_utils import register_push_token
 from utils.data_cache import data_cache
 
@@ -86,44 +85,116 @@ def api_clear_notifications():
 @api_required
 @api_require_access("announcements", "edit")   # as the website's Announcements page
 def api_broadcast_notification():
-    """Bearer-token twin of blueprints/admin_views.py's announcements_admin()
-    (session-only /announcements POST action=add) -- same two side effects
-    (an `announcements` row so it shows up on the web Performance &
-    Communications > Announcements tab, and one `notifications` row per
-    recipient) so a broadcast sent from mobile is indistinguishable from
-    one sent from web, not a second, lesser notification mechanism.
-    audience='all' (default) fans out to every active employee (public);
-    any other value is treated as a specific employee_id (private)."""
-    data = request.get_json(silent=True) or {}
-    title = (data.get("title") or "").strip()
-    message = (data.get("message") or "").strip()
-    audience = (data.get("audience") or "all").strip()
+    """The website's Announcements form for the app, through the same
+    create_announcements() (blueprints/admin_views/announcements.py): an
+    `announcements` row per recipient plus notifications and emails, so a
+    post from the app is the same as one from the website.
+
+    JSON, or multipart/form-data when it carries an `attachment` file:
+    title, message, priority (Normal / Important / Urgent, default Normal),
+    and either audience='all' (default; public) or employee_ids (a list, or
+    several form fields) / audience=<one employee id> for a private one --
+    the caller's team only."""
+    from blueprints.admin_views.announcements import create_announcements
+    if request.files or (request.content_type or "").startswith("multipart/"):
+        data = request.form
+        ids = data.getlist("employee_ids") or data.getlist("employee_ids[]")
+        f = request.files.get("attachment")
+    else:
+        data = request.get_json(silent=True) or {}
+        ids = data.get("employee_ids") or []
+        if not isinstance(ids, list):
+            ids = [ids]
+        f = None
+    title = str(data.get("title") or "").strip()
+    message = str(data.get("message") or "").strip()
+    audience = str(data.get("audience") or "all").strip()
     if not title or not message:
-        return jsonify({"ok": False, "msg": "Title and message are required."}), 400
+        return jsonify({"ok": False, "msg": "Validation error: a title and message are required."}), 400
+    targets = [str(i) for i in ids if str(i).strip()]
+    if not targets and audience != "all":
+        targets = [audience]
+    status, msg, count = create_announcements(
+        title, message, str(data.get("priority") or "Normal"), "private" if targets else "public", targets, f)
+    return jsonify({"ok": status == 200, "msg": msg, "posted": count}), status
 
-    is_public = audience == "all"
-    target_emp = None if is_public else audience
-    if not is_public:
-        from utils.helpers import hr_scope_denied
-        if hr_scope_denied(target_emp):
-            # As on the website: a team-scoped role writes privately only to
-            # its own people.
-            return jsonify({"ok": False, "msg": "Access denied: a private announcement can only go "
-                            "to employees in your team."}), 403
 
+def _announcement_row(r):
+    return {"id": r[0], "title": r[1], "content": r[2], "priority": r[3],
+            "created_at": r[4].isoformat() if hasattr(r[4], "isoformat") else (str(r[4]) if r[4] else None),
+            "visibility": r[5], "target_employee_id": r[6] or None, "target_name": r[7] or None,
+            "attachment_name": r[8] or None}
+
+
+@notifications_bp.route("/api/announcements", methods=["GET"])
+@api_required
+@api_require_access("announcements")   # as the website's Announcements page
+@data_cache("announcements")
+def api_announcements_list():
+    """The website's announcement list for the app: public ones, and private
+    ones addressed to the caller's team (a team-scoped role doesn't see what
+    was sent privately to other teams), newest first, up to 200."""
+    from utils.helpers import hr_scope_subquery
+    # hr_scope_subquery("a") is "AND a.employee_id IN (<team>)"; announcements
+    # address an employee through target_employee_id instead.
+    scope_sql, scope_args = hr_scope_subquery("a")
+    priv_filter = ""
+    if scope_sql:
+        team_in = scope_sql.strip()[len("AND "):].replace("a.employee_id", "a.target_employee_id", 1)
+        priv_filter = f"AND (COALESCE(a.visibility,'public') = 'public' OR {team_in})"
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
-    if not is_public:
-        cursor.execute("SELECT 1 FROM employees WHERE employee_id=%s", (target_emp,))
-        if not cursor.fetchone():
-            cursor.close()
-            db.close()
-            return jsonify({"ok": False, "msg": f"Unknown employee_id '{target_emp}'."}), 400
-
-    post_announcement(cursor, db, title, message, "Normal", "public" if is_public else "private", target_emp)
+    cursor.execute(f"""
+        SELECT a.id, a.title, a.content, a.priority, a.created_at,
+               COALESCE(a.visibility,'public'), COALESCE(a.target_employee_id,''), COALESCE(e.name,''),
+               a.attachment_original_name
+        FROM announcements a
+        LEFT JOIN employees e ON e.employee_id = a.target_employee_id
+        WHERE 1=1 {priv_filter}
+        ORDER BY a.created_at DESC LIMIT 200
+    """, scope_args)  # nosec B608 -- fixed fragments
+    rows = cursor.fetchall()
     cursor.close()
     db.close()
-    return jsonify({"ok": True, "msg": "Announcement posted."})
+    return jsonify({"ok": True, "announcements": [_announcement_row(r) for r in rows],
+                    "priorities": ["Normal", "Important", "Urgent"]})
+
+
+@notifications_bp.route("/api/announcements/<int:aid>", methods=["DELETE"])
+@api_required
+@api_require_access("announcements", "edit")   # as the website's delete
+def api_announcement_delete(aid):
+    from blueprints.admin_views.announcements import delete_announcement
+    status, msg = delete_announcement(aid)
+    return jsonify({"ok": status == 200, "msg": msg}), status
+
+
+@notifications_bp.route("/api/announcements/<int:aid>/attachment", methods=["GET"])
+@api_required
+@api_require_access("announcements")   # as the website's /download_announcement for admins
+def api_announcement_attachment(aid):
+    """An announcement's attachment as base64 for the app's share sheet. A
+    private one addressed outside the caller's team is not theirs."""
+    import base64
+    import mimetypes
+    from utils.helpers import hr_scope_denied
+    from utils.storage import open_private
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    cursor.execute("SELECT COALESCE(visibility,'public'), target_employee_id, attachment_original_name, "
+                   "attachment_stored_ref FROM announcements WHERE id=%s", (aid,))
+    row = cursor.fetchone()
+    cursor.close()
+    db.close()
+    if not row or not row[3] or (row[0] == "private" and row[1] and hr_scope_denied(row[1])):
+        return jsonify({"ok": False, "msg": "Not found: no such attachment."}), 404
+    try:
+        data = open_private(row[3])
+    except Exception:
+        return jsonify({"ok": False, "msg": "Not found: the attachment file is missing or unreadable."}), 404
+    return jsonify({"ok": True, "filename": row[2],
+                    "mime": mimetypes.guess_type(row[2] or "")[0] or "application/octet-stream",
+                    "data": base64.b64encode(data).decode("ascii")})
 
 
 @notifications_bp.route("/api/push_token", methods=["POST"])
