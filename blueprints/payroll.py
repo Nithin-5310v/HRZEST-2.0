@@ -86,19 +86,63 @@ def view_salary():
     return render_template("salary.html", salaries=data, active_nav="salary")
 
 
+# The highest daily rate a save accepts: a typo guard (10,00,000 a day), not
+# a pay policy.
+_MAX_DAILY_SALARY = 1_000_000
+
+
+def _check_salary_change(emp_id, salary, hike_date=None):
+    """(daily_rate, None) or (None, "Validation error: ...") for a salary
+    save -- the website's /update_salary and the app's POST
+    /api/salary_config share it: the employee must exist, the daily rate be
+    a number above 0 (up to _MAX_DAILY_SALARY), and a revision date, when
+    given, a real date."""
+    import math
+    emp_id = str(emp_id or "").strip()
+    if not emp_id:
+        return None, "Validation error: choose an employee."
+    try:
+        value = float(str(salary).strip())
+    except (TypeError, ValueError):
+        return None, "Validation error: the daily salary must be a number."
+    if not math.isfinite(value) or value <= 0:
+        return None, "Validation error: the daily salary must be more than 0."
+    if value > _MAX_DAILY_SALARY:
+        return None, "Validation error: the daily salary looks too high -- check the amount."
+    if hike_date:
+        try:
+            datetime.date.fromisoformat(str(hike_date))
+        except ValueError:
+            return None, "Validation error: the revision date must look like 2026-04-01."
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    try:
+        cursor.execute("SELECT 1 FROM employees WHERE employee_id=%s", (emp_id,))
+        if not cursor.fetchone():
+            return None, "Not found: no such employee."
+    finally:
+        cursor.close()
+        db.close()
+    return round(value, 2), None
+
+
 @payroll_bp.route("/update_salary", methods=["POST"])
 @admin_required
 @require_access("payroll", "edit")
 @limiter.limit("20 per minute")
 def update_salary():
-    emp_id = request.form["emp_id"]
-    salary = request.form["salary"]
-    hike_date = request.form.get("hike_date") or None
+    emp_id = (request.form.get("emp_id") or "").strip()
+    salary = request.form.get("salary")
+    hike_date = (request.form.get("hike_date") or "").strip() or None
     # Team scope, and no self-raise for anyone below the owner (security
     # review 2026-11-20).
     if session.get("admin_role") not in ("admin", "superadmin") and (
             hr_scope_denied(emp_id) or emp_id == session.get("admin_username")):
         flash("You can't change this salary.", "error")
+        return redirect(tpath("/settings?tab=salary"))
+    salary, problem = _check_salary_change(emp_id, salary, hike_date)
+    if problem:
+        flash(problem.split(": ", 1)[-1], "error")
         return redirect(tpath("/settings?tab=salary"))
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
@@ -1355,12 +1399,10 @@ def api_salary_config_post():
     _me, _role = admin_actor()
     if _role not in ("admin", "superadmin") and (hr_scope_denied(emp_id) or emp_id == _me):
         return jsonify({"ok": False, "msg": "Access denied: you can't change this salary."}), 403
-    try:
-        enc_salary = encrypt_amount(salary)
-    except ValueError:
-        enc_salary = None
-    if enc_salary is None:
-        return jsonify({"ok": False, "msg": "salary_per_day must be a number"}), 400
+    salary, problem = _check_salary_change(emp_id, salary)
+    if problem:
+        return jsonify({"ok": False, "msg": problem}), 404 if problem.startswith("Not found") else 400
+    enc_salary = encrypt_amount(salary)
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
     cursor.execute("SELECT salary_per_day FROM salary_config WHERE employee_id=%s", (emp_id,))
