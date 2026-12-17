@@ -127,6 +127,32 @@ def hr_scope_denied(emp_id):
         return cursor.fetchone() is None
 
 
+def employee_email_change_refused(emp_id):
+    """Why the admin-side caller (web session or app token) may not change
+    employee emp_id's sign-in email, or None when they may.
+
+    The email is where password-reset links and login codes go, so changing
+    it hands over the account. Below the owner Administrator nobody may
+    change the email of someone holding an access role, of an employee
+    linked to an admin login (the owner's own profile), or their own
+    (security review 2026-11-20; the app route and the linked profile were
+    added 2026-12-16)."""
+    username, role = admin_actor()
+    if role in ("admin", "superadmin"):
+        return None
+    if username and emp_id and str(emp_id).strip().upper() == str(username).strip().upper():
+        return "own record"
+    with _db() as (cursor, _conn):
+        cursor.execute("SELECT COALESCE(access_role, '') FROM employees WHERE employee_id=%s", (emp_id,))
+        row = cursor.fetchone()
+        if row and row[0]:
+            return "access role holder"
+        cursor.execute("SELECT 1 FROM admin_users WHERE linked_employee_id=%s LIMIT 1", (emp_id,))
+        if cursor.fetchone():
+            return "linked to an admin login"
+    return None
+
+
 def own_record_denied(emp_id):
     """True when an admin-side caller below the owner (web session or app
     token) targets its own employee record on a route that changes

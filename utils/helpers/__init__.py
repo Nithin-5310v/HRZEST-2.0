@@ -104,6 +104,7 @@ from .scoping import (  # noqa: E402,F401
     admin_actor,
     co_scope_column,
     co_scope_subquery,
+    employee_email_change_refused,
     get_pending_action_counts,
     hr_scope_column,
     hr_scope_denied,

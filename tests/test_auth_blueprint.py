@@ -438,13 +438,13 @@ class TestChangePassword:
 class TestForceChangePin:
 
     def _fpc_session(self, client, seed_employee):
-        # NOTE: do NOT set _fpc=True here — the employee_required decorator
-        # uses endpoint != "force_change_pin" but blueprints prefix it as
-        # "auth.force_change_pin", so _fpc=True always causes a redirect loop.
-        # Test the route logic directly without the _fpc flag.
+        # A forced-change sign-in, as blueprints/auth.py leaves it: _fpc set.
+        # (employee_required lets "auth.force_change_pin" through with it; the
+        # page itself refuses sessions without a pending forced change.)
         with client.session_transaction() as sess:
             sess["employee_id"] = seed_employee["employee_id"]
             sess["employee_name"] = seed_employee["name"]
+            sess["_fpc"] = True
         return client
 
     def test_get_renders_form(self, client, seed_employee):

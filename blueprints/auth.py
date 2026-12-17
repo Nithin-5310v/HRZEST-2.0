@@ -1528,10 +1528,39 @@ def change_password():
     return redirect(self_service_return_path("?pwd_ok=1#my-profile"))
 
 
+def _forced_change_pending(emp_id):
+    """True while this sign-in still has to set a new password: flagged when
+    it signed in (session _fpc), or the record asks for one (an HR reset
+    while signed in). This page sets a password without the current one, so
+    any other session is sent to Change password, which asks for it -- else
+    a stolen session could set its own password here and take the account,
+    bank-detail check included (security review 2026-12-16)."""
+    if session.get("_fpc"):
+        return True
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    try:
+        cursor.execute(
+            "SELECT COALESCE(force_pin_change, 0), COALESCE(must_change_password, 0) "
+            "FROM employees WHERE employee_id=%s",
+            (emp_id,),
+        )
+        row = cursor.fetchone()
+    finally:
+        cursor.close()
+        db.close()
+    return bool(row) and (bool(row[0]) or bool(row[1]))
+
+
 @auth_bp.route("/force_change_pin", methods=["GET", "POST"])
 @employee_required
 def force_change_pin():
     emp_id = session["employee_id"]
+    if not _forced_change_pending(emp_id):
+        if request.method == "POST":
+            log_security_event("access.denied", "Password set without a forced change pending refused",
+                               level="WARNING", identifier=emp_id, path="/force_change_pin")
+        return redirect(self_service_return_path("#my-profile"))
     error = None
     if request.method == "POST":
         new_pwd = request.form.get("new_password", "").strip()

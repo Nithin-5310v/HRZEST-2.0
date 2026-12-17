@@ -703,10 +703,11 @@ def _get_owner_pool():
     return _owner_pool
 
 
-# ── Optional scoped "provisioner" role (F01, dormant — see header above) ─────
-# Mirrors the owner machinery but stays off: no boot or borrow path consults it
-# yet. Added so the grant matrix (provision_grant_statements, below) and its
-# plumbing can be reviewed and unit-tested before any runtime cutover.
+# ── Optional scoped "provisioner" role (F01 — see header above) ─────────────
+# Mirrors the owner machinery. When DB_PROVISION_USER is set, tenant
+# provisioning (create_tenant_schema + init_tenant_db) runs as this role
+# instead of the owner, and each new tenant's audit tables are handed back to
+# the owner afterwards (secure_tenant_schema). Unset keeps the owner doing it.
 _PROVISION_USER = os.environ.get("DB_PROVISION_USER", "").strip()
 _PROVISION_PASS = os.environ.get("DB_PROVISION_PASS", "")
 _provision_pool = None
@@ -720,10 +721,9 @@ def provision_role_configured() -> bool:
 
 @contextmanager
 def provision_privileges():
-    """Every connection this thread borrows inside the block would come from
-    the provisioner pool (when one is configured; otherwise a no-op).
-    Re-entrant. Reserved for tenant provisioning; NOT yet consulted by the
-    borrow path -- wiring it in is a later stage."""
+    """Every connection this thread borrows inside the block comes from the
+    provisioner pool (when one is configured; otherwise a no-op). Re-entrant.
+    For tenant provisioning only -- never wrap request handling in it."""
     depth = getattr(_provision_ctx, "depth", 0)
     _provision_ctx.depth = depth + 1
     try:
@@ -746,6 +746,17 @@ def _get_provision_pool():
                     minconn=1, maxconn=int(os.environ.get("DB_PROVISION_POOL_MAX_CONN", "4")),
                     connection_factory=_TrackedConnection, **cfg)
     return _provision_pool
+
+
+@contextmanager
+def provisioning_privileges():
+    """The DDL role for standing up a tenant: the scoped provisioner when one
+    is configured (F01), otherwise the owner. create_tenant_schema and the
+    tenant migrations run inside this so the web tier can drop its owner
+    credentials once a provisioner exists, with no change where it has none."""
+    cm = provision_privileges if provision_role_configured() else owner_privileges
+    with cm():
+        yield
 
 
 _PG_IDENT_RE = re.compile(r"^[A-Za-z0-9_]+$")
@@ -987,12 +998,21 @@ def _discard(pool, conn):
 
 
 def _borrow():
-    """-> (pool, conn). Honours owner_privileges(): inside the block the
-    connection (and the pool it must be returned to) is the owner's.
-    Connections whose server end is gone are closed and skipped."""
+    """-> (pool, conn). Honours owner_privileges() / provision_privileges():
+    inside either block the connection (and the pool it must be returned to)
+    is that role's. Connections whose server end is gone are closed and
+    skipped. The two blocks are never nested (provisioning_privileges enters
+    exactly one), so the order of these checks does not matter in practice;
+    provision is tried first only for determinism."""
     discarded = 0
     for _ in range(_DEAD_CONNECTION_RETRIES):
-        if _in_owner_context() and not isinstance(_pool, _SqlitePool):
+        if _in_provision_context() and not isinstance(_pool, _SqlitePool):
+            pool = _get_provision_pool()
+            conn = pool.getconn()
+            if _alive(conn):
+                conn.autocommit = True
+                return pool, conn
+        elif _in_owner_context() and not isinstance(_pool, _SqlitePool):
             pool = _get_owner_pool()
             conn = pool.getconn()
             if _alive(conn):
@@ -1165,7 +1185,7 @@ def create_tenant_schema(schema_name: str):
     """
     if not re.match(r'^[a-zA-Z0-9_]+$', schema_name):
         raise ValueError(f"Invalid tenant schema name: {schema_name!r}")
-    with owner_privileges():
+    with provisioning_privileges():
         pool, conn = _borrow()
         try:
             cur = conn.cursor()
@@ -1173,6 +1193,36 @@ def create_tenant_schema(schema_name: str):
             conn.commit()
             cur.close()
             _log.info('"Created tenant schema: %s"', schema_name)
+        finally:
+            pool.putconn(conn)
+
+
+def secure_tenant_schema(schema_name: str):
+    """Hand a freshly provisioned tenant schema back to the owner.
+
+    The provisioner that stood up the schema owns it and everything in it, so
+    it could still DROP the audit tables (a schema's owner may drop any table
+    in it) or weaken them. This calls the owner-owned SECURITY DEFINER function
+    (migrations/audit_integrity.tenant_reclaim_installer_sql ->
+    public._hrzest_reclaim_tenant), which moves the schema, every table/
+    sequence/view and every function to the owner. After it the provisioner
+    owns nothing, so the tenant looks exactly like one the owner provisioned
+    directly; the runtime role keeps the DML grants it was given.
+
+    No-op unless the provisioner split is active -- without it, provisioning
+    ran as the owner and the schema is already owner-owned."""
+    if not provision_role_configured():
+        return
+    if not re.match(r'^[a-zA-Z0-9_]+$', schema_name):
+        raise ValueError(f"Invalid tenant schema name: {schema_name!r}")
+    with provision_privileges():
+        pool, conn = _borrow()
+        try:
+            cur = conn.cursor()
+            cur.execute("SELECT public._hrzest_reclaim_tenant(%s)", (schema_name,))
+            conn.commit()
+            cur.close()
+            _log.info('"Reclaimed tenant schema to the owner: %s"', schema_name)
         finally:
             pool.putconn(conn)
 
