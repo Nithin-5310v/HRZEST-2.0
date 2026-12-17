@@ -716,7 +716,27 @@
     var sel = document.getElementById('windowSel'); sel.value = String(SOC.hours);
     if (sel.value !== String(SOC.hours)) { SOC.hours = 24; sel.value = '24'; }
     sel.addEventListener('change', function () { SOC.hours = Number(sel.value); store.set('hours', sel.value); route(); });
-    document.getElementById('refreshBtn').addEventListener('click', function () { SOC.refreshPulse(); route(); });
+    var refreshBtn = document.getElementById('refreshBtn');
+    function triggerRefresh() {
+      refreshBtn.classList.remove('spinning');
+      void refreshBtn.offsetWidth;
+      refreshBtn.classList.add('spinning');
+      SOC.refreshPulse();
+      route();
+    }
+    refreshBtn.addEventListener('click', triggerRefresh);
+    document.addEventListener('keydown', function (e) {
+      if (e.ctrlKey || e.metaKey || e.altKey || SOC.drawer.isOpen()) return;
+      var tag = (e.target && e.target.tagName) || '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable)) return;
+      if (e.key === '/') {
+        var inp = document.querySelector('#view input.input, #view input[type="search"], #view input[type="text"]');
+        if (inp) { e.preventDefault(); inp.focus(); inp.select(); }
+      } else if (e.key === 'r' || e.key === 'R') {
+        e.preventDefault();
+        triggerRefresh();
+      }
+    });
     document.getElementById('menuBtn').addEventListener('click', function () {
       var s = document.getElementById('side'); var open = s.classList.toggle('open');
       document.getElementById('menuBtn').setAttribute('aria-expanded', String(open));
