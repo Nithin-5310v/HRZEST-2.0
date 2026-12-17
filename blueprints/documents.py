@@ -8,7 +8,7 @@ from database import get_db_connection, transaction
 from werkzeug.utils import secure_filename
 from utils.auth import (
     admin_required, enforce_ownership, api_required, api_require_access, employee_api_required,
-    any_user_required, require_access,
+    any_user_required, require_access, api_refuse_roles, MANAGER_ROLE,
 )
 from utils.helpers import (
     tpath, _audit, _validate_upload, _safe_referrer_redirect, hr_scope_denied, _create_notification, validate_emp_id,
@@ -281,6 +281,7 @@ def _fmt_doc(row):
 @documents_bp.route("/api/documents", methods=["GET"])
 @api_required
 @api_require_access("employees")   # as the website's employee pages
+@api_refuse_roles(MANAGER_ROLE)    # HR/admin function; not manager-scoped (would list everyone's docs)
 @data_cache("documents")
 def api_documents_list():
     emp_id = request.args.get("emp_id", "").strip()
@@ -317,6 +318,7 @@ def api_documents_list():
 @documents_bp.route("/api/documents/upload", methods=["POST"])
 @api_required
 @api_require_access("employees", "edit")   # as the website's /upload_document
+@api_refuse_roles(MANAGER_ROLE)            # HR/admin function; not a manager's remit
 def api_documents_upload():
     emp_id = (request.form.get("employee_id") or "").strip()
     doc_type = (request.form.get("doc_type") or "").strip()
@@ -363,6 +365,7 @@ def api_documents_upload():
 @documents_bp.route("/api/documents/<int:did>", methods=["DELETE"])
 @api_required
 @api_require_access("employees", "edit")   # as the website's /delete_document
+@api_refuse_roles(MANAGER_ROLE)            # HR/admin function; not a manager's remit
 def api_documents_delete(did):
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
