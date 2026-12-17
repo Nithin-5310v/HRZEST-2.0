@@ -7,7 +7,7 @@ from extensions import app, app_log, log_security_event
 from database import get_db_connection, transaction
 from werkzeug.utils import secure_filename
 from utils.auth import (
-    admin_required, enforce_ownership, api_required, api_role_required, employee_api_required,
+    admin_required, enforce_ownership, api_required, api_require_access, employee_api_required,
     any_user_required, require_access,
 )
 from utils.helpers import (
@@ -260,13 +260,16 @@ def delete_my_document(did):
 
 
 def _fmt_doc(row):
-    doc_id, employee_id, name, doc_type, original_name, uploaded_by, uploaded_at, expiry_date = row
-    return {
+    doc_id, employee_id, name, doc_type, original_name, uploaded_by, uploaded_at, expiry_date = row[:8]
+    out = {
         "id": doc_id, "employee_id": employee_id, "employee_name": name,
         "doc_type": doc_type, "original_name": original_name, "uploaded_by": uploaded_by,
         "uploaded_at": str(uploaded_at) if uploaded_at else None,
         "expiry_date": str(expiry_date) if expiry_date else None,
     }
+    if len(row) > 8:   # the admin list adds the verification columns
+        out.update({"doc_kind": row[8], "verification_status": row[9], "rejection_reason": row[10]})
+    return out
 
 
 # ── Documents (Bearer-token API) ─────────────────────────────────────────────
@@ -277,7 +280,7 @@ def _fmt_doc(row):
 
 @documents_bp.route("/api/documents", methods=["GET"])
 @api_required
-@api_role_required("admin", "hr")
+@api_require_access("employees")   # as the website's employee pages
 @data_cache("documents")
 def api_documents_list():
     emp_id = request.args.get("emp_id", "").strip()
@@ -290,14 +293,16 @@ def api_documents_list():
     if emp_id:
         cursor.execute("""
             SELECT d.id, d.employee_id, e.name, d.doc_type, d.original_name,
-                   d.uploaded_by, d.uploaded_at, d.expiry_date
+                   d.uploaded_by, d.uploaded_at, d.expiry_date,
+                   d.doc_kind, d.verification_status, d.rejection_reason
             FROM employee_documents d JOIN employees e ON e.employee_id=d.employee_id
             WHERE d.employee_id=%s ORDER BY d.uploaded_at DESC
         """, (emp_id,))
     else:
         cursor.execute("""
             SELECT d.id, d.employee_id, e.name, d.doc_type, d.original_name,
-                   d.uploaded_by, d.uploaded_at, d.expiry_date
+                   d.uploaded_by, d.uploaded_at, d.expiry_date,
+                   d.doc_kind, d.verification_status, d.rejection_reason
             FROM employee_documents d JOIN employees e ON e.employee_id=d.employee_id
             WHERE 1=1 {_scope_sql}
             ORDER BY d.uploaded_at DESC
@@ -305,12 +310,13 @@ def api_documents_list():
     docs = [_fmt_doc(r) for r in cursor.fetchall()]
     cursor.close()
     db.close()
-    return jsonify({"ok": True, "documents": docs})
+    return jsonify({"ok": True, "documents": docs, "verification_kinds": [
+        {"kind": k, "label": _EMPLOYEE_VERIFICATION_DOC_LABELS[k]} for k in _EMPLOYEE_VERIFICATION_DOC_KINDS]})
 
 
 @documents_bp.route("/api/documents/upload", methods=["POST"])
 @api_required
-@api_role_required("admin", "hr")
+@api_require_access("employees", "edit")   # as the website's /upload_document
 def api_documents_upload():
     emp_id = (request.form.get("employee_id") or "").strip()
     doc_type = (request.form.get("doc_type") or "").strip()
@@ -356,7 +362,7 @@ def api_documents_upload():
 
 @documents_bp.route("/api/documents/<int:did>", methods=["DELETE"])
 @api_required
-@api_role_required("admin", "hr")
+@api_require_access("employees", "edit")   # as the website's /delete_document
 def api_documents_delete(did):
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
@@ -453,63 +459,57 @@ _EMPLOYEE_VERIFICATION_DOC_KINDS = ("id_proof", "address_proof")
 _EMPLOYEE_VERIFICATION_DOC_LABELS = {"id_proof": "ID Proof", "address_proof": "Address Proof"}
 
 
-@documents_bp.route("/upload_verification_document", methods=["POST"])
-@admin_required
-@require_access("employees", "edit")
-def upload_verification_document():
-    emp_id = request.form.get('employee_id', '').strip()
-    doc_kind = request.form.get('doc_kind', '').strip()
-    f = request.files.get('document')
+def _store_verification_document(emp_id, doc_kind, f):
+    """Save an ID / address proof for review (status 'pending'): the
+    website's employee page and the app's POST /api/documents/verification.
+    Returns (status, message); the caller checked Employees edit access."""
     if not emp_id or not f or not f.filename:
-        flash("An employee and a file are both required.", "danger")
-        return redirect(tpath(f"/employee_detail/{emp_id}" if emp_id else "/employees"))
+        return 400, "Validation error: an employee and a file are both required."
     if doc_kind not in _EMPLOYEE_VERIFICATION_DOC_KINDS:
-        flash("Invalid verification document type.", "danger")
-        return redirect(tpath(f"/employee_detail/{emp_id}"))
+        return 400, "Validation error: choose ID proof or address proof."
     if hr_scope_denied(emp_id):
-        flash("Employee not found.", "danger")
-        return redirect(tpath("/employees"))
+        return 404, "Not found: that employee isn't in your team."
     ok, err = _validate_upload(f, _DOC_ALLOWED_EXT)
     if not ok:
-        flash(err, "danger")
-        return redirect(tpath(f"/employee_detail/{emp_id}"))
-    orig_name = f.filename
-    rel_path = f"employee_documents/{emp_id}/{uuid.uuid4()}_{secure_filename(orig_name)}"
-    stored_ref, err = save_private(app.root_path, f, rel_path)
-    if err:
-        flash(f"Upload failed: {err}", "danger")
-        return redirect(tpath(f"/employee_detail/{emp_id}"))
+        return 400, err if ": " in str(err) else f"Validation error: {err}"
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
-    cursor.execute(
-        "INSERT INTO employee_documents (employee_id, doc_type, original_name, stored_name, uploaded_by, "
-        "doc_kind, verification_status) VALUES (%s,%s,%s,%s,'admin',%s,'pending')",
-        (emp_id, _EMPLOYEE_VERIFICATION_DOC_LABELS[doc_kind], orig_name, stored_ref, doc_kind)
-    )
-    db.commit()
-    cursor.close()
-    db.close()
+    try:
+        cursor.execute("SELECT 1 FROM employees WHERE employee_id=%s", (emp_id,))
+        if not cursor.fetchone():
+            return 404, "Not found: no such employee."
+        orig_name = f.filename
+        rel_path = f"employee_documents/{emp_id}/{uuid.uuid4()}_{secure_filename(orig_name)}"
+        stored_ref, err = save_private(app.root_path, f, rel_path)
+        if err:
+            return 500, f"Upload failed: {err}"
+        cursor.execute(
+            "INSERT INTO employee_documents (employee_id, doc_type, original_name, stored_name, uploaded_by, "
+            "doc_kind, verification_status) VALUES (%s,%s,%s,%s,'admin',%s,'pending')",
+            (emp_id, _EMPLOYEE_VERIFICATION_DOC_LABELS[doc_kind], orig_name, stored_ref, doc_kind)
+        )
+        db.commit()
+    finally:
+        cursor.close()
+        db.close()
     _audit("upload_verification_document", "employee_documents", emp_id,
            f"doc_kind={doc_kind} file={orig_name}")
-    flash("Verification document uploaded.", "success")
-    return redirect(tpath(f"/employee_detail/{emp_id}"))
+    return 200, "Verification document uploaded."
 
 
-@documents_bp.route("/employees/<emp_id>/documents/<int:did>/verify", methods=["POST"])
-@admin_required
-@require_access("employees", "edit")
-def verify_employee_document(emp_id, did):
-    action = request.form.get("action", "").strip()
-    reason = request.form.get("reason", "").strip()[:500]
+def _decide_verification(emp_id, did, action, reason, reviewer):
+    """Approve or reject an employee's ID / address proof: the website's
+    /employees/<id>/documents/<did>/verify and the app's
+    POST /api/documents/<did>/verify. A rejection needs a reason; when every
+    required kind is approved the admins are told once (race-safe).
+    Returns (status, message)."""
+    reason = (reason or "").strip()[:500]
     if action not in ("approve", "reject"):
-        flash("Invalid action.", "danger")
-        return redirect(tpath(f"/employee_detail/{emp_id}"))
+        return 400, "Validation error: the action must be approve or reject."
     if action == "reject" and not reason:
-        flash("A reason is required to reject a document.", "danger")
-        return redirect(tpath(f"/employee_detail/{emp_id}"))
+        return 400, "Validation error: a reason is required to reject a document."
     if hr_scope_denied(emp_id):
-        flash("Employee not found.", "danger")
-        return redirect(tpath("/employees"))
+        return 404, "Not found: that employee isn't in your team."
 
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
@@ -520,10 +520,8 @@ def verify_employee_document(emp_id, did):
     if not row or row[1] != emp_id or not row[0]:
         cursor.close()
         db.close()
-        flash("Verification document not found.", "danger")
-        return redirect(tpath(f"/employee_detail/{emp_id}"))
+        return 404, "Not found: no such verification document."
 
-    reviewer = session.get("admin_username")
     new_status = "approved" if action == "approve" else "rejected"
     notified_now = False
     employee_name = emp_id
@@ -568,9 +566,113 @@ def verify_employee_document(emp_id, did):
 
     if notified_now:
         _notify_admin_employee_verified(emp_id, employee_name)
+    return 200, f"Document {new_status}."
 
-    flash(f"Document {new_status}.", "success")
+
+@documents_bp.route("/upload_verification_document", methods=["POST"])
+@admin_required
+@require_access("employees", "edit")
+def upload_verification_document():
+    emp_id = request.form.get('employee_id', '').strip()
+    status, msg = _store_verification_document(emp_id, request.form.get('doc_kind', '').strip(),
+                                               request.files.get('document'))
+    if status == 404 and emp_id:
+        flash("Employee not found.", "danger")
+        return redirect(tpath("/employees"))
+    flash(msg.split(": ", 1)[-1] if status != 200 else msg, "success" if status == 200 else "danger")
+    return redirect(tpath(f"/employee_detail/{emp_id}" if emp_id else "/employees"))
+
+
+@documents_bp.route("/employees/<emp_id>/documents/<int:did>/verify", methods=["POST"])
+@admin_required
+@require_access("employees", "edit")
+def verify_employee_document(emp_id, did):
+    status, msg = _decide_verification(emp_id, did, request.form.get("action", "").strip(),
+                                       request.form.get("reason", ""), session.get("admin_username"))
+    if status == 404 and "team" in msg:
+        flash("Employee not found.", "danger")
+        return redirect(tpath("/employees"))
+    flash(msg if status == 200 else msg.split(": ", 1)[-1], "success" if status == 200 else "danger")
     return redirect(tpath(f"/employee_detail/{emp_id}"))
+
+
+# ── The app's twins: download, expiring report, verification ────────────────
+@documents_bp.route("/api/documents/<int:did>/file", methods=["GET"])
+@api_required
+@api_require_access("employees")   # as the website's /download_document for admins
+def api_document_file(did):
+    """One employee document as base64 JSON for the app's share sheet: the
+    caller's team only; every download is recorded (audit_read), like the
+    website's /download_document."""
+    import base64
+    import mimetypes
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    cursor.execute("SELECT employee_id, original_name, stored_name FROM employee_documents WHERE id=%s", (did,))
+    row = cursor.fetchone()
+    cursor.close()
+    db.close()
+    if not row or hr_scope_denied(row[0]):
+        return jsonify({"ok": False, "msg": "Not found: no such document."}), 404
+    doc_emp_id, original_name, stored_ref = row
+    try:
+        data = open_private(stored_ref)
+    except Exception:
+        return jsonify({"ok": False, "msg": "Not found: the document file is missing or unreadable."}), 404
+    audit_read("download_employee_document", "employee_documents", did, employee=doc_emp_id)
+    return jsonify({"ok": True, "filename": original_name,
+                    "mime": mimetypes.guess_type(original_name or "")[0] or "application/octet-stream",
+                    "data": base64.b64encode(data).decode("ascii")})
+
+
+@documents_bp.route("/api/documents/expiring", methods=["GET"])
+@api_required
+@api_require_access("employees")   # as the website's /documents/expiring
+def api_documents_expiring():
+    """The website's expiring-documents report: already expired, and
+    expiring within ?days= (1-366, default 30), the caller's team only."""
+    days = max(1, min(int_param(request.args.get("days", 30)), 366))
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    try:
+        report = expiry_report(cursor, days)
+    finally:
+        cursor.close()
+        db.close()
+
+    def row(d):
+        return {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in d.items()}
+    return jsonify({"ok": True, "days": report["days"], "today": report["today"].isoformat(),
+                    "expired": [row(d) for d in report["expired"]],
+                    "expiring": [row(d) for d in report["expiring"]]})
+
+
+@documents_bp.route("/api/documents/verification", methods=["POST"])
+@api_required
+@api_require_access("employees", "edit")   # as the website's /upload_verification_document
+def api_upload_verification_document():
+    status, msg = _store_verification_document((request.form.get("employee_id") or "").strip(),
+                                               (request.form.get("doc_kind") or "").strip(),
+                                               request.files.get("document"))
+    return jsonify({"ok": status == 200, "msg": msg}), status
+
+
+@documents_bp.route("/api/documents/<int:did>/verify", methods=["POST"])
+@api_required
+@api_require_access("employees", "edit")   # as the website's verify_employee_document
+def api_verify_document(did):
+    data = request.get_json(silent=True) or {}
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    cursor.execute("SELECT employee_id FROM employee_documents WHERE id=%s", (did,))
+    row = cursor.fetchone()
+    cursor.close()
+    db.close()
+    if not row:
+        return jsonify({"ok": False, "msg": "Not found: no such verification document."}), 404
+    status, msg = _decide_verification(row[0], did, str(data.get("action") or "").strip(),
+                                       str(data.get("reason") or ""), getattr(_g, "api_user", None))
+    return jsonify({"ok": status == 200, "msg": msg}), status
 
 
 def _notify_admin_employee_verified(emp_id, employee_name):
