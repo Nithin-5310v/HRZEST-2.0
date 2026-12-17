@@ -29,15 +29,19 @@ def _connect(schema):
 
 
 @contextlib.contextmanager
-def read_cursor(schema="public", timeout_ms=DEFAULT_TIMEOUT_MS):
+def _scoped_cursor(schema, timeout_ms, read_only):
     conn = _connect(schema)
     cur = conn.cursor()
     began = False
+    bounded_ms = max(1, int(timeout_ms))
     try:
-        cur.execute("BEGIN READ ONLY")
+        cur.execute("BEGIN READ ONLY" if read_only else "BEGIN")
         began = True
-        cur.execute("SET LOCAL statement_timeout = %d" % int(timeout_ms))
+        cur.execute("SET LOCAL statement_timeout = %d" % bounded_ms)
         yield cur
+        if not read_only:
+            cur.execute("COMMIT")
+            began = False
     finally:
         try:
             if began:
@@ -51,27 +55,15 @@ def read_cursor(schema="public", timeout_ms=DEFAULT_TIMEOUT_MS):
 
 
 @contextlib.contextmanager
-def write_cursor(schema="att_master", timeout_ms=DEFAULT_TIMEOUT_MS):
-    conn = _connect(schema)
-    cur = conn.cursor()
-    began = False
-    try:
-        cur.execute("BEGIN")
-        began = True
-        cur.execute("SET LOCAL statement_timeout = %d" % int(timeout_ms))
+def read_cursor(schema="public", timeout_ms=DEFAULT_TIMEOUT_MS):
+    with _scoped_cursor(schema, timeout_ms, read_only=True) as cur:
         yield cur
-        cur.execute("COMMIT")
-        began = False
-    finally:
-        try:
-            if began:
-                cur.execute("ROLLBACK")
-        except Exception:
-            pass
-        try:
-            cur.close()
-        finally:
-            conn.close()
+
+
+@contextlib.contextmanager
+def write_cursor(schema="att_master", timeout_ms=DEFAULT_TIMEOUT_MS):
+    with _scoped_cursor(schema, timeout_ms, read_only=False) as cur:
+        yield cur
 
 
 def list_tenants():

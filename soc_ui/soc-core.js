@@ -717,6 +717,7 @@
     if (sel.value !== String(SOC.hours)) { SOC.hours = 24; sel.value = '24'; }
     sel.addEventListener('change', function () { SOC.hours = Number(sel.value); store.set('hours', sel.value); route(); });
     var refreshBtn = document.getElementById('refreshBtn');
+    refreshBtn.addEventListener('animationend', function () { refreshBtn.classList.remove('spinning'); });
     function triggerRefresh() {
       refreshBtn.classList.remove('spinning');
       void refreshBtn.offsetWidth;
