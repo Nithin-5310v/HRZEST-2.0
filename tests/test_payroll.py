@@ -696,3 +696,28 @@ class TestBuildSalarySlipHtml:
         )
         assert "Acme Corp" in html
         assert "Engineer" in html
+
+
+class TestUpdateSalaryValidation:
+    def test_rejects_negative_and_non_numeric_salary(self, client, seed_admin, seed_employee):
+        with client.session_transaction() as sess:
+            sess["admin_logged_in"] = True
+            sess["admin_username"] = seed_admin["username"]
+            sess["admin_role"] = "admin"
+        for bad in ("-100", "abc", "NaN"):
+            resp = client.post("/update_salary", data={
+                "emp_id": seed_employee["employee_id"],
+                "salary": bad,
+            }, follow_redirects=False)
+            assert resp.status_code == 302
+
+    def test_rejects_unknown_employee(self, client, seed_admin):
+        with client.session_transaction() as sess:
+            sess["admin_logged_in"] = True
+            sess["admin_username"] = seed_admin["username"]
+            sess["admin_role"] = "admin"
+        resp = client.post("/update_salary", data={
+            "emp_id": "DOES_NOT_EXIST_999",
+            "salary": "1500",
+        }, follow_redirects=False)
+        assert resp.status_code == 302

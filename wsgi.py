@@ -130,6 +130,7 @@ else:
         from utils.audit_jobs import emit_anchors, run_full_verification
         from utils.event_retention import run_scheduled as run_security_events_retention
         from utils.firewall_events import purge_old_events as purge_firewall_events
+        from utils.siem_ingest import purge_old_events as purge_siem_events
         from utils.soc_digest import JOB_ID as _SOC_DIGEST_JOB, digest_hour, send_daily_digest
         from utils.http_telemetry import purge_old as purge_http_telemetry
         from utils.health_telemetry import purge_old as purge_health_snapshots, take_snapshot as take_health_snapshot
@@ -306,6 +307,15 @@ else:
                 trigger="cron",
                 hour=3, minute=55,
                 id="firewall_events_purge",
+                replace_existing=True,
+            )
+            # Normalized SIEM events older than SIEM_EVENT_RETENTION_DAYS (180)
+            # from att_master.siem_events (utils/siem_ingest.py).
+            _scheduler.add_job(
+                func=_scheduled_job("siem_events_purge", purge_siem_events),
+                trigger="cron",
+                hour=3, minute=50,
+                id="siem_events_purge",
                 replace_existing=True,
             )
             # SOC daily summary email to SOC_LOGIN_EMAILS (utils/soc_digest.py);

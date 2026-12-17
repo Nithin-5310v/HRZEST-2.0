@@ -66,20 +66,6 @@ def fetch_employee_work_location(cursor, emp_id, include_face=False):
     return cursor.fetchone()
 
 
-def compute_session_worked_minutes(current_time, today, login_time, last_relogin_stored, worked_mins_stored):
-    """Minutes worked in the current login/relogin session, added to
-    worked_mins_stored from any prior session(s) earlier the same day.
-    Shared by the same two check-in call sites as geofence_check_error --
-    both compute "total minutes worked today" identically at logout time."""
-    session_start = last_relogin_stored if last_relogin_stored else login_time
-    if not isinstance(session_start, datetime.time):
-        session_start = _td_to_time(session_start)
-    cur_dt = datetime.datetime.combine(today, current_time)
-    start_dt = datetime.datetime.combine(today, session_start)
-    session_m = max(0, int((cur_dt - start_dt).total_seconds() / 60))
-    return worked_mins_stored + session_m
-
-
 def _td_to_time(val):
     if val is None:
         return None

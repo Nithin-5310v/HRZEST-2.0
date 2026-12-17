@@ -784,8 +784,8 @@ def _employee_password_check(emp_id, password):
         return None, (jsonify({"ok": False, "msg": "Too many failed attempts. Try again later."}), 429)
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
-    cursor.execute("SELECT name, email, password, COALESCE(must_change_password,0) FROM employees "
-                   "WHERE employee_id=%s", (emp_id,))
+    cursor.execute("SELECT name, email, password, COALESCE(must_change_password,0), COALESCE(is_active,1) "
+                   "FROM employees WHERE employee_id=%s", (emp_id,))
     row = cursor.fetchone()
     cursor.close()
     db.close()
@@ -793,7 +793,7 @@ def _employee_password_check(emp_id, password):
         dummy_password_check(password)  # equal timing for unknown IDs
         _record_login_failure(emp_id, "employee")
         return None, (jsonify({"ok": False, "msg": "Invalid credentials"}), 401)
-    if not row[2] or not check_password_hash(row[2], password):
+    if not row[2] or not check_password_hash(row[2], password) or not row[4]:
         _record_login_failure(emp_id, "employee")
         return None, (jsonify({"ok": False, "msg": "Invalid credentials"}), 401)
     _clear_login_failures(emp_id, "employee")

@@ -142,3 +142,22 @@ class TestAdminLockout:
         assert _signin(client, emp, pw).status_code == 200
         assert _signin(client, emp, "Wrong-Pass-1").status_code == 401
         assert _signin(client, emp, pw).status_code == 200   # 1 miss on the books, not 4
+
+    def test_deactivated_employee_rejected_on_api_and_web_login(self, client, seed_employee, db_engine):
+        cur = db_engine.cursor()
+        cur.execute("UPDATE employees SET is_active=0 WHERE employee_id=%s", (seed_employee["employee_id"],))
+        cur.close()
+
+        api_resp = client.post("/api/employee/login", json={
+            "employee_id": seed_employee["employee_id"],
+            "password": seed_employee["password"],
+        })
+        assert api_resp.status_code == 401
+        assert api_resp.get_json()["msg"] == "Invalid credentials"
+
+        web_resp = client.post("/login", data={
+            "identifier": seed_employee["employee_id"],
+            "password": seed_employee["password"],
+        }, follow_redirects=False)
+        assert web_resp.status_code == 200
+        assert b"Invalid credentials" in web_resp.data

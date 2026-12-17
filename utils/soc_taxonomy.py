@@ -42,6 +42,9 @@ MITRE = {
     "T1213": "Data from Information Repositories",
     "T1567": "Exfiltration Over Web Service",
     "T1548": "Abuse Elevation Control Mechanism",
+    "T1548.003": "Abuse Elevation Control Mechanism: Sudo and Sudo Caching",
+    "T1136": "Create Account",
+    "T1543.003": "Create or Modify System Process: Windows Service",
     "T1499": "Endpoint Denial of Service",
     "T1485": "Data Destruction",
     "T1059": "Command and Scripting Interpreter",
@@ -137,6 +140,7 @@ _EXACT = {
     # Overview's "WAF blocks" counter (event_type LIKE 'waf.%') stays the app's own.
     "firewall.fail2ban_ban": ("waf", "fail2ban banned an address on the host", ["T1110", "T1190"]),
     "firewall.agent_signature_invalid": ("waf", "Firewall agent request with a bad signature", []),
+    "siem.ingest_signature_invalid": ("waf", "SIEM collector request with a bad signature", []),
     # Named secops.* rather than waf.* so soc_queries' "WAF blocks" counter
     # (event_type LIKE 'waf.%') doesn't count them as blocks.
     "secops.ban_review_raised": ("waf", "Address awaiting a SOC ban decision", ["T1190"]),
@@ -284,6 +288,29 @@ DETECTIONS = {
     "http_error_spike": ("HTTP error spike", ["T1595", "T1190"],
                          "Far more 401 / 403 / 404 / 429 or server-error responses than usual: "
                          "scanning, a brute-force run, or a failing part of the app."),
+    # ── SIEM collector correlations (utils/siem_correlations.py): the same
+    # detections over the rest of the estate, from att_master.siem_events.
+    "siem_bruteforce": ("Host brute force (SIEM)", ["T1110.001"],
+                        "One source failing authentication many times against one host the "
+                        "collectors watch."),
+    "siem_password_spray": ("Password spraying (SIEM)", ["T1110.003"],
+                            "One source failing authentication against many accounts across the "
+                            "collectors' hosts."),
+    "siem_sudo_escalation": ("Sudo escalation burst (SIEM)", ["T1548.003"],
+                             "An unusual burst of privilege commands on one collector-covered host."),
+    "siem_win_account_probe": ("Windows account probing (SIEM)", ["T1110.001"],
+                               "One source failing Windows logons (4625) against many accounts."),
+    "siem_win_priv_assign": ("Windows privilege events (SIEM)", ["T1136", "T1543.003"],
+                             "A burst of special-privilege logons, group changes or new services "
+                             "(4672 / 4732 / 7045) on one host."),
+    "siem_web_attack_burst": ("Web attack burst (SIEM)", ["T1190"],
+                              "Many flagged web requests (injection, probes, denied paths) from one "
+                              "source on a collector-covered web server."),
+    "siem_account_created": ("New accounts burst (SIEM)", ["T1136"],
+                             "Several new accounts created at once on one host (4720 / useradd)."),
+    "siem_failed_then_success": ("Brute force succeeded (SIEM)", ["T1110", "T1078"],
+                                 "Authentication failed from a source and then succeeded from the same "
+                                 "source: the run probably found a working password."),
 }
 
 

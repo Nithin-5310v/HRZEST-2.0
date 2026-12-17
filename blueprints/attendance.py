@@ -761,15 +761,15 @@ def correct_attendance_bulk():
             flash("Attendance not changed. Employee not found.", "error")
             return back
         no_time = att_type in _NO_TIME_TYPES
-        for day in days:
-            cursor.execute(
-                "INSERT INTO attendance (employee_id, date, login_time, logout_time, attendance_type, status, "
-                "logout_status) VALUES (%s,%s,%s,%s,%s,'Manual','Manual') "
-                "ON CONFLICT (employee_id, date) DO UPDATE SET attendance_type=EXCLUDED.attendance_type, "
-                "status='Manual', logout_status='Manual', "
-                "login_time=CASE WHEN %s THEN NULL ELSE COALESCE(EXCLUDED.login_time, attendance.login_time) END, "
-                "logout_time=CASE WHEN %s THEN NULL ELSE COALESCE(EXCLUDED.logout_time, attendance.logout_time) END",
-                (emp_id, day, login_t, logout_t, att_type, no_time, no_time))
+        cursor.executemany(
+            "INSERT INTO attendance (employee_id, date, login_time, logout_time, attendance_type, status, "
+            "logout_status) VALUES (%s,%s,%s,%s,%s,'Manual','Manual') "
+            "ON CONFLICT (employee_id, date) DO UPDATE SET attendance_type=EXCLUDED.attendance_type, "
+            "status='Manual', logout_status='Manual', "
+            "login_time=CASE WHEN %s THEN NULL ELSE COALESCE(EXCLUDED.login_time, attendance.login_time) END, "
+            "logout_time=CASE WHEN %s THEN NULL ELSE COALESCE(EXCLUDED.logout_time, attendance.logout_time) END",
+            [(emp_id, day, login_t, logout_t, att_type, no_time, no_time) for day in days],
+        )
         db.commit()
     finally:
         cursor.close()

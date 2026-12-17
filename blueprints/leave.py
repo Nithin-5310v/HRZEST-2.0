@@ -77,14 +77,22 @@ def import_indian_holidays():
     holidays_list = get_indian_holidays(year)
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
-    for date_obj, name in holidays_list:
+    if holidays_list:
         try:
-            cursor.execute(
+            cursor.executemany(
                 "INSERT INTO holidays (date, name) VALUES (%s, %s) ON CONFLICT (date) DO NOTHING",
-                (date_obj, name)
+                holidays_list,
             )
         except Exception as exc:
-            app_log.warning("Import Indian holiday '%s' (%s) failed: %s", name, date_obj, exc, exc_info=True)
+            app_log.warning("Batch import Indian holidays failed, falling back per-row: %s", exc, exc_info=True)
+            for date_obj, name in holidays_list:
+                try:
+                    cursor.execute(
+                        "INSERT INTO holidays (date, name) VALUES (%s, %s) ON CONFLICT (date) DO NOTHING",
+                        (date_obj, name)
+                    )
+                except Exception as row_exc:
+                    app_log.warning("Import Indian holiday '%s' (%s) failed: %s", name, date_obj, row_exc, exc_info=True)
     db.commit()
     cursor.close()
     db.close()
@@ -2436,17 +2444,11 @@ def compoff():
 @leave_bp.route("/compoff_settings", methods=["POST"])
 @role_required("admin")
 def compoff_settings():
-    """The company's comp-off rules: minimum overtime that earns comp-off
-    (0-1440 minutes) and minutes per comp-off day (60-1440). Out of range,
-    a comp-off day could deduct nothing (0) or add minutes (below 0)."""
-    raw_min_ot = str(request.form.get("min_ot_minutes", 120)).strip()
-    raw_mpd = str(request.form.get("minutes_per_day", 480)).strip()
-    if not (raw_min_ot.isdigit() and raw_mpd.isdigit()) or not (
-            0 <= int(raw_min_ot) <= 1440 and 60 <= int(raw_mpd) <= 1440):
-        flash("Comp-off settings not saved: minimum overtime must be 0-1440 minutes and a comp-off day "
-              "60-1440 minutes.", "error")
+    min_ot = int_param(request.form.get("min_ot_minutes", 120))
+    mpd = int_param(request.form.get("minutes_per_day", 480))
+    if min_ot < 0 or mpd < 1:
+        flash("Minimum OT must be >= 0 and minutes per day must be >= 1.", "danger")
         return redirect(tpath("/overtime?tab=settings"))
-    min_ot, mpd = int(raw_min_ot), int(raw_mpd)
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
     cursor.execute("""

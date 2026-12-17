@@ -805,13 +805,13 @@ def admin_login():
         with _db() as (cursor, _conn):
             cursor.execute(
                 "SELECT employee_id, name, role, password, COALESCE(force_pin_change,0), email, "
-                "COALESCE(must_change_password,0) FROM employees WHERE employee_id=%s",
+                "COALESCE(must_change_password,0), COALESCE(is_active,1) FROM employees WHERE employee_id=%s",
                 (identifier,)
             )
             emp_row = cursor.fetchone()
         if emp_row:
             stored_pwd = emp_row[3]
-            if not stored_pwd or not check_password_hash(stored_pwd, password):
+            if not stored_pwd or not check_password_hash(stored_pwd, password) or not emp_row[7]:
                 _record_login_failure(identifier)
                 return render_template("admin_login.html", co=co, error="Invalid credentials. Check your email or employee ID and password.",
                                        show_captcha=will_need_captcha, turnstile_site_key=_TURNSTILE_SITE_KEY)

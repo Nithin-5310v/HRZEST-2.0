@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """helpers: company settings, auth config and feature flags (with TTL caches), company time zone"""
 import datetime
 import json
@@ -10,7 +10,7 @@ from extensions import app_log, redis_client
 from .validation import _SAFE_IDENT_RE
 
 
-# ── Company settings cache (60-second TTL) ────────────────────────────────────
+# â”€â”€ Company settings cache (60-second TTL) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 # Every cache below is keyed by _tenant_cache_key(), not a bare {"data":...}
 # singleton -- a single shared dict would let one tenant's company_settings/
 # auth_config/companies-list/pending-counts leak into another tenant's
@@ -147,7 +147,7 @@ def get_company_settings():
                 "company_name": row_dict.get("company_name") or "My Company",
                 "company_tagline": row_dict.get("company_tagline") or "HRzest.com",
                 "company_logo": row_dict.get("company_logo"),
-                "currency_symbol": row_dict.get("currency_symbol") or "₹",
+                "currency_symbol": row_dict.get("currency_symbol") or "â‚¹",
                 "company_code": row_dict.get("company_code") or "COMP",
                 "timezone": row_dict.get("timezone") or "Asia/Kolkata",
                 "setup_done": bool(row_dict.get("setup_done")),
@@ -192,7 +192,7 @@ def get_company_settings():
         # a trace.
         app_log.warning("get_company_settings failed, using generic defaults: %s", exc, exc_info=True)
     return {"company_name": "My Company", "company_tagline": "HRzest.com",
-            "company_logo": None, "currency_symbol": "₹", "timezone": "Asia/Kolkata",
+            "company_logo": None, "currency_symbol": "â‚¹", "timezone": "Asia/Kolkata",
             "setup_done": False, "company_code": "", "session_timeout": 30, "logo_url": "", "plan": "basic",
             "email_domain": "", "paid_employee_slots": None, "contact_phone": "", "address": "",
             "contact_email": "", "website": "", "working_days": ["Mon", "Tue", "Wed", "Thu", "Fri"],
@@ -278,7 +278,7 @@ def platform_today():
     return datetime.datetime.now(PLATFORM_TZ).date()
 
 
-# ── Companies list + overdue-onboarding count caches (short TTL) ─────────────
+# â”€â”€ Companies list + overdue-onboarding count caches (short TTL) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 # Both back per-request context processors (app.py's inject_companies_context
 # / inject_overdue_onboardings) that previously ran on every single
 # admin-rendered page with no cache at all, stacking on top of the

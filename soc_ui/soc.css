@@ -352,6 +352,14 @@ a:hover {
   font-size: 17px;
   margin: 0;
   letter-spacing: .02em;
+  min-width: 0;
+}
+
+@media (max-width: 1050px) {
+  .top {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
 }
 
 #menuBtn {
@@ -966,6 +974,9 @@ table.tbl {
 
 .tbl tbody tr:hover td {
   background: color-mix(in srgb, var(--panel2) 70%, transparent);
+}
+
+.tbl tbody tr:hover td:first-child {
   box-shadow: inset 3px 0 0 color-mix(in srgb, var(--accent) 60%, transparent);
 }
 
@@ -996,9 +1007,29 @@ table.tbl {
 }
 
 .empty {
-  padding: 28px 12px;
+  padding: 28px 16px;
   text-align: center;
   color: var(--muted);
+  background: color-mix(in srgb, var(--panel2) 55%, transparent);
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  margin: 4px 0;
+}
+
+a.kpi:hover {
+  transform: translateY(-1px);
+  text-decoration: none;
+  border-color: color-mix(in srgb, var(--tone) 55%, var(--line));
+}
+
+#refreshBtn.spinning svg {
+  animation: soc-spin .65s linear;
+}
+
+@keyframes soc-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .skel {

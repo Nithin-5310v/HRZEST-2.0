@@ -112,15 +112,25 @@ if "core.home" not in app.view_functions:
 @app.context_processor
 def inject_billing_context():
     try:
-        from flask import g as _g
+        from flask import g as _g, session as _session
+        cached = getattr(_g, "_billing_ctx_cache", None)
+        if cached is not None:
+            return cached
         from utils.plan_limits import get_tenant_employee_count, calculate_price, format_price_inr, get_per_employee_paise
-        employee_count = get_tenant_employee_count(_g.tenant_db)
-        monthly_bill_paise = calculate_price(employee_count)
-        return dict(
+        per_emp = get_per_employee_paise()
+        if _session.get("admin_logged_in"):
+            employee_count = get_tenant_employee_count(_g.tenant_db)
+            monthly_bill_display = format_price_inr(calculate_price(employee_count))
+        else:
+            employee_count = 0
+            monthly_bill_display = "₹0"
+        ctx = dict(
             employee_count=employee_count,
-            per_employee_paise=get_per_employee_paise(),
-            monthly_bill_display=format_price_inr(monthly_bill_paise),
+            per_employee_paise=per_emp,
+            monthly_bill_display=monthly_bill_display,
         )
+        _g._billing_ctx_cache = ctx
+        return ctx
     except Exception:
         return dict(employee_count=0, per_employee_paise=9900, monthly_bill_display="₹0")
 

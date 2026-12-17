@@ -48,6 +48,7 @@ BLUEPRINTS = (
     ("privacy", "privacy_bp"),
     ("soc", "soc_bp"),
     ("firewall_ingest", "firewall_ingest_bp"),
+    ("siem_ingest", "siem_ingest_bp"),
     ("my_sessions", "my_sessions_bp"),
 )
 

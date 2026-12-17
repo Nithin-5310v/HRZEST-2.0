@@ -57,3 +57,6 @@ backups/
 tfplan*
 terraform.tfvars
 .terraform.lock.hcl.bak
+
+# Local smoke-test report (generated, never commit)
+smoke-report.html
