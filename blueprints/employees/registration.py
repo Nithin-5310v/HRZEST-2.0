@@ -165,250 +165,286 @@ def assign_default_onboarding(cursor, db, emp_id):
     return True
 
 
-@employees_bp.route("/add_employee_page", methods=["POST"])
-@admin_required
-@require_access("employees", "edit")
-def add_employee_page():
-    name = request.form.get("name", "").strip()
-    emp_id = request.form.get("emp_id", "").strip()
-    email = request.form.get("email", "").strip() or None
-    role = request.form.get("role", "").strip() or None
-    # A brand-new hire always starts with no access role (plain employee
-    # portal) -- Access Role is set ONLY from Settings -> Roles & Access now
-    # ("Assign Someone New"), which also keeps the admin_users shadow
-    # account that login routing actually reads in sync. This route no
-    # longer reads an access_role field at all, so a forged one from, say,
-    # an HR session's add-employee request can't grant admin-side privileges.
-    access_role = None
-    phone = request.form.get("phone", "").strip() or None
-    date_of_joining = request.form.get("date_of_joining", "").strip() or None
-    work_mode = request.form.get("work_mode", "office").strip() or "office"
-    work_lat_raw = request.form.get("work_lat", "").strip()
-    work_lon_raw = request.form.get("work_lon", "").strip()
-    work_lat = float(work_lat_raw) if work_lat_raw else None
-    work_lon = float(work_lon_raw) if work_lon_raw else None
-    company_id_raw = request.form.get("company_id", "").strip()
-    company_id = int(company_id_raw) if company_id_raw.isdigit() else None
-    shift_id_raw = request.form.get("shift_id", "").strip()
-    shift_id = int(shift_id_raw) if shift_id_raw else None
+def create_employee(form, face_file=None, password=None, allow_salary=True):
+    """Add an employee: the website's Add Employee form and the app's
+    /api/employee/signup share this. `form` needs .get() and .getlist()
+    (request.form, or a MultiDict built from the app's JSON).
 
-    gender = encrypt_pii(request.form.get("gender", "").strip() or None)
-    dob_raw = request.form.get("dob", "").strip()
-    dob = encrypt_pii(dob_raw) if dob_raw else None
-    blood_group = encrypt_pii(request.form.get("blood_group", "").strip() or None)
-    address = encrypt_pii(request.form.get("address", "").strip() or None)
-    city = encrypt_pii(request.form.get("city", "").strip() or None)
-    state = encrypt_pii(request.form.get("state", "").strip() or None)
-    pincode = encrypt_pii(request.form.get("pincode", "").strip() or None)
-    ec_name = encrypt_pii(request.form.get("emergency_contact_name", "").strip() or None)
-    ec_phone = encrypt_pii(request.form.get("emergency_contact_phone", "").strip() or None)
-    ec_relation = encrypt_pii(request.form.get("emergency_contact_relation", "").strip() or None)
-    aadhar = encrypt_pii(request.form.get("aadhar_number", "").strip() or None)
-    pan = encrypt_pii(request.form.get("pan_number", "").strip().upper() or None)
-    bank_name = encrypt_pii(request.form.get("bank_name", "").strip() or None)
-    bank_account = encrypt_pii(request.form.get("bank_account", "").strip() or None)
-    bank_ifsc = encrypt_pii(request.form.get("bank_ifsc", "").strip().upper() or None)
-    uan = encrypt_pii(request.form.get("uan_number", "").strip() or None)
-    edu_degrees = request.form.getlist("degree[]")
-    edu_institutions = request.form.getlist("institution[]")
-    edu_years = request.form.getlist("year_of_passing[]")
-    edu_pcts = request.form.getlist("percentage[]")
-    # The Add Employee form collects a monthly figure (matches how payroll
-    # is actually quoted/discussed) and converts it to salary_per_day using
-    # the same standard-working-days-per-month divisor the rest of payroll
-    # already assumes (see utils/attendance_utils.py's
-    # standard_working_days_per_month(), derived from this company's
-    # Settings -> Working Days, and utils/salary_utils.py's
-    # apply_statutory_deductions doing the same conversion in reverse).
-    monthly_salary_raw = request.form.get("monthly_salary", "").strip()
-    monthly_salary = float(monthly_salary_raw) if monthly_salary_raw else None
-    salary_per_day = (
-        round(monthly_salary / standard_working_days_per_month(), 2)
-        if monthly_salary is not None else None
-    )
+    Same rules for both: the caller's Employees edit access is checked by
+    the route; the paid-seat cap (with a locked recheck at insert time); a
+    taken ID with a number steps to the next free one; no access role (that
+    is set only in Settings -> Roles & Access); an HR adding someone manages
+    them unless they pick another real HR; a QR code, leave balances,
+    education rows, the monthly salary (when `allow_salary`), the default
+    onboarding checklist, the photo (any valid image; optional) and the
+    welcome email. With no `password` a random one is made and must be
+    changed at first sign-in; an admin-typed one must meet the password rule.
+
+    Returns {"ok", "status", "msg", "emp_id", "name", "password" (the
+    random one, else None), "notes": [(message, "success"|"error"), ...]}."""
+    from utils.helpers import admin_actor
+    actor, actor_role = admin_actor()
+    notes = []
+
+    def text(key, default=""):
+        v = form.get(key)
+        return str(v).strip() if v is not None else default
+
+    def fail(msg, status=400, flash_text=None):
+        # `msg` is the app's "Type: reason"; the website flashes flash_text
+        # (its long-standing wording) or the reason part.
+        return {"ok": False, "status": status, "msg": msg, "emp_id": None, "name": None,
+                "password": None, "notes": [(flash_text or msg.split(": ", 1)[-1], "error")]}
+
+    name = text("name")
+    emp_id = text("emp_id")
+    email = text("email") or None
+    role = text("role") or None
+    phone = text("phone") or None
+    date_of_joining = text("date_of_joining") or None
+    work_mode = (text("work_mode") or "office").lower()
 
     if not name or not emp_id:
-        flash("Name and Employee ID are required.", "error")
-        return redirect(tpath("/employees"))
+        return fail("Validation error: name and Employee ID are required.",
+                    flash_text="Name and Employee ID are required.")
     if not validate_emp_id(emp_id):
-        flash("Employee ID may only contain letters, digits, hyphens and underscores.", "error")
-        return redirect(tpath("/employees"))
+        return fail("Validation error: the Employee ID may only contain letters, digits, hyphens and underscores.",
+                    flash_text="Employee ID may only contain letters, digits, hyphens and underscores.")
     # Bounded employees.* column widths -- an over-long value would otherwise
     # reach PostgreSQL and surface as an unhandled psycopg2.DataError (HTTP 500).
     for _label, _value, _max_len in (
         ("Name", name, 100), ("Employee ID", emp_id, 50), ("Email", email, 150),
-        ("Role", role, 100), ("Work mode", work_mode, 20),
+        ("Role", role, 100), ("Work mode", work_mode, 20), ("Phone", phone, 30),
     ):
         if _value and len(_value) > _max_len:
-            flash(f"{_label} is too long (max {_max_len} characters).", "error")
-            return redirect(tpath("/employees"))
+            return fail(f"Validation error: {_label} is too long (max {_max_len} characters).",
+                        flash_text=f"{_label} is too long (max {_max_len} characters).")
+    if work_mode not in ("office", "wfh"):
+        return fail("Validation error: work mode must be office or wfh (work from home).")
+    for _label, _value in (("date of joining", date_of_joining), ("date of birth", text("dob"))):
+        if _value:
+            try:
+                datetime.date.fromisoformat(_value)
+            except ValueError:
+                return fail(f"Validation error: the {_label} must look like 2026-04-01.")
+    try:
+        work_lat = float(text("work_lat")) if text("work_lat") else None
+        work_lon = float(text("work_lon")) if text("work_lon") else None
+    except ValueError:
+        return fail("Validation error: the work location must be numbers (latitude, longitude).")
+    if text("shift_id") and not text("shift_id").isdigit():
+        return fail("Validation error: choose a shift from the list.")
+    shift_id = int(text("shift_id")) if text("shift_id") else None
+    company_id = int(text("company_id")) if text("company_id").isdigit() else None
+    # The form collects a monthly figure (how pay is quoted) and converts it
+    # to salary_per_day with the same standard-working-days divisor payroll
+    # uses (utils/attendance_utils.standard_working_days_per_month).
+    monthly_salary = None
+    if allow_salary and text("monthly_salary"):
+        try:
+            monthly_salary = float(text("monthly_salary"))
+        except ValueError:
+            return fail("Validation error: the monthly salary must be a number.")
+        if not 0 <= monthly_salary <= 100000000:
+            return fail("Validation error: the monthly salary is out of range.")
+    salary_per_day = (round(monthly_salary / standard_working_days_per_month(), 2)
+                      if monthly_salary is not None else None)
+
+    gender = encrypt_pii(text("gender") or None)
+    dob = encrypt_pii(text("dob") or None)
+    blood_group = encrypt_pii(text("blood_group") or None)
+    address = encrypt_pii(text("address") or None)
+    city = encrypt_pii(text("city") or None)
+    state = encrypt_pii(text("state") or None)
+    pincode = encrypt_pii(text("pincode") or None)
+    ec_name = encrypt_pii(text("emergency_contact_name") or None)
+    ec_phone = encrypt_pii(text("emergency_contact_phone") or None)
+    ec_relation = encrypt_pii(text("emergency_contact_relation") or None)
+    aadhar = encrypt_pii(text("aadhar_number") or None)
+    pan = encrypt_pii(text("pan_number").upper() or None)
+    bank_name = encrypt_pii(text("bank_name") or None)
+    bank_account = encrypt_pii(text("bank_account") or None)
+    bank_ifsc = encrypt_pii(text("bank_ifsc").upper() or None)
+    uan = encrypt_pii(text("uan_number") or None)
+    edu_degrees = form.getlist("degree[]")
+    edu_institutions = form.getlist("institution[]")
+    edu_years = form.getlist("year_of_passing[]")
+    edu_pcts = form.getlist("percentage[]")
+
     _domain_error = validate_employee_email_domain(email)
     if _domain_error:
-        flash(_domain_error, "error")
-        return redirect(tpath("/employees"))
+        return fail(f"Validation error: {_domain_error}", flash_text=_domain_error)
+    if password is not None:
+        from utils.auth import validate_new_password
+        from utils.auth import own_company_name
+        _pw_ok, _pw_err = validate_new_password(password, (emp_id, name, email, own_company_name()))
+        if not _pw_ok:
+            return fail(f"Validation error: {_pw_err}", flash_text=_pw_err)
     _seat_error = add_employee_seat_cap_check()
     if _seat_error:
-        flash(_seat_error, "error")
-        return redirect(tpath("/employees"))
+        return fail(f"Seat limit: {_seat_error}", 403, flash_text=_seat_error)
+
+    # Photo is optional, and any valid image is accepted (no face-detection
+    # requirement); face attendance needs a clear face photo, which can be
+    # uploaded later. It is checked now but written only once the employee
+    # row exists: the photo path is named by the employee ID, and an ID that
+    # is already taken used to have its owner's check-in photo replaced
+    # before the insert failed.
+    # A plain check, not bool(): Semgrep's nan-injection gate in CI flags
+    # any bool()/float() of request data, and blocks the pipeline.
+    has_photo = face_file is not None and face_file.filename not in (None, "")
+    if has_photo:
+        _img_ok, _img_err = _validate_image_file(face_file, person_photo=True)
+        if not _img_ok:
+            return fail(_img_err if ": " in str(_img_err) else f"Validation error: {_img_err}", flash_text=_img_err)
 
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
+    try:
+        # Which HR manages this employee: any HR with dashboard access
+        # (blueprints/hr_team.hr_choices), checked rather than trusted. An HR
+        # adding someone is the default (an unknown choice falls back to
+        # themselves); an admin may leave it unset. Changing it later is
+        # admin-only.
+        from blueprints.hr_team import is_assignable_hr
+        assigned_hr_username = text("assigned_hr_username") or None
+        if assigned_hr_username and not is_assignable_hr(cursor, assigned_hr_username):
+            assigned_hr_username = None
+        if actor_role == HR_ROLE and not assigned_hr_username:
+            assigned_hr_username = actor
 
-    # Which HR this new employee is managed by: any HR with dashboard access
-    # (blueprints/hr_team.hr_choices), checked here rather than trusted as
-    # free text. An HR adding someone may hand them to another HR, and is
-    # the default (an unknown choice falls back to themselves); an admin may
-    # also leave it unset (unassigned: only admins see the employee until an
-    # HR is assigned). Changing it later is an admin-only action.
-    from blueprints.hr_team import is_assignable_hr
-    assigned_hr_username = request.form.get("assigned_hr_username", "").strip() or None
-    if assigned_hr_username and not is_assignable_hr(cursor, assigned_hr_username):
-        assigned_hr_username = None
-    if session.get("admin_role") == HR_ROLE and not assigned_hr_username:
-        assigned_hr_username = session.get("admin_username")
+        # A taken ID with a number steps to the next free one.
+        cursor.execute("SELECT employee_id FROM employees WHERE employee_id=%s", (emp_id,))
+        if cursor.fetchone():
+            prefix, _digits = _split_emp_id(emp_id)
+            if prefix and _digits:
+                emp_id = _next_emp_id(prefix, _max_emp_seq(cursor, prefix), emp_id)
 
-    # Auto-increment emp_id if already taken
-    cursor.execute("SELECT employee_id FROM employees WHERE employee_id=%s", (emp_id,))
-    if cursor.fetchone():
+        auto_pass = None
+        if password is None:
+            auto_pass = waf_safe_token(8)
+        hashed_pwd = generate_password_hash(password if password is not None else auto_pass)
+        force_change = 1 if password is None else 0
+
         prefix, _digits = _split_emp_id(emp_id)
-        if prefix and _digits:
-            emp_id = _next_emp_id(prefix, _max_emp_seq(cursor, prefix), emp_id)
-
-    # Photo is optional when adding an employee, and any valid image is
-    # accepted (no face-detection requirement). Face attendance still needs a
-    # clear face photo, which can be uploaded later from the employee page.
-    # It is checked now but written only once the employee row exists: the
-    # photo path is named by the employee ID, and an ID that is already
-    # taken (one with no number to step on, such as "JOHN") used to have its
-    # owner's check-in photo replaced before the insert failed.
-    file = request.files.get("face")
-    # A plain check, not bool(): Semgrep's nan-injection gate in CI flags
-    # any bool()/float() of request data, and blocks the pipeline.
-    has_photo = file is not None and file.filename not in (None, "")
-    if has_photo:
-        _img_ok, _img_err = _validate_image_file(file, person_photo=True)
-        if not _img_ok:
-            flash(_img_err, "error")
-            cursor.close()
-            db.close()
-            return redirect(tpath("/employees"))
-
-    auto_pass = waf_safe_token(8)
-    hashed_pwd = generate_password_hash(auto_pass)
-
-    # Retry up to 5 times in case of duplicate ID collision
-    prefix, _digits = _split_emp_id(emp_id)
-    if not prefix:
-        prefix = emp_id
-    registered = False
-    for _attempt in range(5):
-        qr_path = generate_qr(emp_id)
-        try:
-            # Authoritative, lock-protected recheck immediately before the
-            # INSERT, wrapped in an explicit transaction() (not just the
-            # same cursor) -- the pooled connection defaults to
-            # autocommit=True (database.py's _borrow_connection()), so
-            # without this the FOR UPDATE lock taken inside
-            # add_employee_seat_cap_check() would release itself the
-            # instant that one SELECT statement finished, before this
-            # INSERT ever ran, and the race would still be wide open. The
-            # earlier add_employee_seat_cap_check() call above (no
-            # cursor, own connection) is only a cheap UX preflight and
-            # does NOT prevent two concurrent requests both passing it
-            # before either has inserted -- see that function's docstring.
-            _seat_error = None
-            with transaction(db):
-                _seat_error = add_employee_seat_cap_check(cursor)
-                if not _seat_error:
-                    _mgr_id = request.form.get("manager_id", "").strip() or None
-                    _mgr_name = request.form.get("manager_name", "").strip() or None
-                    _dept = request.form.get("department", "").strip() or None
-                    _enc_email, _email_bidx = encrypt_contact("email", email)
-                    _enc_phone, _phone_bidx = encrypt_contact("phone", phone)
-                    cursor.execute(
-                        "INSERT INTO employees (name, employee_id, email, email_bidx, role, phone, phone_bidx, "
-                        "face_image, qr_code, password, "
-                        "date_of_joining, work_mode, work_lat, work_lon, company_id, manager_id, manager_name, department, "
-                        "shift_id, gender, dob, blood_group, address, city, state, pincode, "
-                        "emergency_contact_name, emergency_contact_phone, emergency_contact_relation, "
-                        "aadhar_number, pan_number, bank_name, bank_account, bank_ifsc, uan_number, "
-                        "assigned_hr_username, access_role, force_pin_change) "
-                        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,"
-                        "%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1)",
-                        (name, emp_id, _enc_email, _email_bidx, role, _enc_phone, _phone_bidx,
-                         None, qr_path, hashed_pwd,
-                         date_of_joining, work_mode, work_lat, work_lon, company_id,
-                         _mgr_id, _mgr_name, _dept, shift_id,
-                         gender, dob, blood_group, address, city, state, pincode,
-                         ec_name, ec_phone, ec_relation,
-                         aadhar, pan, bank_name, bank_account, bank_ifsc, uan, assigned_hr_username,
-                         access_role)
-                    )
-            if _seat_error:
-                cursor.close()
-                db.close()
-                flash(_seat_error, "error")
-                return redirect(tpath("/employees"))
-            _enroll_fingerprint_from_form(emp_id, cursor, db)
-            assign_leave_balances_for_employee(cursor, emp_id)
-            for _deg, _inst, _yr, _pct in zip(edu_degrees, edu_institutions, edu_years, edu_pcts):
-                _deg, _inst = _deg.strip(), _inst.strip()
-                if _deg and _inst:
-                    cursor.execute(
-                        "INSERT INTO employee_education (employee_id, degree, institution, year_of_passing, percentage) "
-                        "VALUES (%s,%s,%s,%s,%s)",
-                        (emp_id, _deg, _inst, _yr.strip() or None, _pct.strip() or None)
-                    )
-            if salary_per_day is not None:
-                cursor.execute(
-                    "INSERT INTO salary_config (employee_id, salary_per_day, monthly_ctc) VALUES (%s,%s,%s) "
-                    "ON CONFLICT (employee_id) DO UPDATE SET salary_per_day=%s, monthly_ctc=%s",
-                    (emp_id, encrypt_amount(salary_per_day), encrypt_amount(monthly_salary),
-                     encrypt_amount(salary_per_day), encrypt_amount(monthly_salary))
-                )
-            db.commit()
-            registered = True
-            break
-        except psycopg2.IntegrityError:
-            db.rollback()
-            # Find next available ID and retry
-            emp_id = _next_emp_id(prefix, _max_emp_seq(cursor, prefix), emp_id)
-
-    if registered and has_photo:
-        try:
-            filepath = face_photo_path(emp_id)
-            file.stream.seek(0)
-            save_upload(file, filepath)
-            cursor.execute("UPDATE employees SET face_image=%s WHERE employee_id=%s", (filepath, emp_id))
-            db.commit()
-        except Exception as exc:
-            app_log.warning("Photo for new employee %s couldn't be saved: %s", emp_id, exc, exc_info=True)
-            flash("The photo couldn't be saved: upload it again from the employee's page.", "error")
-    if registered:
-        flash(f"Employee '{name}' registered! ID: {emp_id} | Password: {auto_pass}", "success")
-        if session.get("admin_role") == HR_ROLE and assigned_hr_username != session.get("admin_username"):
-            from blueprints.hr_team import hr_label
-            flash(f"{name} is assigned to {hr_label(cursor, assigned_hr_username)}, who manages them from now on.",
-                  "success")
-        # Auto-assign default onboarding template if configured
-        if assign_default_onboarding(cursor, db, emp_id):
-            flash("Onboarding checklist auto-assigned.", "success")
-        if email:
+        if not prefix:
+            prefix = emp_id
+        registered = False
+        for _attempt in range(5):
+            qr_path = generate_qr(emp_id)
             try:
-                if _send_welcome_credentials_email(emp_id, name, email, auto_pass):
-                    flash(f"Credentials email sent to {email}", "success")
+                # Authoritative, lock-protected seat recheck immediately
+                # before the INSERT, inside an explicit transaction() -- the
+                # pooled connection autocommits, so without it the FOR UPDATE
+                # lock in add_employee_seat_cap_check() would release before
+                # the INSERT ran. The earlier check is only a UX preflight.
+                _seat_error = None
+                with transaction(db):
+                    _seat_error = add_employee_seat_cap_check(cursor)
+                    if not _seat_error:
+                        _enc_email, _email_bidx = encrypt_contact("email", email)
+                        _enc_phone, _phone_bidx = encrypt_contact("phone", phone)
+                        cursor.execute(
+                            "INSERT INTO employees (name, employee_id, email, email_bidx, role, phone, phone_bidx, "
+                            "face_image, qr_code, password, "
+                            "date_of_joining, work_mode, work_lat, work_lon, company_id, manager_id, manager_name, "
+                            "department, shift_id, gender, dob, blood_group, address, city, state, pincode, "
+                            "emergency_contact_name, emergency_contact_phone, emergency_contact_relation, "
+                            "aadhar_number, pan_number, bank_name, bank_account, bank_ifsc, uan_number, "
+                            "assigned_hr_username, access_role, force_pin_change) "
+                            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,"
+                            "%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,NULL,%s)",
+                            (name, emp_id, _enc_email, _email_bidx, role, _enc_phone, _phone_bidx,
+                             None, qr_path, hashed_pwd,
+                             date_of_joining, work_mode, work_lat, work_lon, company_id,
+                             text("manager_id") or None, text("manager_name") or None,
+                             text("department") or None, shift_id,
+                             gender, dob, blood_group, address, city, state, pincode,
+                             ec_name, ec_phone, ec_relation,
+                             aadhar, pan, bank_name, bank_account, bank_ifsc, uan, assigned_hr_username,
+                             force_change)
+                        )
+                if _seat_error:
+                    return fail(f"Seat limit: {_seat_error}", 403, flash_text=_seat_error)
+                _enroll_fingerprint_from_form(emp_id, cursor, db)
+                assign_leave_balances_for_employee(cursor, emp_id)
+                for _deg, _inst, _yr, _pct in zip(edu_degrees, edu_institutions, edu_years, edu_pcts):
+                    _deg, _inst = _deg.strip(), _inst.strip()
+                    if _deg and _inst:
+                        cursor.execute(
+                            "INSERT INTO employee_education (employee_id, degree, institution, year_of_passing, "
+                            "percentage) VALUES (%s,%s,%s,%s,%s)",
+                            (emp_id, _deg, _inst, _yr.strip() or None, _pct.strip() or None)
+                        )
+                if salary_per_day is not None:
+                    cursor.execute(
+                        "INSERT INTO salary_config (employee_id, salary_per_day, monthly_ctc) VALUES (%s,%s,%s) "
+                        "ON CONFLICT (employee_id) DO UPDATE SET salary_per_day=%s, monthly_ctc=%s",
+                        (emp_id, encrypt_amount(salary_per_day), encrypt_amount(monthly_salary),
+                         encrypt_amount(salary_per_day), encrypt_amount(monthly_salary))
+                    )
+                db.commit()
+                registered = True
+                break
+            except psycopg2.IntegrityError:
+                db.rollback()
+                # Find the next available ID and retry.
+                emp_id = _next_emp_id(prefix, _max_emp_seq(cursor, prefix), emp_id)
+
+        if not registered:
+            return fail("Save failed: registration failed. Please try again.", 500,
+                        flash_text="Registration failed. Please try again.")
+
+        if has_photo:
+            try:
+                filepath = face_photo_path(emp_id)
+                face_file.stream.seek(0)
+                save_upload(face_file, filepath)
+                cursor.execute("UPDATE employees SET face_image=%s WHERE employee_id=%s", (filepath, emp_id))
+                db.commit()
             except Exception as exc:
-                app_log.warning("Welcome-credentials email failed for %s (%s): %s", emp_id, _mask_email(email), exc, exc_info=True)
-    else:
-        flash("Registration failed. Please try again.", "error")
-    cursor.close()
-    db.close()
-    if registered:
-        notify_employee_added()
+                app_log.warning("Photo for new employee %s couldn't be saved: %s", emp_id, exc, exc_info=True)
+                notes.append(("The photo couldn't be saved: upload it again from the employee's page.", "error"))
+        if auto_pass:
+            notes.append((f"Employee '{name}' registered! ID: {emp_id} | Password: {auto_pass}", "success"))
+        else:
+            notes.append((f"Employee '{name}' registered! ID: {emp_id}", "success"))
+        if actor_role == HR_ROLE and assigned_hr_username != actor:
+            from blueprints.hr_team import hr_label
+            notes.append((f"{name} is assigned to {hr_label(cursor, assigned_hr_username)}, "
+                          "who manages them from now on.", "success"))
+        # Auto-assign the default onboarding template if configured.
+        if assign_default_onboarding(cursor, db, emp_id):
+            notes.append(("Onboarding checklist auto-assigned.", "success"))
+    finally:
+        cursor.close()
+        db.close()
+
+    if email:
+        try:
+            if _send_welcome_credentials_email(emp_id, name, email, password if password is not None else auto_pass,
+                                               must_change=password is None):
+                notes.append((f"Credentials email sent to {email}", "success"))
+        except Exception as exc:
+            app_log.warning("Welcome-credentials email failed for %s (%s): %s", emp_id, _mask_email(email), exc,
+                            exc_info=True)
+    notify_employee_added()
+    return {"ok": True, "status": 200, "msg": f"Employee '{name}' registered. ID: {emp_id}", "emp_id": emp_id,
+            "name": name, "password": auto_pass, "notes": notes}
+
+
+@employees_bp.route("/add_employee_page", methods=["POST"])
+@admin_required
+@require_access("employees", "edit")
+def add_employee_page():
+    result = create_employee(request.form, request.files.get("face"))
+    for msg, category in result["notes"]:
+        flash(msg, category)
+    if result["ok"]:
         # ?new= lets templates/employees.html jump to (and highlight) the new
         # row -- the table is paged 20 at a time in name order, so a new
         # hire usually lands on a later page and looked like it was missing.
-        return redirect(tpath("/employees") + "?" + urlencode({"new": emp_id}))
+        return redirect(tpath("/employees") + "?" + urlencode({"new": result["emp_id"]}))
     return redirect(tpath("/employees"))
 
 

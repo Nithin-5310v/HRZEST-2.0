@@ -6,28 +6,26 @@ last routes drained out of app.py, which now holds only shared setup
 (init_db, error handlers, before/after_request hooks, template filters)."""
 import time
 import secrets
-from datetime import date
 from flask import Blueprint, request, session, jsonify, render_template, redirect, Response, g, current_app, flash
 from extensions import limiter, app_log, log_security_event
-from database import get_db_connection, transaction
+from database import get_db_connection
 from utils.auth import (
     admin_required,
     api_required, api_require_access, api_role_required, HR_ROLE, check_password_hash, generate_password_hash, password_needs_rehash, _hash_token,
     _check_login_lockout, _record_login_failure, _clear_login_failures,
-    validate_new_password, own_company_name, dummy_password_check, _mask_identifier, stamp_password_version,
+    dummy_password_check, _mask_identifier, stamp_password_version,
     turnstile_enabled, _TURNSTILE_SITE_KEY, employment_ended_on, access_ended_message,
 )
 from utils.login_otp import issue_challenge, verify_challenge
 from utils.totp import send_mfa_login_email
 from utils.helpers import (
-    _db, get_auth_config, validate_employee_email_domain,
-    get_pending_counts, tpath, add_employee_seat_cap_check,
-    get_company_settings, _safe_app_url, company_today, encrypt_contact, csp_nonce_attr,
+    _db, get_auth_config,
+    get_pending_counts, tpath,
+    get_company_settings, _safe_app_url, company_today, csp_nonce_attr,
     admin_actor, can_access,
 )
 from utils.plan_limits import get_tenant_employee_count, calculate_price, format_price_inr, get_billing_snapshot
 from utils.email_utils import public_contact_email
-from utils.billing_notices import notify_employee_added
 from utils.session_risk import is_session_compromised, ensure_session_id
 from utils.session_cutoff import issued_before_cutoff_sql
 from utils.data_cache import data_cache
@@ -1044,117 +1042,42 @@ def api_employee_logout():
 @api_required
 @api_require_access("employees", "edit")
 def api_employee_signup():
-    """The app's admin Add Employee (mobile/src/api/client.js's addEmployee):
-    creates an employee with the password the admin typed. Needs an admin
-    token, like /api/employees and the web's /add_employee_page -- open, it
-    let anyone who knew a company's URL create themselves an employee,
-    including role "HR" or "Manager", which auth.py's
-    _finish_employee_login() turns into admin-panel access."""
-    data = request.get_json() or {}
-    emp_id = data.get("employee_id", "").strip().upper()
-    name = data.get("name", "").strip()
-    email = data.get("email", "").strip() or None
-    password = data.get("password", "").strip()
-    role = data.get("role", "Employee").strip()
-    department = data.get("department", "Engineering").strip()
-    phone = (data.get("phone") or "").strip() or None
-    date_of_joining = (data.get("date_of_joining") or "").strip() or None
-
-    if not emp_id or not name or not password:
-        return jsonify({"ok": False, "msg": "Employee ID, Full Name, and Password are required."}), 400
-    if date_of_joining:
-        try:
-            date.fromisoformat(date_of_joining)
-        except ValueError:
-            return jsonify({"ok": False, "msg": "Date of joining must be in YYYY-MM-DD format."}), 400
-
-    _pw_ok, _pw_err = validate_new_password(password, (emp_id, name, email, own_company_name()))
-    if not _pw_ok:
-        return jsonify({"ok": False, "msg": _pw_err}), 400
-
-    _domain_error = validate_employee_email_domain(email)
-    if _domain_error:
-        return jsonify({"ok": False, "msg": _domain_error}), 400
-
-    # Same paid-seat cap blueprints/employees.py's add_employee_page() and
-    # api_register_employee() already enforce on the web/token-authenticated
-    # admin-add-employee paths -- this is the endpoint the mobile app's own
-    # admin "Add Employee" screen calls (see mobile/src/api/client.js's
-    # addEmployee()), so without this check a tenant's plan-limit cap was
-    # only ever real on the web, not on mobile.
-    _seat_error = add_employee_seat_cap_check()
-    if _seat_error:
-        return jsonify({"ok": False, "msg": _seat_error}), 403
-
-    db = None
-    cursor = None
-    try:
-        db = get_db_connection()
-        cursor = db.cursor(buffered=True)
-        cursor.execute("SELECT 1 FROM employees WHERE employee_id=%s", (emp_id,))
-        if cursor.fetchone():
-            cursor.close()
-            db.close()
-            return jsonify({"ok": False, "msg": f"Employee ID '{emp_id}' is already registered."}), 400
-
-        # Authoritative, lock-protected recheck immediately before the
-        # INSERT, wrapped in an explicit transaction() -- the pooled
-        # connection defaults to autocommit=True, so without an explicit
-        # transaction the FOR UPDATE lock taken inside
-        # add_employee_seat_cap_check() would release itself the instant
-        # that one SELECT statement finished, before this INSERT ever
-        # ran, and the race would still be wide open. The earlier
-        # add_employee_seat_cap_check() call above (no cursor, own
-        # connection) is only a cheap UX preflight -- see that function's
-        # docstring.
-        hashed_pw = generate_password_hash(password)
-        _seat_error = None
-        with transaction(db):
-            _seat_error = add_employee_seat_cap_check(cursor)
-            if not _seat_error:
-                _enc_email, _email_bidx = encrypt_contact("email", email)
-                _enc_phone, _phone_bidx = encrypt_contact("phone", phone)
-                cursor.execute(
-                    "INSERT INTO employees (employee_id, name, email, email_bidx, role, department, phone, "
-                    "phone_bidx, password, date_of_joining) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, COALESCE(%s::date, NOW()))",
-                    (emp_id, name, _enc_email, _email_bidx, role, department, _enc_phone, _phone_bidx,
-                     hashed_pw, date_of_joining)
-                )
-        if _seat_error:
-            cursor.close()
-            db.close()
-            return jsonify({"ok": False, "msg": _seat_error}), 403
-        cursor.close()
-        db.close()
-        notify_employee_added()
-        if email:
-            # The same welcome as the website's Add Employee: sign-in link,
-            # Employee ID, the password the admin typed, and a set-password
-            # link. This account isn't made to change it at first sign-in.
-            from blueprints.employees import _send_welcome_credentials_email
-            try:
-                _send_welcome_credentials_email(emp_id, name, email, password, must_change=False)
-            except Exception:
-                app_log.error("api_employee_signup: welcome email failed", exc_info=True)
-        return jsonify({
-            "ok": True,
-            "msg": f"Employee account for {name} ({emp_id}) created successfully! You can now sign in.",
-            "employee_id": emp_id
-        })
-    except Exception as exc:
-        app_log.error("api_employee_signup failed: %s", exc)
-        if cursor:
-            try:
-                cursor.close()
-            except Exception as _close_exc:
-                app_log.debug("api_employee_signup error-path cursor.close() failed: %s", _close_exc)
-        if db:
-            try:
-                db.close()
-            except Exception as _close_exc:
-                app_log.debug("api_employee_signup error-path db.close() failed: %s", _close_exc)
-        return jsonify({"ok": False, "msg": "Could not register employee. Please try again."}), 500
+    """The app's admin Add Employee (mobile/src/api/client.js's addEmployee),
+    through the website's own create_employee() (blueprints/employees/
+    registration.py): the same fields, seat cap, assigned HR, QR code,
+    leave balances, onboarding and welcome email. Needs an admin token with
+    Employees edit access -- open, it once let anyone who knew a company's
+    URL create themselves an employee. The admin may type the starting
+    password (it must meet the password rule) or leave it blank for a
+    random one the employee changes at first sign-in, shown once here as
+    the website shows it. The monthly salary is taken only with Payroll
+    edit access."""
+    from werkzeug.datastructures import MultiDict
+    from blueprints.employees.registration import create_employee
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"ok": False, "msg": "Validation error: send the employee's details."}), 400
+    form = MultiDict()
+    for key, value in data.items():
+        if key in ("password", "face"):
+            continue
+        if isinstance(value, list):
+            form.setlist(key, ["" if v is None else str(v) for v in value])
+        elif not isinstance(value, dict):
+            form[key] = "" if value is None else str(value)
+    # The app sends employee_id (upper-case); the web form calls it emp_id.
+    if "emp_id" not in form:
+        form["emp_id"] = str(data.get("employee_id") or "").strip().upper()
+    password = str(data.get("password") or "").strip() or None
+    allow_salary = can_access("payroll", "edit", role=admin_actor()[1])
+    result = create_employee(form, None, password=password, allow_salary=allow_salary)
+    if not result["ok"]:
+        return jsonify({"ok": False, "msg": result["msg"]}), result["status"]
+    body = {"ok": True, "msg": result["msg"], "employee_id": result["emp_id"],
+            "notes": [m for m, _cat in result["notes"]]}
+    if result["password"]:
+        body["initial_password"] = result["password"]
+    return jsonify(body)
 
 
 def _render_workspace_setup():

@@ -3,6 +3,7 @@ import { Alert } from 'react-native';
 import { API_BASE_URL } from '../config';
 import { secureGetItem, secureSetItem } from '../utils/secureStorage';
 import { normalizeApiError } from './errors';
+import { EDITABLE_KEYS } from '../utils/employeeForm';
 
 const client = axios.create({ baseURL: API_BASE_URL, timeout: 10000 });
 
@@ -498,6 +499,9 @@ export const clearNotifications = () => client.post('/api/notifications/clear');
 export const clearEmployeeNotifications = () => client.post('/api/employee/notifications/clear');
 
 // ── Admin: Staff & Settings & AI ──────────────────────────────────
+// The website's Add Employee: the basics, plus `extra` -- the rest of the
+// form in the server's names (utils/employeeForm.addExtras). A blank
+// password gets a random one, sent back once as initial_password.
 export const addEmployee = (employeeData) =>
   client.post('/api/employee/signup', {
     employee_id: (employeeData.employee_id || employeeData.emp_id || '').toUpperCase(),
@@ -508,7 +512,16 @@ export const addEmployee = (employeeData) =>
     department: employeeData.department || '',
     phone: employeeData.phone || '',
     date_of_joining: employeeData.date_of_joining || '',
+    ...(employeeData.extra || {}),
   });
+
+// The website's employee profile: details (ID and bank numbers masked below
+// the owner), this month's attendance, leave, tickets, shift and HR.
+export const fetchEmployeeDetail = (empId) => client.get(`/api/employees/${encodeURIComponent(empId)}`);
+
+// The Add / Edit form's pickers: departments, shifts, managers, HRs, and
+// whether salary can be set.
+export const fetchEmployeeFormOptions = () => client.get('/api/employees/form_options');
 // forgotPassword, resetPassword, addHoliday, deleteHoliday stay removed --
 // their routes (/api/forgot-password, /api/reset-password,
 // /api/holidays/add, /api/holidays/<id>/delete) don't exist anywhere in
@@ -520,13 +533,15 @@ export const addEmployee = (employeeData) =>
 // api_delete_employee (DELETE), both at /api/employees/<emp_id> (RESTful
 // method dispatch on one path, not a /edit or /delete suffix, which is
 // why an earlier pass here concluded they didn't exist).
-export const editEmployee = (empId, employeeData) =>
-  client.put(`/api/employees/${empId}`, {
-    name: employeeData.name,
-    email: employeeData.email,
-    role: employeeData.role,
-    date_of_joining: employeeData.date_of_joining,
+// Only the website's edit-form fields are sent (EDITABLE_KEYS), and only
+// those on the object: the server changes just the fields it gets.
+export const editEmployee = (empId, employeeData) => {
+  const body = {};
+  EDITABLE_KEYS.forEach((k) => {
+    if (employeeData && employeeData[k] !== undefined) body[k] = employeeData[k];
   });
+  return client.put(`/api/employees/${empId}`, body);
+};
 
 export const deleteEmployee = (empId) => client.delete(`/api/employees/${empId}`);
 

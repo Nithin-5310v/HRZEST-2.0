@@ -29,9 +29,16 @@ import AdminHeader from "../../components/admin/AdminHeader";
 import AdminSearchBar from "../../components/admin/AdminSearchBar";
 import {
   fetchEmployees, addEmployee, uploadPhotoForEmployee, getPhotoUrl, fetchBillingStatus,
-  editEmployee, deleteEmployee, sendEmailBlast,
+  editEmployee, deleteEmployee, sendEmailBlast, fetchEmployeeDetail, fetchEmployeeFormOptions,
 } from "../../api/client";
 import { useTheme } from "../../store/ThemeContext";
+import { useAuth } from "../../store/AuthContext";
+import { canAccess } from "../../utils/access";
+import EmployeeExtraFields from "../../components/admin/EmployeeExtraFields";
+import EmployeeProfileSummary from "../../components/admin/EmployeeProfileSummary";
+import {
+  blankExtra, extraFromDetail, changedFields, addExtras, checkExtra, withManagerName,
+} from "../../utils/employeeForm";
 
 import SaasFilterSheet from "../../components/common/SaasFilterSheet";
 import { localISODate } from "../../utils/dates";
@@ -62,6 +69,33 @@ export default function EmployeesScreen({ navigation, route }) {
 
   // Add Employee Form State
   const [addModalVisible, setAddModalVisible] = useState(false);
+  // The rest of the website's form (utils/employeeForm), its pickers, and
+  // the employee's current values when editing (only changes are sent).
+  const { user } = useAuth();
+  const canEditStaff = canAccess(user, "employees", "edit", true);
+  const [formOptions, setFormOptions] = useState(null);
+  const [addExtra, setAddExtra] = useState(blankExtra());
+  const [editExtra, setEditExtra] = useState(blankExtra());
+  const [editPhone, setEditPhone] = useState("");
+  const [editOriginal, setEditOriginal] = useState(null);
+  const [editLoading, setEditLoading] = useState(false);
+  const loadFormOptions = async () => {
+    if (formOptions) return formOptions;
+    try {
+      const res = await fetchEmployeeFormOptions();
+      if (res?.data?.ok) {
+        setFormOptions(res.data);
+        return res.data;
+      }
+    } catch {
+      // Older server or offline: the pickers stay empty; typed fields still work.
+    }
+    return null;
+  };
+  const openAddModal = () => {
+    setAddModalVisible(true);
+    loadFormOptions();
+  };
   const [newEmpId, setNewEmpId] = useState("");
   const [newEmpName, setNewEmpName] = useState("");
   const [newEmpRole, setNewEmpRole] = useState("");
@@ -265,8 +299,13 @@ export default function EmployeesScreen({ navigation, route }) {
     const empIdTrim = newEmpId.trim().toUpperCase();
     const empNameTrim = newEmpName.trim();
     const empPassTrim = newEmpPassword.trim();
-    if (!empIdTrim || !empNameTrim || !empPassTrim) {
-      Alert.alert("Input Required", "Employee ID, Full Name and Password are required.");
+    if (!empIdTrim || !empNameTrim) {
+      Alert.alert("Input Required", "Validation error: Employee ID and Full Name are required.");
+      return;
+    }
+    const extraProblem = checkExtra(addExtra);
+    if (extraProblem) {
+      Alert.alert("Check the details", extraProblem);
       return;
     }
     setSubmitting(true);
@@ -279,6 +318,9 @@ export default function EmployeesScreen({ navigation, route }) {
       email: newEmpEmail.trim(),
       phone: newEmpPhone.trim() || "",
       date_of_joining: newEmpDoj.trim(),
+      extra: addExtras(withManagerName(addExtra, formOptions?.managers), {
+        canSetSalary: !!formOptions?.can_set_salary, canReassignHr: !!formOptions?.can_reassign_hr,
+      }),
     };
 
     // Real API call first -- only treat this as a success (and only cache
@@ -300,9 +342,11 @@ export default function EmployeesScreen({ navigation, route }) {
       return;
     }
 
+    // A taken numbered ID steps to the next free one, as on the website.
+    const savedId = res.data.employee_id || empIdTrim;
     const newStaffObj = {
-      id: empIdTrim,
-      employee_id: empIdTrim,
+      id: savedId,
+      employee_id: savedId,
       name: empNameTrim,
       email: payload.email,
       role: payload.role,
@@ -313,19 +357,19 @@ export default function EmployeesScreen({ navigation, route }) {
       has_photo: !!newEmpPhoto,
     };
     // Shown at once; loadData() below replaces it with the server's record.
-    setEmployees((prev) => [newStaffObj, ...prev.filter((e) => (e.employee_id || e.id) !== empIdTrim)]);
+    setEmployees((prev) => [newStaffObj, ...prev.filter((e) => (e.employee_id || e.id) !== savedId)]);
 
     let photoFailed = null;
     if (newEmpPhoto) {
       try {
         const formData = new FormData();
-        formData.append("employee_id", empIdTrim);
+        formData.append("employee_id", savedId);
         formData.append("photo", {
           uri: newEmpPhoto,
-          name: `${empIdTrim}.jpg`,
+          name: `${savedId}.jpg`,
           type: "image/jpeg",
         });
-        const up = await uploadPhotoForEmployee(empIdTrim, formData).catch((e) => e?.response || null);
+        const up = await uploadPhotoForEmployee(savedId, formData).catch((e) => e?.response || null);
         if (!up?.data?.ok) {
           photoFailed = up?.data?.msg ||
             "Photo not uploaded: couldn't reach the server. Check your connection and try again.";
@@ -340,7 +384,10 @@ export default function EmployeesScreen({ navigation, route }) {
 
     Alert.alert(
       "Staff Registered 🎉",
-      `Employee '${empNameTrim}' (${empIdTrim}) registered successfully!\n\nDefault Password: ${empPassTrim}`
+      `Employee '${empNameTrim}' (${savedId}) registered successfully!`
+        + (res.data.initial_password
+          ? `\n\nStarting password: ${res.data.initial_password}\nThey'll be asked to change it at first sign-in.`
+          : `\n\nStarting password: the one you typed.`)
         + (photoFailed ? `\n\nPhoto not saved: ${photoFailed} Add it from the employee's profile.` : "")
     );
     setAddModalVisible(false);
@@ -353,17 +400,44 @@ export default function EmployeesScreen({ navigation, route }) {
     setNewEmpDoj(localISODate());
     setNewEmpPassword("");
     setNewEmpPhoto(null);
+    setAddExtra(blankExtra());
     setSubmitting(false);
   };
 
-  const openEditModal = (emp) => {
-    setEditEmpId(emp.employee_id || emp.id);
+  const openEditModal = async (emp) => {
+    const id = emp.employee_id || emp.id;
+    setEditEmpId(id);
     setEditEmpName(emp.name || "");
     setEditEmpEmail(emp.email || "");
     setEditEmpRole(emp.role || "");
     setEditEmpDoj(emp.date_of_joining || "");
+    setEditPhone(emp.phone || "");
+    setEditExtra(blankExtra());
+    setEditOriginal(null);
     setSelectedEmp(null);
     setEditModalVisible(true);
+    setEditLoading(true);
+    loadFormOptions();
+    try {
+      const res = await fetchEmployeeDetail(id);
+      const d = res?.data?.employee;
+      if (d) {
+        const basics = { name: d.name || "", email: d.email || "", role: d.role || "",
+          date_of_joining: d.date_of_joining || "", phone: d.phone || "" };
+        const extra = extraFromDetail(d);
+        setEditEmpName(basics.name);
+        setEditEmpEmail(basics.email);
+        setEditEmpRole(basics.role);
+        setEditEmpDoj(basics.date_of_joining);
+        setEditPhone(basics.phone);
+        setEditExtra(extra);
+        setEditOriginal({ ...basics, ...extra });
+      }
+    } catch {
+      // Older server: only the basics can be edited (as before).
+    } finally {
+      setEditLoading(false);
+    }
   };
 
   const handleEditEmployeeSubmit = async () => {
@@ -372,13 +446,26 @@ export default function EmployeesScreen({ navigation, route }) {
       Alert.alert("Input Required", "Full Name is required.");
       return;
     }
+    const extraProblem = checkExtra(editExtra);
+    if (extraProblem) {
+      Alert.alert("Check the details", extraProblem);
+      return;
+    }
+    const basics = { name: nameTrim, email: editEmpEmail.trim(), role: editEmpRole.trim(),
+      date_of_joining: editEmpDoj.trim() };
+    let payload;
+    if (editOriginal) {
+      payload = withManagerName(changedFields(editOriginal, { ...basics, ...editExtra, phone: editPhone }),
+        formOptions?.managers);
+      if (!formOptions?.can_reassign_hr) delete payload.assigned_hr_username;
+      if (!Object.keys(payload).length) {
+        Alert.alert("Nothing to save", "Nothing was changed.");
+        return;
+      }
+    } else {
+      payload = basics;
+    }
     setEditSubmitting(true);
-    const payload = {
-      name: nameTrim,
-      email: editEmpEmail.trim(),
-      role: editEmpRole.trim(),
-      date_of_joining: editEmpDoj.trim(),
-    };
 
     let res;
     try {
@@ -596,7 +683,7 @@ export default function EmployeesScreen({ navigation, route }) {
                 </Text>
                 <TouchableOpacity accessibilityRole="button"
                   style={{ backgroundColor: colors.primary, paddingHorizontal: 20, paddingVertical: 11, borderRadius: 12 }}
-                  onPress={() => setAddModalVisible(true)}
+                  onPress={openAddModal}
                 >
                   <Text style={{ color: colors.onPrimary, fontWeight: "700", fontSize: 14 }}>+ Add First Staff Member</Text>
                 </TouchableOpacity>
@@ -711,6 +798,8 @@ export default function EmployeesScreen({ navigation, route }) {
                     </View>
                   </View>
 
+                  <EmployeeProfileSummary empId={selectedEmp.employee_id} />
+
                   <View style={{ flexDirection: "row", gap: 10, marginTop: 18 }}>
                     <TouchableOpacity accessibilityRole="button"
                       style={{ flex: 1, backgroundColor: colors.greenBg, borderWidth: 1, borderColor: colors.border, borderRadius: 12, paddingVertical: 10, alignItems: "center" }}
@@ -723,12 +812,14 @@ export default function EmployeesScreen({ navigation, route }) {
                       <Text style={{ color: colors.successText, fontWeight: "700", fontSize: 13 }}>ID Card</Text>
                     </TouchableOpacity>
 
+                    {canEditStaff && (
                     <TouchableOpacity accessibilityRole="button"
                       style={{ flex: 1, backgroundColor: colors.blueBg, borderWidth: 1, borderColor: colors.border, borderRadius: 12, paddingVertical: 10, alignItems: "center" }}
                       onPress={() => openEditModal(selectedEmp)}
                     >
                       <Text style={{ color: colors.primaryText, fontWeight: "700", fontSize: 13 }}>Edit</Text>
                     </TouchableOpacity>
+                    )}
 
                     <TouchableOpacity accessibilityRole="button"
                       style={{ flex: 1, backgroundColor: colors.danger, borderRadius: 12, paddingVertical: 10, alignItems: "center" }}
@@ -755,10 +846,10 @@ export default function EmployeesScreen({ navigation, route }) {
           </View>
         </Modal>
 
-        {/* Edit Employee Modal -- fields mirror what
-            blueprints/employees.py's api_edit_employee() actually accepts
-            (name/email/role/date_of_joining only -- no department/phone,
-            since the backend column set for PUT differs from POST). */}
+        {/* Edit Employee Modal -- the website's Edit Employee form: the
+            basics, phone and the extra fields (EmployeeExtraFields), filled
+            from GET /api/employees/<id>; only changed fields are sent
+            (manage.save_employee_edit on the server). */}
         <Modal visible={editModalVisible} transparent animationType="slide" onRequestClose={() => setEditModalVisible(false)}>
           <View style={{ flex: 1, backgroundColor: colors.overlay, justifyContent: "flex-end" }}>
             <View style={{ backgroundColor: colors.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 20, maxHeight: "90%" }}>
@@ -805,6 +896,22 @@ export default function EmployeesScreen({ navigation, route }) {
                   onChangeText={setEditEmpDoj}
                 />
 
+                {editLoading ? (
+                  <ActivityIndicator color={colors.primaryText} style={{ marginTop: 16 }} />
+                ) : editOriginal ? (
+                  <>
+                    <Text style={{ fontSize: 11, fontWeight: "700", color: colors.textSecondary, marginTop: 10 }}>PHONE</Text>
+                    <TextInput
+                      accessibilityLabel="Phone"
+                      style={{ backgroundColor: colors.inputBg, borderWidth: 1, borderColor: colors.borderStrong, borderRadius: 10, padding: 10, marginTop: 4, color: colors.text }}
+                      keyboardType="phone-pad"
+                      value={editPhone}
+                      onChangeText={setEditPhone}
+                    />
+                    <EmployeeExtraFields mode="edit" values={editExtra} onChange={setEditExtra} options={formOptions} />
+                  </>
+                ) : null}
+
                 <TouchableOpacity accessibilityRole="button"
                   style={{ backgroundColor: colors.primary, borderRadius: 14, paddingVertical: 14, alignItems: "center", marginTop: 20, marginBottom: 10 }}
                   onPress={handleEditEmployeeSubmit}
@@ -840,7 +947,8 @@ export default function EmployeesScreen({ navigation, route }) {
             shadowRadius: 10,
             shadowOffset: { width: 0, height: 4 },
           }}
-          onPress={() => setAddModalVisible(true)}
+          onPress={openAddModal}
+          accessibilityLabel="Add employee"
         >
           <Ionicons name="person-add" size={24} color={colors.onPrimary} />
         </TouchableOpacity>
@@ -1011,10 +1119,14 @@ export default function EmployeesScreen({ navigation, route }) {
                   onChangeText={setNewEmpRole}
                 />
 
-                <Text style={{ fontSize: 11, fontWeight: "700", color: colors.textSecondary, marginTop: 10 }}>INITIAL PASSWORD</Text>
+                <EmployeeExtraFields mode="add" values={addExtra} onChange={setAddExtra} options={formOptions}
+                  hide={["department"]} />
+
+                <Text style={{ fontSize: 11, fontWeight: "700", color: colors.textSecondary, marginTop: 14 }}>STARTING PASSWORD (OPTIONAL)</Text>
                 <TextInput
+                  accessibilityLabel="Starting password"
                   style={{ backgroundColor: colors.inputBg, borderWidth: 1, borderColor: colors.borderStrong, borderRadius: 10, padding: 10, marginTop: 4, color: colors.text }}
-                  placeholder="At least 12 characters"
+                  placeholder="Blank = a random one they change at first sign-in"
                   placeholderTextColor={colors.placeholder}
                   value={newEmpPassword}
                   onChangeText={setNewEmpPassword}
