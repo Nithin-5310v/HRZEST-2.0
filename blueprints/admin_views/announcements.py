@@ -17,6 +17,104 @@ from werkzeug.utils import secure_filename
 from . import _ANN_ALLOWED_EXT, admin_views_bp
 
 
+ANNOUNCEMENT_PRIORITIES = ("Normal", "Important", "Urgent")
+
+
+def create_announcements(title, content, priority, visibility, target_emps, f=None):
+    """Post an announcement: the website's Announcements form and the app's
+    POST /api/notifications/broadcast share this. Public goes to everyone;
+    private to each chosen employee (the caller's team only), one row each
+    with its own copy of the attachment so deleting one never removes a file
+    another still uses. post_announcement() adds the notifications and
+    emails. Returns (status, message, rows_posted)."""
+    title = (title or "").strip()
+    content = (content or "").strip()
+    priority = (priority or "Normal").strip() or "Normal"
+    visibility = (visibility or "public").strip() or "public"
+    target_emps = list(dict.fromkeys(e.strip() for e in (target_emps or []) if e and e.strip()))
+    if not title:
+        return 400, "Validation error: a title is required.", 0
+    if len(title) > 255:
+        return 400, "Validation error: the title must be 255 characters or fewer.", 0
+    if len(content) > 10000:
+        return 400, "Validation error: the message must be 10,000 characters or fewer.", 0
+    if priority not in ANNOUNCEMENT_PRIORITIES:
+        return 400, "Validation error: priority must be Normal, Important or Urgent.", 0
+    if visibility not in ("public", "private"):
+        return 400, "Validation error: send it to everyone or to chosen employees.", 0
+    if visibility == "private" and not target_emps:
+        return 400, "Validation error: select at least one employee for a private announcement.", 0
+    if visibility == "private" and any(hr_scope_denied(e) for e in target_emps):
+        # A team-scoped role writes privately only to its own people.
+        return 403, "Access denied: a private announcement can only go to employees in your team.", 0
+    attachment_name = None
+    if f is not None and f.filename:
+        ok, err = _validate_upload(f, _ANN_ALLOWED_EXT)
+        if not ok:
+            return 400, err if ": " in str(err) else f"Validation error: {err}", 0
+        attachment_name = f.filename
+
+    def _save_attachment_copy():
+        if not attachment_name:
+            return None, None
+        f.stream.seek(0)
+        rel_path = f"announcements/{uuid.uuid4()}_{secure_filename(attachment_name)}"
+        ref, err = save_private(app.root_path, f, rel_path)
+        if err:
+            app_log.warning("Announcement attachment save failed: %s", err)
+        return ref, err
+
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    try:
+        if visibility == "private":
+            cursor.execute("SELECT employee_id FROM employees WHERE employee_id = ANY(%s)", (target_emps,))
+            known = {r[0] for r in cursor.fetchall()}
+            missing = [e for e in target_emps if e not in known]
+            if missing:
+                return 400, f"Validation error: Unknown employee_id '{missing[0]}'.", 0
+        posted = 0
+        for target in ([None] if visibility == "public" else target_emps):
+            attachment_ref, err = _save_attachment_copy()
+            if attachment_name and err:
+                return 500, f"Upload failed: {err}", posted
+            post_announcement(cursor, db, title, content, priority, visibility, target,
+                              attachment_original_name=attachment_name, attachment_stored_ref=attachment_ref)
+            posted += 1
+    finally:
+        cursor.close()
+        db.close()
+    if visibility == "public":
+        return 200, "Announcement posted.", posted
+    return 200, f"Announcement posted to {posted} employee(s).", posted
+
+
+def delete_announcement(ann_id):
+    """Delete one announcement and its attachment file (the website's
+    Announcements page and the app's DELETE /api/announcements/<id>). A
+    private one addressed outside the caller's team is not theirs to
+    delete. Returns (status, message)."""
+    db = get_db_connection()
+    cursor = db.cursor(buffered=True)
+    try:
+        cursor.execute("SELECT attachment_stored_ref, COALESCE(visibility,'public'), target_employee_id "
+                       "FROM announcements WHERE id=%s", (ann_id,))
+        row = cursor.fetchone()
+        if not row or (row[1] == "private" and row[2] and hr_scope_denied(row[2])):
+            return 404, "Not found: no such announcement."
+        cursor.execute("DELETE FROM announcements WHERE id=%s", (ann_id,))
+        db.commit()
+    finally:
+        cursor.close()
+        db.close()
+    if row[0]:
+        try:
+            delete_private(row[0])
+        except Exception as exc:
+            app_log.warning("Could not remove announcement attachment %s: %s", row[0], exc)
+    return 200, "Announcement deleted."
+
+
 @admin_views_bp.route("/announcements", methods=["GET", "POST"])
 @admin_required
 @require_access("announcements")
@@ -29,92 +127,19 @@ def announcements_admin():
                            identifier=session.get("admin_username"), required="announcements:edit")
         flash("You can read announcements here, but your role can't post or delete them.", "error")
         return redirect(tpath("/announcements"))
-    # Parsed before a connection is opened: a malformed id answers 400 here.
-    ann_id = int_param(request.form.get("ann_id")) if request.form.get("action") == "delete" else None
-    db = get_db_connection()
-    cursor = db.cursor(buffered=True)
     if request.method == "POST":
         action = request.form.get("action")
         if action == "add":
-            visibility = request.form.get("visibility", "public")
-            target_emps = [e.strip() for e in request.form.getlist("target_employee_ids") if e.strip()]
-            if visibility == "private" and not target_emps:
-                flash("Please select at least one employee for a private announcement.", "error")
-                cursor.close()
-                db.close()
-                return redirect(tpath("/announcements"))
-            if visibility == "private" and any(hr_scope_denied(e) for e in target_emps):
-                # A team-scoped role writes privately only to its own people.
-                flash("A private announcement can only go to employees in your team.", "error")
-                cursor.close()
-                db.close()
-                return redirect(tpath("/announcements"))
-            title = request.form["title"]
-            content = request.form.get("content", "")
-            priority = request.form.get("priority", "Normal")
-            attachment_name = None
-            f = request.files.get("attachment")
-            if f and f.filename:
-                ok, err = _validate_upload(f, _ANN_ALLOWED_EXT)
-                if not ok:
-                    flash(err, "error")
-                    cursor.close()
-                    db.close()
-                    return redirect(tpath("/announcements"))
-                attachment_name = f.filename
-
-            def _save_attachment_copy():
-                """Each announcement row owns an independent copy of the file
-                (re-saved from the still-open upload stream) so deleting one
-                row's attachment can never remove a file another row still
-                references -- cheaper than reference-counting a shared file
-                for the handful-of-employees case this targets."""
-                if not f or not f.filename:
-                    return None, None
-                f.stream.seek(0)
-                rel_path = f"announcements/{uuid.uuid4()}_{secure_filename(attachment_name)}"
-                ref, err = save_private(app.root_path, f, rel_path)
-                if err:
-                    app_log.warning("Announcement attachment save failed: %s", err)
-                return ref, err
-
-            if visibility == "public":
-                attachment_ref, err = _save_attachment_copy()
-                if attachment_name and err:
-                    flash(f"Attachment upload failed: {err}", "error")
-                    cursor.close()
-                    db.close()
-                    return redirect(tpath("/announcements"))
-                post_announcement(cursor, db, title, content, priority, "public", None,
-                                  attachment_original_name=attachment_name, attachment_stored_ref=attachment_ref)
-                flash("Announcement posted.", "success")
-            else:
-                for target_emp in target_emps:
-                    attachment_ref, err = _save_attachment_copy()
-                    if attachment_name and err:
-                        flash(f"Attachment upload failed: {err}", "error")
-                        cursor.close()
-                        db.close()
-                        return redirect(tpath("/announcements"))
-                    post_announcement(cursor, db, title, content, priority, "private", target_emp,
-                                      attachment_original_name=attachment_name, attachment_stored_ref=attachment_ref)
-                flash(f"Announcement posted to {len(target_emps)} employee(s).", "success")
+            status, msg, _count = create_announcements(
+                request.form.get("title"), request.form.get("content", ""), request.form.get("priority", "Normal"),
+                request.form.get("visibility", "public"), request.form.getlist("target_employee_ids"),
+                request.files.get("attachment"))
+            flash(msg if status == 200 else msg.split(": ", 1)[-1], "success" if status == 200 else "error")
         elif action == "delete":
-            cursor.execute("SELECT attachment_stored_ref FROM announcements WHERE id=%s", (ann_id,))
-            row = cursor.fetchone()
-            cursor.execute("DELETE FROM announcements WHERE id=%s", (ann_id,))
-            db.commit()
-            if row and row[0]:
-                try:
-                    delete_private(row[0])
-                except Exception as exc:
-                    app_log.warning("Could not remove announcement attachment %s: %s", row[0], exc)
-            flash("Announcement deleted.", "success")
-        cursor.close()
-        db.close()
+            # A malformed id answers 400 here.
+            status, msg = delete_announcement(int_param(request.form.get("ann_id")))
+            flash(msg if status == 200 else msg.split(": ", 1)[-1], "success" if status == 200 else "error")
         return redirect(tpath("/announcements"))
-    cursor.close()
-    db.close()
     from blueprints.leave import render_hr_hub
     return render_hr_hub("announcements", "announcements")
 

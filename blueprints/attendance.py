@@ -1151,18 +1151,13 @@ def api_bulk_mark_attendance():
     return jsonify({"ok": True, "date": date_obj.isoformat(), "employees": employees})
 
 
-@attendance_bp.route("/monthly_report_export")
-@admin_required
-@require_access("attendance")
-@limiter.limit("10 per minute")
-def monthly_report_export():
-    from flask import send_file
-    year = int_param(request.args.get("year", company_today().year))
-    month = int_param(request.args.get("month", company_today().month))
-
+def monthly_attendance_workbook(year, month, active_cid=None):
+    """The website's monthly attendance report as an .xlsx (bytes, filename):
+    per employee in the caller's team (and company, when one is active) the
+    full / late / half / absent days, working days and attendance %. Shared
+    by /monthly_report_export and the app's /api/attendance/monthly_report_export."""
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
-    active_cid = session.get("active_company_id")
     _co, _co_args = co_scope_column(active_cid)
     _hr, _hr_args = hr_scope_column()
     cursor.execute(
@@ -1281,10 +1276,43 @@ def monthly_report_export():
     wb.save(buf)
     buf.seek(0)
 
-    filename = f"attendance_{year}_{month:02d}.xlsx"
+    return buf.getvalue(), f"attendance_{year}_{month:02d}.xlsx"
+
+
+@attendance_bp.route("/monthly_report_export")
+@admin_required
+@require_access("attendance")
+@limiter.limit("10 per minute")
+def monthly_report_export():
+    from flask import abort, send_file
+    year = int_param(request.args.get("year", company_today().year))
+    month = int_param(request.args.get("month", company_today().month))
+    if not 1 <= month <= 12 or not 2000 <= year <= 2100:
+        abort(400, description="Choose a month and year.")
+    data, filename = monthly_attendance_workbook(year, month, session.get("active_company_id"))
     audit_read("export_attendance_report", "attendance", f"{year}-{month:02d}", format="xlsx")
-    return send_file(buf, as_attachment=True, download_name=filename,
+    return send_file(_io.BytesIO(data), as_attachment=True, download_name=filename,
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+@attendance_bp.route("/api/attendance/monthly_report_export", methods=["GET"])
+@api_required
+@api_require_access("attendance")   # as the website's /monthly_report_export
+@limiter.limit("10 per minute")
+def api_monthly_report_export():
+    """The website's monthly attendance Excel for the app, as base64 JSON
+    for the share sheet (the caller's team only; recorded like the
+    website's export)."""
+    import base64
+    year = int_param(request.args.get("year", company_today().year))
+    month = int_param(request.args.get("month", company_today().month))
+    if not 1 <= month <= 12 or not 2000 <= year <= 2100:
+        return jsonify({"ok": False, "msg": "Validation error: choose a month (1-12) and a year."}), 400
+    data, filename = monthly_attendance_workbook(year, month)
+    audit_read("export_attendance_report", "attendance", f"{year}-{month:02d}", format="xlsx", via="api")
+    return jsonify({"ok": True, "filename": filename,
+                    "mime": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "data": base64.b64encode(data).decode("ascii")})
 
 
 @attendance_bp.route("/send_absentee_report", methods=["POST"])
