@@ -893,7 +893,11 @@
             <img class="brand-mark" src="{{ static_url('brand/hrzest-mark.svg') }}" alt="" width="40" height="40">
             <span class="brand-wordmark" style="font-size:1.6rem;">HRZest</span>
           </a>
-          <p style="margin-bottom: 1.25rem;">Biometric attendance and payroll, built for security, speed, and privacy.</p>
+          <p style="margin-bottom: 1rem;">Biometric attendance and payroll, built for security, speed, and privacy.</p>
+          <div style="display:inline-flex;align-items:center;gap:10px;padding:8px 12px;border-radius:10px;background:rgba(15,23,42,0.06);border:1px solid rgba(148,163,184,0.25);margin-bottom:1.15rem;">
+            <img src="{{ static_url('brand/magzest-logo.png') }}" alt="MAGZEST" width="28" height="28" style="border-radius:6px;object-fit:cover;">
+            <span style="font-size:0.85rem;color:var(--text-muted);">A product by <strong style="color:var(--text-main);letter-spacing:0.04em;">MAGZEST</strong></span>
+          </div>
           <div style="display: flex; flex-direction: column; gap: 0.4rem;">
             <p style="font-size: 0.9rem; color: var(--text-muted);">
               <i class="ti ti-mail" style="margin-right: 0.4rem; color: var(--accent-cyan);"></i> <a href="mailto:{{ contact_mailto() }}" style="color: var(--text-main); text-decoration: underline;">{{ support_email }}</a>
@@ -925,7 +929,7 @@
       </div>
 
       <div class="footer-bottom">
-        <div>&copy; 2026 <span class="hrzest-brand" style="font-size:0.95rem;">HRzest.com</span>. All rights reserved.</div>
+        <div>&copy; 2026 <span class="hrzest-brand" style="font-size:0.95rem;">HRzest.com</span> &middot; Done by <strong>MAGZEST</strong>. All rights reserved.</div>
         <nav class="footer-legal" aria-label="Legal" style="display:flex; flex-wrap:wrap; gap:0.4rem 1.25rem;">
           <a href="/privacy">Privacy Policy</a>
           <a href="/terms">Terms of Service</a>
