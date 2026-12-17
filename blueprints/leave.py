@@ -2444,10 +2444,18 @@ def compoff():
 @leave_bp.route("/compoff_settings", methods=["POST"])
 @role_required("admin")
 def compoff_settings():
-    min_ot = int_param(request.form.get("min_ot_minutes", 120))
-    mpd = int_param(request.form.get("minutes_per_day", 480))
-    if min_ot < 0 or mpd < 1:
-        flash("Minimum OT must be >= 0 and minutes per day must be >= 1.", "danger")
+    # Parse without int_param (which answers 400 Bad Request on junk): a bad
+    # value in this settings form should flash and redirect, not 400. Bounds: a
+    # comp-off day is 60..1440 minutes (an hour up to a full day) and the OT a
+    # comp-off needs is 0..1440 minutes; anything outside those saves nothing.
+    try:
+        min_ot = int(str(request.form.get("min_ot_minutes", "")).strip())
+        mpd = int(str(request.form.get("minutes_per_day", "")).strip())
+    except (TypeError, ValueError):
+        flash("Comp-off settings must be whole numbers of minutes.", "danger")
+        return redirect(tpath("/overtime?tab=settings"))
+    if not (0 <= min_ot <= 1440) or not (60 <= mpd <= 1440):
+        flash("Minimum OT must be 0-1440 minutes, and minutes per comp-off day 60-1440.", "danger")
         return redirect(tpath("/overtime?tab=settings"))
     db = get_db_connection()
     cursor = db.cursor(buffered=True)
