@@ -26,6 +26,7 @@ import OrgChartScreen from "../screens/admin/OrgChartScreen";
 import DepartmentsScreen from "../screens/admin/DepartmentsScreen";
 import LeavesHolidaysScreen from "../screens/admin/LeavesHolidaysScreen";
 import LeaveBalancesScreen from "../screens/admin/LeaveBalancesScreen";
+import AnnouncementsScreen from "../screens/admin/AnnouncementsScreen";
 import SeatsBillingScreen from "../screens/admin/SeatsBillingScreen";
 import RegistrationCompanyScreen from "../screens/admin/RegistrationCompanyScreen";
 import RegistrationDocumentsScreen from "../screens/admin/RegistrationDocumentsScreen";
@@ -195,6 +196,13 @@ export default function AdminBottomNavigator() {
         <Tab.Screen
           name="LeavesHolidays"
           component={LeavesHolidaysScreen}
+          options={{ tabBarItemStyle: { display: "none" } }}
+        />
+
+        {/* The website's Announcements page (More > Announcements) */}
+        <Tab.Screen
+          name="Announcements"
+          component={AnnouncementsScreen}
           options={{ tabBarItemStyle: { display: "none" } }}
         />
 

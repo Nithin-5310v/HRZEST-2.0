@@ -660,6 +660,34 @@ export const verifyDocument = (docId, action, reason = '') =>
 export const broadcastNotification = (title, message, audience = 'all') =>
   client.post('/api/notifications/broadcast', { title, message, audience });
 
+// The website's Announcements: post with a priority to everyone or to chosen
+// employees (`employee_ids`), optionally with an attachment (then FormData).
+export const postAnnouncement = ({ title, message, priority = 'Normal', employeeIds = [], attachment = null }) => {
+  if (!attachment) {
+    return client.post('/api/notifications/broadcast', {
+      title, message, priority, ...(employeeIds.length ? { employee_ids: employeeIds } : { audience: 'all' }),
+    });
+  }
+  const form = new FormData();
+  form.append('title', title);
+  form.append('message', message);
+  form.append('priority', priority);
+  employeeIds.forEach((id) => form.append('employee_ids', id));
+  form.append('attachment', attachment);
+  return client.post('/api/notifications/broadcast', form, {
+    headers: { 'Content-Type': 'multipart/form-data' }, timeout: 30000,
+  });
+};
+
+// Posted announcements (public, and private ones to your team), newest first.
+export const fetchAnnouncements = () => client.get('/api/announcements');
+
+export const deleteAnnouncement = (id) => client.delete(`/api/announcements/${id}`);
+
+// An announcement's attachment as base64 for the share sheet.
+export const fetchAnnouncementAttachment = (id) =>
+  client.get(`/api/announcements/${id}/attachment`, { timeout: 30000 });
+
 // ── Seats & Billing ───────────────────────────────────────────────
 // Employee-count-vs-plan-limit + monthly auto-debit status -- same
 // underlying data as the web app's Settings -> Billing section

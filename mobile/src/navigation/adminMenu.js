@@ -38,8 +38,8 @@ export const ADMIN_MENU = [
     title: 'Company',
     items: [
       { label: 'Analytics', icon: 'bar-chart', route: 'Analytics', module: 'reports', keywords: 'reports' },
-      { label: 'Broadcast', icon: 'megaphone', route: 'Notifications', module: 'announcements',
-        keywords: 'announcement notifications' },
+      { label: 'Announcements', icon: 'megaphone', route: 'Announcements', module: 'announcements',
+        keywords: 'broadcast notice priority attachment' },
       { label: 'Documents', icon: 'document-text', route: 'Documents', module: 'employees' },
       { label: 'Tickets', icon: 'help-buoy', route: 'Tickets', module: 'tickets', keywords: 'support helpdesk' },
     ],
