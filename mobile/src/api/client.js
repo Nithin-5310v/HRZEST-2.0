@@ -639,6 +639,24 @@ export const uploadDocumentForEmployee = (formData) =>
 
 export const deleteDocument = (docId) => client.delete(`/api/documents/${docId}`);
 
+// A document as base64 for the share sheet (your team only; recorded like
+// the website's download).
+export const fetchDocumentFile = (docId) => client.get(`/api/documents/${docId}/file`, { timeout: 30000 });
+
+// The website's expiring-documents report: expired, and expiring within `days`.
+export const fetchExpiringDocuments = (days = 30) => client.get('/api/documents/expiring', { params: { days } });
+
+// An ID / address proof for review: form fields employee_id, doc_kind, document.
+export const uploadVerificationDocument = (formData) =>
+  client.post('/api/documents/verification', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 30000,
+  });
+
+// Approve or reject a verification document (a rejection needs a reason).
+export const verifyDocument = (docId, action, reason = '') =>
+  client.post(`/api/documents/${docId}/verify`, { action, reason });
+
 export const broadcastNotification = (title, message, audience = 'all') =>
   client.post('/api/notifications/broadcast', { title, message, audience });
 
