@@ -289,7 +289,8 @@ _ASSET_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file
 _PUBLIC_ASSETS = frozenset({"login.css", "soc-login.js"})
 _PRIVATE_ASSETS = frozenset({"soc.css", "soc-core.js", "soc-views.js", "soc-analysis.js", "soc-banreview.js",
                              "soc-traffic.js", "soc-health.js",
-                             "soc-firewall.js", "soc-siem.js", "soc-watchlist.js", "soc-suppressions.js", "soc-response.js",
+                             "soc-firewall.js", "soc-siem.js", "soc-xdr.js", "soc-tools.js",
+                             "soc-watchlist.js", "soc-suppressions.js", "soc-response.js",
                              "soc-certin.js", "soc-passkeys.js"})
 
 
@@ -841,6 +842,51 @@ def api_case_note(case_id):
     return _ok(message=msg) if ok else _err(msg)
 
 
+@soc_bp.route("/socperson/api/cases/<int:case_id>/copilot")
+@soc_required("viewer")
+def api_case_copilot(case_id):
+    from utils import soc_copilot
+    c = soc_queries.case_detail(case_id)
+    if not c:
+        return _err("No such case.", 404)
+    events = []
+    if c.get("source_event_id"):
+        ev = soc_queries.event_detail(c["source_event_id"])
+        if ev:
+            events.append(ev)
+    return _ok(analysis=soc_copilot.analyze_case(c, events))
+
+
+@soc_bp.route("/socperson/api/cases/<int:case_id>/evidence")
+@soc_required("analyst")
+def api_case_evidence(case_id):
+    import hashlib
+    from utils import soc_copilot
+    c = soc_queries.case_detail(case_id)
+    if not c:
+        return _err("No such case.", 404)
+    events = []
+    if c.get("source_event_id"):
+        ev = soc_queries.event_detail(c["source_event_id"])
+        if ev:
+            events.append(ev)
+    payload = {
+        "exported_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+        "exported_by": _actor(),
+        "case": c,
+        "source_events": events,
+        "copilot": soc_copilot.analyze_case(c, events),
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    digest = hashlib.sha256(canonical).hexdigest()
+    bundle = json.dumps({"sha256": digest, **payload}, indent=2, default=str)
+    soc_auth.audit(_actor(), "export_case_evidence", target=f"case:{case_id}", detail=f"sha256={digest}", ip=_ip())
+    resp = make_response(bundle)
+    resp.headers["Content-Type"] = "application/json; charset=utf-8"
+    resp.headers["Content-Disposition"] = f'attachment; filename="case-{case_id}-evidence.json"'
+    return resp
+
+
 # ── API: CERT-In 6-hour reporting on a case (utils/soc_certin.py) ─────
 @soc_bp.route("/socperson/api/cases/<int:case_id>/certin", methods=["POST"])
 @soc_required("analyst")
@@ -1036,3 +1082,48 @@ def api_firewall_events():
         ip=(request.args.get("ip") or "").strip() or None,
         before_id=clamp_int(before, 0, 1, 2 ** 62) if before else None)
     return _ok(events=rows)
+
+
+@soc_bp.route("/socperson/api/search")
+@soc_required("viewer")
+def api_search():
+    q = (request.args.get("q") or "").strip()
+    return _ok(**soc_queries.global_search(q))
+
+
+@soc_bp.route("/socperson/api/xdr")
+@soc_required("viewer")
+def api_xdr():
+    hours = clamp_int(request.args.get("hours"), 24, 1, 720)
+    return _ok(**soc_queries.xdr_overview(hours))
+
+
+@soc_bp.route("/socperson/api/alert-channels")
+@soc_required("viewer")
+def api_alert_channels():
+    from utils import alerts as _alerts
+    hook = _alerts._WEBHOOK_URL
+    hook_ok = bool(hook and hook.startswith(("https://", "http://")))
+    recipients = _alerts._alert_recipients()
+    return _ok(
+        webhook={"configured": hook_ok, "platform": _alerts._PLATFORM, "signed": bool(_alerts._SIGNING_SECRET)},
+        email={"configured": bool(recipients), "recipients": len(recipients)},
+    )
+
+
+@soc_bp.route("/socperson/api/alert-channels/test", methods=["POST"])
+@soc_required("admin")
+def api_alert_channels_test():
+    from utils import alerts as _alerts
+    hook_ok = bool(_alerts._WEBHOOK_URL and _alerts._WEBHOOK_URL.startswith(("https://", "http://")))
+    recipients = _alerts._alert_recipients()
+    if not hook_ok and not recipients:
+        return _err("No alert channel is configured (set SECURITY_ALERT_WEBHOOK_URL or SECURITY_ALERT_EMAIL).")
+    _alerts.send_security_alert(
+        "soc.test_alert",
+        "INFO",
+        f"Test alert triggered from SOC console by {_actor()}",
+        ip=_ip(),
+    )
+    soc_auth.audit(_actor(), "test_alert_channels", detail="sent", ip=_ip())
+    return _ok(message="Test alert queued for configured channels.")

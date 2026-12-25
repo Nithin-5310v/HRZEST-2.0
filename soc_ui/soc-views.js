@@ -154,6 +154,10 @@
         ['Account', SOC.idLink(e.identifier)],
         ['Request', e.path ? h('span', { class: 'mono' }, (e.method || '') + ' ' + e.path) : null],
         ['Company', e.tenant],
+        ['McCumber Cube', e.mccumber ? h('span', { class: 'row' },
+          SOC.chip(e.mccumber.state, 'plain'),
+          SOC.chip(e.mccumber.property, 'plain'),
+          SOC.chip(e.mccumber.countermeasure, 'plain')) : null],
         ['Status', e.alert && e.triage ? triageCell(e, () => SOC.openEvent(e.id), true) : null],
         ['Chain hash', e.chain && e.chain.row_hash ? h('span', { class: 'mono', title: e.chain.row_hash }, e.chain.row_hash.slice(0, 16) + '…') : null]
       ]));
@@ -191,6 +195,31 @@
   };
 
   /* ============ overview ============ */
+  function needsAttentionCard(d, pulse) {
+    const p = pulse || {};
+    const ov = p.overdue || {};
+    const eng = p.engine || {};
+    const cert = p.certin || {};
+    const chips = [];
+    if (ov.alerts) chips.push(h('a', { class: 'chip bad', href: '#/responsetimes' }, fmt.n(ov.alerts) + ' critical alert' + (ov.alerts === 1 ? '' : 's') + ' past SLA'));
+    if (ov.cases) chips.push(h('a', { class: 'chip bad', href: '#/responsetimes' }, fmt.n(ov.cases) + ' urgent case' + (ov.cases === 1 ? '' : 's') + ' past SLA'));
+    if (cert.overdue) chips.push(h('a', { class: 'chip bad', href: '#/cases?status=certin' }, fmt.n(cert.overdue) + ' CERT-In overdue'));
+    else if (cert.pending) chips.push(h('a', { class: 'chip sev-medium', href: '#/cases?status=certin' }, fmt.n(cert.pending) + ' CERT-In pending'));
+    if (eng.state === 'stalled' || eng.state === 'failing' || eng.state === 'never') {
+      chips.push(h('a', { class: 'chip sev-medium', href: '#/detections' }, 'Detection engine: ' + eng.state));
+    }
+    if (p.alerts_new) chips.push(h('a', { class: 'chip sev-medium', href: '#/alerts?triage=new' }, fmt.n(p.alerts_new) + ' new alert' + (p.alerts_new === 1 ? '' : 's')));
+    if (d.kpi && d.kpi.lockouts) chips.push(h('a', { class: 'chip plain', href: '#/response?tab=lockouts' }, fmt.n(d.kpi.lockouts) + ' lockout' + (d.kpi.lockouts === 1 ? '' : 's')));
+    if (!chips.length) {
+      return SOC.card('Needs attention', SOC.callout('Nothing needs an immediate response right now.', 'good'));
+    }
+    return SOC.card('Needs attention', h('div', { class: 'stack' },
+      h('div', { class: 'row' }, chips),
+      (d.recent_alerts && d.recent_alerts.length)
+        ? h('ul', { class: 'list' }, d.recent_alerts.slice(0, 4).map(eventRowLite))
+        : null), h('a', { href: '#/alerts?triage=new' }, 'Triage alerts'));
+  }
+
   SOC.register({
     id: 'overview', label: 'Overview', title: 'Overview',
     async render(root, ctl) {
@@ -206,6 +235,7 @@
         frag.appendChild(h('div', { class: 'callout banner ' + tone },
           h('span', { class: 'banner-ico' }, SOC.icon(d.threat.level === 'normal' ? 'integrity' : 'alerts')),
           h('div', null, h('strong', null, 'Threat level: ', h('span', { class: 'cap' }, d.threat.level)), h('div', null, d.threat.reasons.join('. ') + '.'))));
+        frag.appendChild(needsAttentionCard(d, SOC.pulse));
         if (d.proxy_hint) {
           frag.appendChild(SOC.callout(['Most recorded events come from a private address (', h('span', { class: 'mono' }, d.proxy_ip || ''),
             '). The app is seeing its proxy or container gateway instead of the real visitors, and the console leaves the server\'s own addresses out, ',
@@ -236,19 +266,19 @@
           SOC.card('By area', d.families.length ? SOC.bars(d.families.map((f) => ({ label: f.label, value: f.count, href: ex('family', f.family) }))) : SOC.empty('No events in this window.'))));
 
         const ipTable = SOC.table({
-          empty: 'No source addresses in this window.', rows: d.top_ips, onRow: (r) => SOC.go('entity', { ip: r.ip }),
+          empty: 'No source addresses in this window.', rows: d.top_ips, sortable: true, onRow: (r) => SOC.go('entity', { ip: r.ip }),
           columns: [
-            { label: 'Source IP', render: (r) => SOC.ipLink(r.ip) },
+            { label: 'Source IP', key: 'ip', render: (r) => SOC.ipLink(r.ip) },
             { label: 'Events', num: true, key: 'events' }, { label: 'High', num: true, key: 'high' },
-            { label: 'Kinds', num: true, key: 'types' }, { label: 'Last', render: (r) => whenShort(r.last) },
-            { label: '', render: (r) => r.banned ? SOC.chip('banned', 'bad') : r.protected ? SOC.chip('shared', 'plain')
+            { label: 'Kinds', num: true, key: 'types' }, { label: 'Last', sort: (r) => r.last || '', render: (r) => whenShort(r.last) },
+            { label: '', sort: false, render: (r) => r.banned ? SOC.chip('banned', 'bad') : r.protected ? SOC.chip('shared', 'plain')
               : (needs('analyst') ? h('button', { class: 'btn danger small', type: 'button', onclick: () => SOC.drawer.open('Ban ' + r.ip, SOC.banForm(r.ip, () => SOC.reload())) }, 'Ban') : null) }
           ]
         });
         const idTable = SOC.table({
-          empty: 'No accounts in this window.', rows: d.top_identifiers, onRow: (r) => SOC.go('entity', { identifier: r.identifier }),
-          columns: [{ label: 'Account', render: (r) => SOC.idLink(r.identifier) }, { label: 'Events', num: true, key: 'events' },
-            { label: 'IPs', num: true, key: 'ips' }, { label: 'Last', render: (r) => whenShort(r.last) }]
+          empty: 'No accounts in this window.', rows: d.top_identifiers, sortable: true, onRow: (r) => SOC.go('entity', { identifier: r.identifier }),
+          columns: [{ label: 'Account', key: 'identifier', render: (r) => SOC.idLink(r.identifier) }, { label: 'Events', num: true, key: 'events' },
+            { label: 'IPs', num: true, key: 'ips' }, { label: 'Last', sort: (r) => r.last || '', render: (r) => whenShort(r.last) }]
         });
         frag.appendChild(h('div', { class: 'grid cols-2' }, SOC.card('Most active sources', ipTable), SOC.card('Most active accounts', idTable)));
 
@@ -264,6 +294,28 @@
         frag.appendChild(h('div', { class: 'grid cols-2' },
           SOC.card('Latest alerts', alerts, h('a', { href: '#/alerts' }, 'All alerts')),
           SOC.card('Top event types', types)));
+        const sb = d.severity_breakdown || { critical: k.critical, error: k.error, warning: k.warning || 0, info: Math.max(0, k.events - k.critical - k.error - (k.warning || 0)) };
+        const sevTotal = (sb.critical || 0) + (sb.error || 0) + (sb.warning || 0) + (sb.info || 0);
+        const sevCanvas = sevTotal ? h('canvas', { role: 'img', 'aria-label': 'Events by severity' }) : null;
+        const age = (d.cases && d.cases.open_by_age) || {};
+        const ageBars = d.cases && d.cases.open
+          ? SOC.bars([
+            { label: 'Under 1 day', value: age.lt1d || 0, cls: 'ok' },
+            { label: '1–3 days', value: age.d1to3 || 0, cls: 'info' },
+            { label: '3–7 days', value: age.d3to7 || 0, cls: 'medium' },
+            { label: 'Over 7 days', value: age.gt7d || 0, cls: 'critical' }
+          ])
+          : SOC.empty('No open cases.');
+        const fpRate = d.cases && d.cases.false_positive_rate != null ? Math.round(d.cases.false_positive_rate * 100) + '%' : '–';
+        const ratio = d.cases && d.cases.total ? Math.round(k.events / d.cases.total) + ':1' : '–';
+        frag.appendChild(h('div', { class: 'grid cols-2' },
+          SOC.card('Events by severity', sevCanvas ? h('div', { class: 'chart' }, sevCanvas) : SOC.empty('No events in this window.')),
+          SOC.card('Open case backlog & triage quality', h('div', { class: 'stack' },
+            ageBars,
+            h('div', { class: 'row' },
+              SOC.chip('False positive rate: ' + fpRate, 'plain'),
+              SOC.chip('Event-to-case ratio: ' + ratio, 'plain'))),
+          h('a', { href: '#/responsetimes' }, 'Response times'))));
         frag.appendChild(SOC.card('MITRE ATT&CK techniques observed', tech));
 
         root.textContent = ''; root.appendChild(frag);
@@ -282,6 +334,18 @@
             interaction: { mode: 'index', intersect: false },
             plugins: { legend: { position: 'bottom', labels: { usePointStyle: true, pointStyle: 'rectRounded', boxWidth: 8, boxHeight: 8, padding: 16 } } } }
         });
+        if (sevCanvas) {
+          SOC.chart(sevCanvas, {
+            type: 'doughnut',
+            data: {
+              labels: ['Critical', 'Error', 'Warning', 'Info'],
+              datasets: [{ data: [sb.critical || 0, sb.error || 0, sb.warning || 0, sb.info || 0],
+                backgroundColor: [SOC.cssVar('--critical'), SOC.cssVar('--high'), SOC.cssVar('--medium'), SOC.cssVar('--info')],
+                borderWidth: 0 }]
+            },
+            options: { cutout: '62%', plugins: { legend: { position: 'bottom', labels: { usePointStyle: true, pointStyle: 'circle', boxWidth: 8, boxHeight: 8, padding: 14 } } } }
+          });
+        }
       };
       await draw(true);
       // The 15 s poll and new events (the feed delivers a batch every few seconds)
@@ -301,7 +365,7 @@
         const state = { q: p.q || '', level: p.level || '', family: p.family || '', ip: p.ip || '', identifier: p.identifier || '', tenant: p.tenant || '', event_type: p.event_type || '' };
         // Alerts open on the ones nobody has closed; Events have no triage.
         if (alertsOnly) state.triage = ['new', 'open', 'acknowledged', 'closed', 'all'].includes(p.triage) ? p.triage : 'open';
-        let loaded = [];
+        let loaded = [], selectedIds = new Set();
         const bulkBox = h('div', { class: 'row' });
         const out = h('div'), tableBox = h('div'), more = h('div', { class: 'row' }), newBar = h('div');
         let cursor = null, shown = 0, topId = 0;
@@ -314,7 +378,7 @@
           if (csvLink) csvLink.href = '/socperson/api/events.csv' + api.qs(query());
         };
         const load = async (reset) => {
-          if (reset) { cursor = null; shown = 0; newBar.textContent = ''; tableBox.textContent = ''; tableBox.appendChild(SOC.skeleton()); }
+          if (reset) { cursor = null; shown = 0; selectedIds.clear(); newBar.textContent = ''; tableBox.textContent = ''; tableBox.appendChild(SOC.skeleton()); }
           const d = await api.get('/socperson/api/events', query({ cursor }));
           if (reset) { tableBox.textContent = ''; topId = d.events.length ? d.events[0].id : 0; loaded = []; }
           loaded = loaded.concat(d.events);
@@ -327,6 +391,14 @@
           more.appendChild(h('span', { class: 'note' }, 'Showing ' + fmt.n(shown) + (cursor ? '+' : '') + ' events'));
           if (cursor) more.appendChild(h('button', { class: 'btn ghost small', type: 'button', onclick: () => load(false).catch((e) => SOC.toast(e.message, 'bad')) }, 'Load more'));
         };
+        const selectAllBox = alertsOnly && needs('analyst')
+          ? h('input', { type: 'checkbox', 'aria-label': 'Select all shown alerts', onchange: (e) => {
+            const on = e.target.checked;
+            loaded.forEach((ev) => { if (on) selectedIds.add(ev.id); else selectedIds.delete(ev.id); });
+            Array.prototype.forEach.call(tableBox.querySelectorAll('tbody input.row-chk'), (c) => { c.checked = on; });
+            drawBulk();
+          } })
+          : null;
         const cols = [
           { label: 'Time', render: (e) => when(e.created_at) },
           { label: 'Severity', render: (e) => SOC.level(e.level) },
@@ -338,11 +410,33 @@
           { label: 'Case', render: (e) => e.case ? h('a', { href: '#/cases?open=' + e.case.id }, '#' + e.case.id) : null }
         ];
         if (alertsOnly) cols.splice(1, 0, { label: 'Status', render: (e) => triageCell(e, () => load(true)) });
-        // Acknowledge every new alert on screen at once (after a burst, one at a time is no use).
+        if (alertsOnly && needs('analyst')) {
+          cols.unshift({ label: '', cls: 'chk-cell', headerNode: selectAllBox, render: (e) => h('input', {
+            type: 'checkbox', class: 'row-chk', 'aria-label': 'Select alert #' + e.id, checked: selectedIds.has(e.id),
+            onchange: (ev) => {
+              if (ev.target.checked) selectedIds.add(e.id);
+              else { selectedIds.delete(e.id); if (selectAllBox) selectAllBox.checked = false; }
+              drawBulk();
+            }
+          }) });
+        }
+        // Acknowledge every new alert on screen at once (after a burst, one at a time is no use),
+        // or bulk-triage specifically selected alerts.
         const drawBulk = () => {
           bulkBox.textContent = '';
+          if (!alertsOnly || !needs('analyst')) return;
+          const sel = Array.from(selectedIds);
+          if (sel.length) {
+            bulkBox.append(
+              h('button', { class: 'btn small', type: 'button', onclick: () => SOC.triage(sel.slice(0, 200), 'acknowledged', null, () => load(true)) },
+                'Acknowledge selected (' + fmt.n(Math.min(sel.length, 200)) + ')'),
+              h('button', { class: 'btn ghost small', type: 'button', onclick: () => SOC.triage(sel.slice(0, 200), 'closed', null, () => load(true)) },
+                'Close selected (' + fmt.n(Math.min(sel.length, 200)) + ')')
+            );
+            return;
+          }
           const fresh = loaded.filter((e) => e.triage && e.triage.status === 'new').map((e) => e.id);
-          if (!alertsOnly || !needs('analyst') || !fresh.length) return;
+          if (!fresh.length) return;
           bulkBox.appendChild(h('button', { class: 'btn small', type: 'button', onclick: () => SOC.triage(fresh.slice(0, 200), 'acknowledged', null, () => load(true)) },
             'Acknowledge the ' + fmt.n(Math.min(fresh.length, 200)) + ' new alert' + (fresh.length === 1 ? '' : 's') + ' shown'));
         };
@@ -375,12 +469,18 @@
           qBox, fam, lvl, ipBox, idBox, tnBox, typeChip, h('button', { class: 'btn', type: 'submit' }, 'Search'),
           h('button', { class: 'btn ghost', type: 'button', onclick: () => { [qBox, ipBox, idBox, tnBox].forEach((i) => { i.value = ''; }); fam.value = ''; lvl.value = ''; state.event_type = ''; drawType(); apply(); } }, 'Clear'),
           csvLink);
+        const savedBar = SOC.savedFilters('soc.filters.' + id, () => Object.assign({}, state), (f) => {
+          Object.assign(state, f);
+          qBox.value = state.q || ''; fam.value = state.family || ''; lvl.value = state.level || '';
+          ipBox.value = state.ip || ''; idBox.value = state.identifier || ''; tnBox.value = state.tenant || '';
+          drawType(); sync(); load(true).catch((e) => SOC.toast(e.message, 'bad'));
+        });
         const triageSeg = alertsOnly ? SOC.seg([['open', 'Not closed'], ['new', 'New'], ['acknowledged', 'Acknowledged'], ['closed', 'Closed'], ['all', 'All']]
           .map(([value, label]) => ({ value, label })), state.triage, (v) => { state.triage = v; sync(); load(true).catch((e) => SOC.toast(e.message, 'bad')); }) : '';
         out.append(alertsOnly ? SOC.callout('Alerts are correlation detections plus anything logged at ERROR or CRITICAL (the same bar that pages on-call). '
           + 'Acknowledge an alert when you take it and close it when it is handled; the badge counts the new ones from the last 7 days. '
           + 'An ERROR-level detection also opens a case.') : '',
-          alertsOnly ? h('div', { class: 'row' }, triageSeg, bulkBox) : '', filters, newBar, tableBox, more);
+          alertsOnly ? h('div', { class: 'row' }, triageSeg, bulkBox) : '', savedBar, filters, newBar, tableBox, more);
         root.textContent = ''; root.appendChild(out);
         await load(true);
         // Live list: when the live feed brings new events (and every 30 s as a fallback),
@@ -589,7 +689,23 @@
       box.appendChild(h('div', { class: 'row' }, h('h3', null, c.title), SOC.sev(c.severity)));
       if (c.summary) box.appendChild(h('p', null, c.summary));
       box.appendChild(SOC.kv([['Created', fmt.time(c.created_at) + ' by ' + c.created_by], ['Updated', fmt.time(c.updated_at)], ['Source', c.source_type + (c.source_event_id ? ' · event #' + c.source_event_id : '')]]));
-      if (c.source_event_id) box.appendChild(h('button', { class: 'btn ghost small', type: 'button', onclick: () => SOC.openEvent(c.source_event_id) }, 'View source event'));
+      const caseBtns = h('div', { class: 'row' });
+      if (c.source_event_id) caseBtns.appendChild(h('button', { class: 'btn ghost small', type: 'button', onclick: () => SOC.openEvent(c.source_event_id) }, 'View source event'));
+      if (editable) caseBtns.appendChild(h('a', { class: 'btn ghost small', href: '/socperson/api/cases/' + id + '/evidence', download: '' }, 'Export SHA-256 evidence'));
+      const copilotOut = h('div');
+      caseBtns.appendChild(h('button', { class: 'btn ghost small', type: 'button', onclick: (e) => {
+        const b = e.currentTarget; b.disabled = true; b.textContent = 'Analyzing…';
+        api.get('/socperson/api/cases/' + id + '/copilot').then(({ analysis: a }) => {
+          copilotOut.textContent = '';
+          copilotOut.appendChild(SOC.card('SOC Copilot (offline triage)', h('div', { class: 'stack' },
+            h('p', null, a.summary),
+            a.mitre_techniques && a.mitre_techniques.length ? h('div', { class: 'row' }, a.mitre_techniques.map((m) => SOC.mitre([m.id]))) : null,
+            h('ul', { class: 'list' }, (a.recommendations || []).map((r) =>
+              h('li', { class: 'copilot-rec' }, r.action, r.requires_approval ? [' ', SOC.chip('approval required', 'sev-medium')] : null))),
+            h('p', { class: 'note' }, a.safety_notice))));
+        }).catch((err) => SOC.toast(err.message, 'bad')).finally(() => { b.disabled = false; b.textContent = 'Analyze with Copilot'; });
+      } }, 'Analyze with Copilot'));
+      box.append(caseBtns, copilotOut);
       const form = h('form', { class: 'stack', onsubmit: (e) => {
         e.preventDefault();
         const body = { status: status.value, severity: sev.value, resolution: res.value };
@@ -622,13 +738,36 @@
         SOC.seg([{ value: 'mine', label: 'My open cases' }, { value: 'open', label: 'Open' }, { value: 'certin', label: 'CERT-In' }, { value: 'resolved', label: 'Resolved' }, { value: 'false_positive', label: 'False positive' }, { value: 'all', label: 'All' }], mode, (v) => SOC.go('cases', { status: v })),
         h('span', { class: 'spacer' }),
         needs('analyst') ? h('button', { class: 'btn', type: 'button', onclick: () => SOC.drawer.open('New case', SOC.caseForm({}, (cid) => openCase(cid))) }, 'New case') : null);
+      const qBox = h('input', { class: 'input', type: 'search', 'aria-label': 'Filter cases', placeholder: 'Filter by #id, title, assignee, or source…' });
+      const sevSel = select([['', 'All severities'], ['critical', 'Critical'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low'], ['info', 'Info']], '', { 'aria-label': 'Filter severity' });
+      const countLbl = h('span', { class: 'note' });
+      const tableBox = h('div');
+      const renderCases = () => {
+        const q = qBox.value.trim().toLowerCase(), sv = sevSel.value;
+        const rows = d.cases.filter((c) => {
+          if (sv && c.severity !== sv) return false;
+          if (!q) return true;
+          const hay = ('#' + c.id + ' ' + (c.title || '') + ' ' + (c.assignee || '') + ' ' + (c.source_type || '')).toLowerCase();
+          return hay.indexOf(q) >= 0;
+        });
+        countLbl.textContent = rows.length === d.cases.length ? fmt.n(d.cases.length) + ' cases' : fmt.n(rows.length) + ' of ' + fmt.n(d.cases.length) + ' cases';
+        tableBox.textContent = '';
+        tableBox.appendChild(SOC.table({
+          empty: d.cases.length ? 'No cases match these filters.' : (mode === 'mine' ? 'No open cases are assigned to you.' : mode === 'certin' ? 'No case is marked reportable to CERT-In. Mark one from its drawer.' : 'No cases here. Open one from an alert, event or lookup.'),
+          rows, sortable: true, onRow: (c) => openCase(c.id),
+          columns: [{ label: '#', num: true, key: 'id' }, { label: 'Title', cls: 'clip', key: 'title' }, { label: 'Severity', key: 'severity', render: (c) => SOC.sev(c.severity) },
+            { label: 'Status', key: 'status', render: (c) => [SOC.chip(c.status.replace('_', ' '), 'plain'), c.certin ? [' ', SOC.certinChip(c)] : null] }, { label: 'Assignee', key: 'assignee' },
+            { label: 'Updated', sort: (c) => c.updated_at || '', render: (c) => when(c.updated_at) }, { label: 'Source', key: 'source_type', render: (c) => c.source_type + (c.source_event_id ? ' #' + c.source_event_id : '') }]
+        }));
+      };
+      const savedCases = SOC.savedFilters('soc.filters.cases', () => ({ q: qBox.value, severity: sevSel.value }), (f) => {
+        qBox.value = f.q || ''; sevSel.value = f.severity || ''; renderCases();
+      });
+      qBox.addEventListener('input', renderCases);
+      sevSel.addEventListener('change', renderCases);
       root.textContent = '';
-      root.append(top, h('div', { class: 'stack' }), SOC.table({
-        empty: mode === 'mine' ? 'No open cases are assigned to you.' : mode === 'certin' ? 'No case is marked reportable to CERT-In. Mark one from its drawer.' : 'No cases here. Open one from an alert, event or lookup.', rows: d.cases, onRow: (c) => openCase(c.id),
-        columns: [{ label: '#', key: 'id' }, { label: 'Title', cls: 'clip', key: 'title' }, { label: 'Severity', render: (c) => SOC.sev(c.severity) },
-          { label: 'Status', render: (c) => [SOC.chip(c.status.replace('_', ' '), 'plain'), c.certin ? [' ', SOC.certinChip(c)] : null] }, { label: 'Assignee', key: 'assignee' },
-          { label: 'Updated', render: (c) => when(c.updated_at) }, { label: 'Source', render: (c) => c.source_type + (c.source_event_id ? ' #' + c.source_event_id : '') }]
-      }));
+      root.append(top, savedCases, h('div', { class: 'filters' }, qBox, sevSel, countLbl), tableBox);
+      renderCases();
       if (ctl.params.open) openCase(Number(ctl.params.open));
     }
   });
@@ -699,12 +838,12 @@
     root.appendChild(h('p', { class: 'note' }, fmt.n(d.locked_now) + ' locked now, ' + fmt.n(d.total - d.locked_now) + ' waiting to re-lock' +
       (d.total > d.accounts.length ? '; showing ' + fmt.n(d.accounts.length) : '') + '.'));
     root.appendChild(SOC.table({
-      empty: 'No account is locked out.', rows: d.accounts, onRow: (a) => openLockout(a, SOC.reload),
+      empty: 'No account is locked out.', rows: d.accounts, sortable: true, onRow: (a) => openLockout(a, SOC.reload),
       columns: [{ label: 'Tenant', key: 'company' },
-        { label: 'Account', render: (a) => [h('span', { class: 'mono' }, a.identifier), a.testing ? [' ', SOC.chip('your testing', 'plain')] : null] },
-        { label: 'Kind', render: accountKind }, { label: 'Where', render: (a) => a.places.map((p) => p.label).join(', ') },
-        { label: 'Failed', num: true, key: 'failed' }, { label: 'State', render: lockState }, { label: 'Last attempt', render: (a) => when(a.last_attempt) },
-        { label: '', render: (a) => h('button', { class: 'btn ghost small', type: 'button', onclick: () => openLockout(a, SOC.reload) },
+        { label: 'Account', key: 'identifier', render: (a) => [h('span', { class: 'mono' }, a.identifier), a.testing ? [' ', SOC.chip('your testing', 'plain')] : null] },
+        { label: 'Kind', key: 'account', render: accountKind }, { label: 'Where', sort: false, render: (a) => a.places.map((p) => p.label).join(', ') },
+        { label: 'Failed', num: true, key: 'failed' }, { label: 'State', sort: (a) => a.locked ? 1 : 0, render: lockState }, { label: 'Last attempt', sort: (a) => a.last_attempt || '', render: (a) => when(a.last_attempt) },
+        { label: '', sort: false, render: (a) => h('button', { class: 'btn ghost small', type: 'button', onclick: () => openLockout(a, SOC.reload) },
           needs('analyst') ? 'Investigate & unlock' : 'Investigate') }]
     }));
     if (d.errors && d.errors.length) root.appendChild(h('p', { class: 'note' }, d.errors.length + ' tenant(s) could not be read.'));
@@ -959,15 +1098,83 @@
   SOC.register({
     id: 'posture', label: 'Posture', title: 'Security posture',
     async render(root) {
-      const d = await api.get('/socperson/api/posture');
+      const [d, ch] = await Promise.all([
+        api.get('/socperson/api/posture'),
+        api.get('/socperson/api/alert-channels').catch(() => null)
+      ]);
       const s = d.summary;
+      const chCard = ch ? SOC.card('Alert channels', h('div', { class: 'stack' },
+        h('div', { class: 'channel-row' },
+          h('span', null, 'Webhook (' + (ch.webhook.platform || 'discord') + ')'),
+          ch.webhook.configured ? SOC.chip(ch.webhook.signed ? 'configured · signed' : 'configured', 'ok') : SOC.chip('not set up', 'plain')),
+        h('div', { class: 'channel-row' },
+          h('span', null, 'Email alerts'),
+          ch.email.configured ? SOC.chip(ch.email.recipients + ' recipient(s)', 'ok') : SOC.chip('not set up', 'plain')),
+        h('p', { class: 'note' }, 'Out-of-band channels fire on ERROR/CRITICAL events. Admins can trigger a harmless test alert.')),
+        needs('admin') ? h('button', { class: 'btn small', type: 'button', onclick: (e) => {
+          const b = e.currentTarget; b.disabled = true; b.textContent = 'Sending…';
+          act(api.post('/socperson/api/alert-channels/test'), 'Test alert sent').catch(() => {}).finally(() => { b.disabled = false; b.textContent = 'Send test alert'; });
+        } }, 'Send test alert') : null) : null;
+      let mcAxis = null, mcVal = null;
+      const controlsBox = h('div');
+      const mcCardBox = h('div');
+      const renderControls = () => {
+        const list = d.checks.filter((c) => !mcAxis || (c.mccumber && c.mccumber[mcAxis] === mcVal));
+        controlsBox.textContent = '';
+        controlsBox.appendChild(SOC.card('Controls' + (mcAxis ? ' · ' + mcVal : ''),
+          list.length
+            ? h('ul', { class: 'list' }, list.map((c) =>
+              h('li', null,
+                h('div', { class: 'row' },
+                  SOC.chip(c.status, c.status === 'pass' ? 'ok' : c.status === 'fail' ? 'bad' : 'plain'),
+                  h('strong', null, c.title),
+                  h('span', { class: 'spacer' }),
+                  c.mccumber ? h('span', { class: 'row' },
+                    SOC.chip(c.mccumber.state, 'plain'),
+                    SOC.chip(c.mccumber.property, 'plain'),
+                    SOC.chip(c.mccumber.countermeasure, 'plain')) : null),
+                h('div', null, c.detail),
+                c.fix && c.status !== 'pass' ? h('div', { class: 'note' }, 'Fix: ' + c.fix) : null)))
+            : SOC.empty('No controls match this McCumber Cube filter.'),
+          mcAxis ? h('button', { class: 'btn ghost small', type: 'button', onclick: () => { mcAxis = null; mcVal = null; renderMcCumber(); renderControls(); } }, 'Show all') : null));
+      };
+      const renderMcCumber = () => {
+        mcCardBox.textContent = '';
+        if (!d.mccumber) return;
+        const dims = [
+          ['Information states', 'state', 'states', [['transmission', 'Transmission'], ['storage', 'Storage'], ['processing', 'Processing']]],
+          ['Security properties (CIA)', 'property', 'properties', [['confidentiality', 'Confidentiality'], ['integrity', 'Integrity'], ['availability', 'Availability']]],
+          ['Countermeasures', 'countermeasure', 'countermeasures', [['technology', 'Technology'], ['policy', 'Policy & Practice'], ['human', 'Human Factors']]]
+        ];
+        mcCardBox.appendChild(SOC.card('McCumber Cube security matrix', h('div', { class: 'mc-grid' }, dims.map(([title, axis, bucket, items]) =>
+          h('div', { class: 'mc-col' },
+            h('h4', { class: 'mc-title' }, title),
+            items.map(([k, lbl]) => {
+              const st = (d.mccumber[bucket] && d.mccumber[bucket][k]) || { total: 0, pass: 0, warn: 0, fail: 0 };
+              const active = mcAxis === axis && mcVal === k;
+              return h('button', {
+                type: 'button',
+                class: 'mc-cell' + (active ? ' active' : ''),
+                'aria-pressed': String(active),
+                onclick: () => {
+                  if (active) { mcAxis = null; mcVal = null; } else { mcAxis = axis; mcVal = k; }
+                  renderMcCumber(); renderControls();
+                }
+              },
+              h('span', { class: 'mc-lbl' }, lbl),
+              h('span', { class: 'row' },
+                SOC.chip(st.pass + '/' + st.total + ' pass', st.fail ? 'bad' : st.warn ? 'sev-medium' : 'ok')));
+            }))))));
+      };
+      renderMcCumber();
+      renderControls();
       root.textContent = '';
       root.append(h('div', { class: 'grid kpis' }, SOC.kpi('Failing', s.fail, '', s.fail ? 'critical' : 'ok'), SOC.kpi('Needs attention', s.warn, '', s.warn ? 'medium' : 'ok'),
         SOC.kpi('Passing', s.pass, '', 'ok'), SOC.kpi('Informational', s.info, '', 'info')),
-        SOC.callout('Checks read live configuration. They report whether a control is on and where to change it — never a secret or its value.'),
-        h('div', { class: 'stack' }), SOC.card('Controls', h('ul', { class: 'list' }, d.checks.map((c) =>
-          h('li', null, h('div', { class: 'row' }, SOC.chip(c.status, c.status === 'pass' ? 'ok' : c.status === 'fail' ? 'bad' : 'plain'), h('strong', null, c.title)),
-            h('div', null, c.detail), c.fix && c.status !== 'pass' ? h('div', { class: 'note' }, 'Fix: ' + c.fix) : null)))));
+        SOC.callout('Checks read live configuration mapped across the 3D McCumber Cube (Information States × Security Properties × Countermeasures). Click any cell to filter controls.'),
+        mcCardBox,
+        chCard,
+        controlsBox);
     }
   });
 

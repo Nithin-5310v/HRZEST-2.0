@@ -250,8 +250,10 @@
   };
   SOC.ipLink = function (ip) {
     if (!ip) return h('span', { class: 'muted' }, '–');
+    var cp = h('button', { type: 'button', class: 'copy-ico', 'aria-label': 'Copy ' + ip, title: 'Copy ' + ip,
+      onclick: function (e) { e.preventDefault(); e.stopPropagation(); SOC.copy(ip); } }, '⧉');
     return h('span', { class: 'ip' }, h('a', { class: 'mono', href: '#/entity?ip=' + encodeURIComponent(ip), title: 'Look up ' + ip }, ip),
-      SOC.ipPlace(ip));
+      cp, SOC.ipPlace(ip));
   };
   SOC.idLink = function (id) {
     return id && id !== 'None' ? h('a', { href: '#/entity?identifier=' + encodeURIComponent(id), title: 'Look up ' + id }, id) : h('span', { class: 'muted' }, '–');
@@ -283,8 +285,10 @@
   };
   SOC.table = function (o) {
     if (!o.rows || !o.rows.length) return SOC.empty(o.empty);
-    var head = h('tr', null, o.columns.map(function (c) { return h('th', { class: c.num ? 'num' : '' }, c.label); }));
-    var rows = o.rows.map(function (r) {
+    var rowsData = o.rows.slice();
+    var sortCol = null, sortDir = 1;
+    var tbody = h('tbody');
+    function makeRow(r) {
       var tr = h('tr', { class: o.onRow ? 'click' : '', tabindex: o.onRow ? '0' : null });
       o.columns.forEach(function (c) {
         var v = c.render ? c.render(r) : r[c.key];
@@ -295,8 +299,47 @@
         tr.addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target === tr) o.onRow(r); });
       }
       return tr;
-    });
-    return h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' }, h('thead', null, head), h('tbody', null, rows)));
+    }
+    function renderBody() {
+      tbody.textContent = '';
+      rowsData.forEach(function (r) { tbody.appendChild(makeRow(r)); });
+    }
+    function sortVal(c, r) {
+      if (typeof c.sort === 'function') return c.sort(r);
+      return c.key ? r[c.key] : '';
+    }
+    var ths = [];
+    var head = h('tr', null, o.columns.map(function (c) {
+      var canSort = c.sort !== false && (c.sort || (o.sortable && (c.key || typeof c.sort === 'function')));
+      var th = h('th', { class: c.num ? 'num' : '' });
+      ths.push({ th: th, col: c });
+      if (!canSort) {
+        if (c.headerNode) th.appendChild(c.headerNode);
+        else th.textContent = c.label;
+        return th;
+      }
+      var btn = h('button', { type: 'button', class: 'th-sort', onclick: function () {
+        if (sortCol === c) sortDir = -sortDir;
+        else { sortCol = c; sortDir = c.num ? -1 : 1; }
+        rowsData.sort(function (a, b) {
+          var va = sortVal(c, a), vb = sortVal(c, b);
+          if (va == null && vb == null) return 0;
+          if (va == null) return 1;
+          if (vb == null) return -1;
+          if (c.num || (typeof va === 'number' && typeof vb === 'number')) return (Number(va) - Number(vb)) * sortDir;
+          return String(va).localeCompare(String(vb), undefined, { numeric: true, sensitivity: 'base' }) * sortDir;
+        });
+        ths.forEach(function (item) {
+          if (item.col === c) item.th.setAttribute('aria-sort', sortDir === 1 ? 'ascending' : 'descending');
+          else item.th.removeAttribute('aria-sort');
+        });
+        renderBody();
+      } }, c.label, h('span', { class: 'sort-ind', 'aria-hidden': 'true' }));
+      th.appendChild(btn);
+      return th;
+    }));
+    renderBody();
+    return h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' }, h('thead', null, head), tbody));
   };
   SOC.seg = function (options, current, onChange) {
     var wrap = h('div', { class: 'seg', role: 'group' });
@@ -319,6 +362,48 @@
   SOC.copy = function (text) {
     var done = function () { SOC.toast('Copied', 'good'); };
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function () { SOC.toast('Copy failed', 'bad'); });
+  };
+  SOC.savedFilters = function (storageKey, getCurrent, onApply) {
+    var load = function () {
+      try { var p = JSON.parse(localStorage.getItem(storageKey) || '[]'); return Array.isArray(p) ? p : []; } catch (e) { return []; }
+    };
+    var persist = function (list) {
+      try { localStorage.setItem(storageKey, JSON.stringify(list)); } catch (e) { /* storage unavailable */ }
+    };
+    var wrap = h('div', { class: 'saved-filters row' });
+    var naming = false;
+    function draw() {
+      wrap.textContent = '';
+      var list = load();
+      list.forEach(function (f) {
+        wrap.appendChild(h('span', { class: 'saved-pill' },
+          h('button', { type: 'button', class: 'saved-pill-apply', onclick: function () { onApply(f.filters); } }, f.name),
+          h('button', { type: 'button', class: 'saved-pill-del', 'aria-label': 'Delete saved filter ' + f.name, onclick: function () {
+            persist(list.filter(function (x) { return x.name !== f.name; }));
+            draw();
+          } }, '×')));
+      });
+      if (naming) {
+        var inp = h('input', { class: 'input saved-name-inp', type: 'text', maxlength: '30', placeholder: 'Name this view…', 'aria-label': 'Saved view name' });
+        var save = function () {
+          var name = inp.value.trim().slice(0, 30);
+          if (!name) return;
+          var next = list.filter(function (x) { return x.name !== name; }).concat([{ name: name, filters: getCurrent() }]).slice(-10);
+          persist(next); naming = false; draw();
+        };
+        inp.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter') { e.preventDefault(); save(); }
+          else if (e.key === 'Escape') { e.preventDefault(); naming = false; draw(); }
+        });
+        wrap.append(inp, h('button', { type: 'button', class: 'btn small', onclick: save }, 'Save'),
+          h('button', { type: 'button', class: 'btn ghost small', onclick: function () { naming = false; draw(); } }, 'Cancel'));
+        setTimeout(function () { inp.focus(); }, 0);
+      } else {
+        wrap.appendChild(h('button', { type: 'button', class: 'btn ghost small', onclick: function () { naming = true; draw(); } }, '★ Save view'));
+      }
+    }
+    draw();
+    return wrap;
   };
   SOC.download = function (name, text, type) {
     var a = h('a', { href: URL.createObjectURL(new Blob([text], { type: type || 'text/plain' })), download: name });
@@ -502,7 +587,7 @@
       alive: alive,
       poll: function (fn, ms) {
         if (!alive()) return;
-        SOC.timers.push(setInterval(function () { if (!document.hidden && alive()) fn(); }, ms));
+        SOC.timers.push(setInterval(function () { if (!document.hidden && !SOC.paused && alive()) fn(); }, ms));
       },
       // Live feed: fn(events) when new security events arrive, fn(pulse) every few seconds.
       onEvents: function (fn) { if (alive()) liveSubs.events.push(fn); },
@@ -523,8 +608,8 @@
 
   /* ---------- shell ---------- */
   var GROUPS = [
-    ['Monitor', ['overview', 'alerts', 'events', 'traffic', 'health', 'firewall', 'siem']],
-    ['Investigate', ['entity', 'analysis', 'logs', 'cases']],
+    ['Monitor', ['overview', 'alerts', 'events', 'traffic', 'health', 'firewall', 'siem', 'xdr']],
+    ['Investigate', ['entity', 'analysis', 'logs', 'cases', 'tools']],
     ['Respond', ['banreview', 'response', 'watchlist']],
     ['Assess', ['responsetimes', 'tenants', 'fraud', 'detections', 'integrity', 'posture']],
     ['Administer', ['admin']]
@@ -611,6 +696,7 @@
    * and tries again later; without EventSource it falls back to polling. */
   var stream = null, streamFailures = 0, fallbackTimer = null, seenIds = new Set();
   function notify(kind, payload) {
+    if (SOC.paused && kind === 'events') return;
     liveSubs[kind].slice().forEach(function (fn) { try { fn(payload); } catch (e) { /* a view's own problem */ } });
   }
   function onStreamEvents(e) {
@@ -682,13 +768,28 @@
 
   /* ---------- live indicator: how fresh is what is on screen ---------- */
   SOC.lastSync = 0;
+  SOC.paused = false;
+  var liveTickFn = null;
+  SOC.togglePause = function (force) {
+    SOC.paused = typeof force === 'boolean' ? force : !SOC.paused;
+    var tag = document.getElementById('liveTag');
+    if (tag) tag.setAttribute('aria-pressed', String(SOC.paused));
+    if (liveTickFn) liveTickFn();
+    SOC.toast(SOC.paused ? 'Live view updates paused' : 'Live view updates resumed', SOC.paused ? '' : 'good');
+  };
   function liveWatch() {
     var tag = document.getElementById('liveTag'), txt = document.getElementById('liveText');
     if (!tag || !txt) return;
     var zone = fmt.zone;
-    var about = 'Updates on its own while this tab is open. Times are in your time zone' + (zone ? ' (' + zone + ')' : '') + '.';
+    var about = 'Updates on its own while this tab is open. Click or press P to pause/resume. Times are in your time zone' + (zone ? ' (' + zone + ')' : '') + '.';
     var age = function (s) { return s < 5 ? 'just now' : s < 60 ? s + 's ago' : s < 3600 ? Math.floor(s / 60) + 'm ago' : Math.floor(s / 3600) + 'h ago'; };
     function tick() {
+      if (SOC.paused) {
+        tag.className = 'live paused';
+        txt.textContent = 'Paused · click to resume';
+        tag.title = 'Auto-refresh for the current view is paused (press P or click to resume). ' + about;
+        return;
+      }
       if (!SOC.lastSync) return;
       // A view whose own refresh failed is not live, however fresh the pulse is:
       // its numbers are from its last good load (or never loaded).
@@ -706,8 +807,126 @@
       tag.title = about;
       txt.textContent = (stale ? 'Updated ' : 'Live · updated ') + age(s);
     }
+    liveTickFn = tick;
+    tag.addEventListener('click', function () { SOC.togglePause(); });
     setInterval(tick, 1000);
   }
+
+  /* ---------- command palette & shortcuts ---------- */
+  var paletteOpen = false;
+  SOC.openPalette = function () {
+    if (paletteOpen) return;
+    paletteOpen = true;
+    var prev = document.activeElement;
+    var input = h('input', { class: 'input palette-input', type: 'search', placeholder: 'Jump to view, IP address, account, or event search…', 'aria-label': 'Quick jump' });
+    var list = h('div', { class: 'palette-list', role: 'listbox' });
+    var box = h('div', { class: 'palette', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Quick jump' },
+      input, list, h('div', { class: 'palette-foot note' }, '↑↓ to navigate · Enter to open · Esc to close'));
+    var wrap = h('div', { class: 'palette-wrap' }, box);
+    document.body.appendChild(wrap);
+
+    var items = [], active = 0, remote = { cases: [], ips: [], accounts: [] }, searchTimer = null, searchSeq = 0;
+    var views = [];
+    GROUPS.forEach(function (g) {
+      g[1].forEach(function (id) {
+        var v = SOC.views[id];
+        if (v && SOC.can(v.min || 'viewer')) views.push({ group: g[0], id: id, label: v.label, title: v.title || v.label, icon: v.icon || id });
+      });
+    });
+    var isIp = function (v) { return /^\d{1,3}(\.\d{1,3}){3}$/.test(v) || (v.indexOf(':') >= 0 && /^[0-9a-f:.]+$/i.test(v)); };
+
+    function renderList() {
+      var q = input.value.trim(), ql = q.toLowerCase();
+      items = [];
+      if (q) {
+        if (isIp(q)) items.push({ label: 'Look up IP ' + q, meta: 'Entity', run: function () { SOC.go('entity', { ip: q }); } });
+        else items.push({ label: 'Look up account "' + q + '"', meta: 'Entity', run: function () { SOC.go('entity', { identifier: q }); } });
+        items.push({ label: 'Search events for "' + q + '"', meta: 'Events', run: function () { SOC.go('events', { q: q }); } });
+        (remote.cases || []).forEach(function (c) {
+          items.push({ label: 'Case #' + c.id + ': ' + c.title, meta: c.severity + ' · ' + c.status, icon: 'cases', run: function () { SOC.go('cases', { status: 'all', open: c.id }); } });
+        });
+        (remote.ips || []).forEach(function (p) {
+          items.push({ label: p.ip + ' (' + fmt.n(p.events) + ' events' + (p.banned ? ', banned' : '') + ')', meta: 'IP', icon: 'globe', run: function () { SOC.go('entity', { ip: p.ip }); } });
+        });
+        (remote.accounts || []).forEach(function (a) {
+          items.push({ label: a.identifier + ' (' + fmt.n(a.events) + ' events)', meta: 'Account', icon: 'admin', run: function () { SOC.go('entity', { identifier: a.identifier }); } });
+        });
+      }
+      views.forEach(function (v) {
+        if (!ql || v.label.toLowerCase().indexOf(ql) >= 0 || v.title.toLowerCase().indexOf(ql) >= 0 || v.group.toLowerCase().indexOf(ql) >= 0 || v.id.indexOf(ql) >= 0) {
+          items.push({ label: v.label, meta: v.group, icon: v.icon, run: function () { SOC.go(v.id); } });
+        }
+      });
+      if (active >= items.length) active = 0;
+      list.textContent = '';
+      if (!items.length) { list.appendChild(SOC.empty('No matching views or actions.')); return; }
+      items.forEach(function (it, idx) {
+        var btn = h('button', { type: 'button', class: 'palette-item', role: 'option', 'aria-selected': String(idx === active),
+          onclick: function () { close(); it.run(); } },
+          it.icon ? icon(it.icon) : icon('entity'),
+          h('span', { class: 'palette-lbl' }, it.label),
+          h('span', { class: 'palette-meta' }, it.meta));
+        btn.addEventListener('mouseenter', function () { active = idx; highlight(); });
+        list.appendChild(btn);
+      });
+    }
+    function highlight() {
+      Array.prototype.forEach.call(list.children, function (el, idx) {
+        el.setAttribute('aria-selected', String(idx === active));
+        if (idx === active && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
+      });
+    }
+    function close() {
+      if (!paletteOpen) return;
+      paletteOpen = false;
+      if (searchTimer) clearTimeout(searchTimer);
+      document.removeEventListener('keydown', onKey, true);
+      wrap.remove();
+      if (prev && prev.focus) prev.focus();
+    }
+    function onKey(e) {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); if (items.length) { active = (active + 1) % items.length; highlight(); } }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); if (items.length) { active = (active - 1 + items.length) % items.length; highlight(); } }
+      else if (e.key === 'Enter' && items[active]) { e.preventDefault(); var fn = items[active].run; close(); fn(); }
+    }
+    input.addEventListener('input', function () {
+      active = 0;
+      var q = input.value.trim();
+      if (searchTimer) clearTimeout(searchTimer);
+      if (q.length < 2) { remote = { cases: [], ips: [], accounts: [] }; renderList(); return; }
+      renderList();
+      var mine = ++searchSeq;
+      searchTimer = setTimeout(function () {
+        SOC.api.get('/socperson/api/search', { q: q }, true, true).then(function (r) {
+          if (mine !== searchSeq || !paletteOpen) return;
+          remote = r || { cases: [], ips: [], accounts: [] };
+          renderList();
+        }).catch(function () { /* keep local results */ });
+      }, 220);
+    });
+    wrap.addEventListener('click', function (e) { if (e.target === wrap) close(); });
+    document.addEventListener('keydown', onKey, true);
+    renderList();
+    input.focus();
+  };
+
+  SOC.openShortcuts = function () {
+    var rows = [
+      ['Ctrl + K / ⌘ + K', 'Quick jump to any view, IP, or account'],
+      ['/', 'Focus search / filter input on the current view'],
+      ['R', 'Refresh the current view and pulse'],
+      ['P', 'Pause or resume automatic live view updates'],
+      ['?', 'Show this keyboard shortcuts reference'],
+      ['Esc', 'Close open drawer, quick jump, or dialog']
+    ];
+    var grid = h('div', { class: 'shortcuts-grid' }, rows.map(function (r) {
+      return h('div', { class: 'shortcut-row' }, h('kbd', null, r[0]), h('span', null, r[1]));
+    }));
+    SOC.drawer.open('Keyboard shortcuts', h('div', { class: 'stack' },
+      h('p', { class: 'note' }, 'Shortcuts work anywhere outside text inputs and dialogs.'),
+      grid));
+  };
 
   SOC.start = function () {
     buildNav();
@@ -726,8 +945,17 @@
       route();
     }
     refreshBtn.addEventListener('click', triggerRefresh);
+    var cmdBtn = document.getElementById('cmdBtn');
+    if (cmdBtn) cmdBtn.addEventListener('click', SOC.openPalette);
+    var helpBtn = document.getElementById('helpBtn');
+    if (helpBtn) helpBtn.addEventListener('click', SOC.openShortcuts);
     document.addEventListener('keydown', function (e) {
-      if (e.ctrlKey || e.metaKey || e.altKey || SOC.drawer.isOpen()) return;
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'k' || e.key === 'K')) {
+        e.preventDefault();
+        SOC.openPalette();
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey || SOC.drawer.isOpen() || paletteOpen) return;
       var tag = (e.target && e.target.tagName) || '';
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable)) return;
       if (e.key === '/') {
@@ -736,6 +964,12 @@
       } else if (e.key === 'r' || e.key === 'R') {
         e.preventDefault();
         triggerRefresh();
+      } else if (e.key === 'p' || e.key === 'P') {
+        e.preventDefault();
+        SOC.togglePause();
+      } else if (e.key === '?') {
+        e.preventDefault();
+        SOC.openShortcuts();
       }
     });
     document.getElementById('menuBtn').addEventListener('click', function () {

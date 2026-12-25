@@ -116,6 +116,7 @@ def shape_event(row, detail=False):
         d["extra"] = _extra(extra)
         d["mitre_detail"] = cls["mitre"]
         d["family_label"] = cls["family_label"]
+        d["mccumber"] = cls.get("mccumber")
     return d
 
 
@@ -334,9 +335,73 @@ def overview(hours=24):
     with read_cursor("att_master") as cur:
         cur.execute("SELECT status, COUNT(*) FROM soc_cases GROUP BY status")
         cases = dict(cur.fetchall())
-    out["cases"] = {"open": cases.get("open", 0) + cases.get("investigating", 0) + cases.get("contained", 0),
-                    "by_status": cases}
+        cur.execute(
+            "SELECT "
+            "COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '1 day'), "
+            "COUNT(*) FILTER (WHERE created_at < NOW() - INTERVAL '1 day' AND created_at >= NOW() - INTERVAL '3 days'), "
+            "COUNT(*) FILTER (WHERE created_at < NOW() - INTERVAL '3 days' AND created_at >= NOW() - INTERVAL '7 days'), "
+            "COUNT(*) FILTER (WHERE created_at < NOW() - INTERVAL '7 days') "
+            "FROM soc_cases WHERE status IN ('open','investigating','contained')"
+        )
+        lt1d, d1to3, d3to7, gt7d = cur.fetchone()
+    fp = cases.get("false_positive", 0)
+    res = cases.get("resolved", 0)
+    out["severity_breakdown"] = {
+        "critical": crit,
+        "error": err,
+        "warning": warn,
+        "info": max(0, total - crit - err - warn),
+    }
+    out["cases"] = {
+        "open": cases.get("open", 0) + cases.get("investigating", 0) + cases.get("contained", 0),
+        "total": sum(cases.values()),
+        "by_status": cases,
+        "open_by_age": {"lt1d": lt1d, "d1to3": d1to3, "d3to7": d3to7, "gt7d": gt7d},
+        "false_positive_rate": round(fp / (fp + res), 3) if (fp + res) else None,
+    }
     return out
+
+
+def global_search(q, limit=6):
+    """Quick cross-entity search across cases, IPs, and accounts."""
+    term = (q or "").strip()
+    if len(term) < 2:
+        return {"cases": [], "ips": [], "accounts": []}
+    like = "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    limit = max(1, min(int(limit), 15))
+    cases_out = []
+    with read_cursor("att_master") as cur:
+        case_id = int(term[1:]) if term.startswith("#") and term[1:].isdigit() else (int(term) if term.isdigit() else None)
+        if case_id is not None:
+            cur.execute(
+                "SELECT id, title, severity, status FROM soc_cases WHERE id=%s OR title ILIKE %s ORDER BY id DESC LIMIT %s",
+                (case_id, like, limit),
+            )
+        else:
+            cur.execute(
+                "SELECT id, title, severity, status FROM soc_cases WHERE title ILIKE %s OR assignee ILIKE %s ORDER BY updated_at DESC LIMIT %s",
+                (like, like, limit),
+            )
+        cases_out = [{"id": r[0], "title": r[1], "severity": r[2], "status": r[3]} for r in cur.fetchall()]
+    ips_out, accounts_out = [], []
+    with read_cursor("public") as cur:
+        ev, ep = soc_scope.events_cte(cur, 24 * 30)
+        cur.execute(
+            ev + "SELECT ip, COUNT(*) FROM ev WHERE created_at >= NOW() - INTERVAL '30 days' "
+            "AND ip IS NOT NULL AND ip ILIKE %s GROUP BY ip ORDER BY 2 DESC LIMIT %s",
+            ep + [like, limit],
+        )
+        ip_rows = cur.fetchall()
+        banned = _banned_set(cur, [r[0] for r in ip_rows])
+        ips_out = [{"ip": ip, "events": c, "banned": ip in banned} for ip, c in ip_rows]
+        cur.execute(
+            ev + "SELECT identifier, COUNT(*) FROM ev WHERE created_at >= NOW() - INTERVAL '30 days' "
+            "AND identifier IS NOT NULL AND identifier NOT IN ('', 'None') AND identifier ILIKE %s "
+            "GROUP BY identifier ORDER BY 2 DESC LIMIT %s",
+            ep + [like, limit],
+        )
+        accounts_out = [{"identifier": ident, "events": c} for ident, c in cur.fetchall()]
+    return {"cases": cases_out, "ips": ips_out, "accounts": accounts_out}
 
 
 def pulse():
@@ -1430,6 +1495,27 @@ def _truthy(name, default=""):
     return os.environ.get(name, default).strip().lower() in ("1", "true", "yes", "on")
 
 
+_MCCUMBER_MAP = {
+    "env": {"state": "processing", "property": "integrity", "countermeasure": "policy"},
+    "secret": {"state": "transmission", "property": "confidentiality", "countermeasure": "technology"},
+    "enc": {"state": "storage", "property": "confidentiality", "countermeasure": "technology"},
+    "proxy": {"state": "transmission", "property": "integrity", "countermeasure": "technology"},
+    "dbsplit": {"state": "storage", "property": "integrity", "countermeasure": "policy"},
+    "liveness": {"state": "processing", "property": "integrity", "countermeasure": "technology"},
+    "location": {"state": "processing", "property": "integrity", "countermeasure": "policy"},
+    "consent": {"state": "storage", "property": "confidentiality", "countermeasure": "human"},
+    "captcha": {"state": "transmission", "property": "availability", "countermeasure": "human"},
+    "socnet": {"state": "transmission", "property": "confidentiality", "countermeasure": "technology"},
+    "soclogin": {"state": "processing", "property": "confidentiality", "countermeasure": "human"},
+    "alerts": {"state": "transmission", "property": "availability", "countermeasure": "policy"},
+    "anchors": {"state": "storage", "property": "integrity", "countermeasure": "policy"},
+    "scope": {"state": "processing", "property": "integrity", "countermeasure": "policy"},
+    "loki": {"state": "storage", "property": "availability", "countermeasure": "technology"},
+    "firewall": {"state": "transmission", "property": "availability", "countermeasure": "technology"},
+    "retention": {"state": "storage", "property": "availability", "countermeasure": "policy"},
+}
+
+
 def posture():
     """Configuration checks computed from live settings. Reports only whether a
     control is on and where to change it -- never a secret or a secret's value."""
@@ -1438,7 +1524,8 @@ def posture():
     checks = []
 
     def add(cid, title, status, detail, fix=""):
-        checks.append({"id": cid, "title": title, "status": status, "detail": detail, "fix": fix})
+        mc = _MCCUMBER_MAP.get(cid, {"state": "processing", "property": "integrity", "countermeasure": "technology"})
+        checks.append({"id": cid, "title": title, "status": status, "detail": detail, "fix": fix, "mccumber": mc})
 
     add("env", "Production mode", "pass" if prod else "warn", f"APP_ENV is '{env}'.",
         "Set APP_ENV=production on every internet-facing deployment (development relaxes OTP and malware-scan checks).")
@@ -1532,7 +1619,26 @@ def posture():
     _retention_check(add)
     order = {"fail": 0, "warn": 1, "info": 2, "pass": 3}
     checks.sort(key=lambda c: order[c["status"]])
-    return {"checks": checks, "summary": {s: sum(1 for c in checks if c["status"] == s) for s in order}}
+
+    def _dim_counts(key, values):
+        out = {}
+        for v in values:
+            matched = [c for c in checks if c["mccumber"][key] == v]
+            out[v] = {
+                "total": len(matched),
+                "pass": sum(1 for c in matched if c["status"] == "pass"),
+                "warn": sum(1 for c in matched if c["status"] == "warn"),
+                "fail": sum(1 for c in matched if c["status"] == "fail"),
+                "info": sum(1 for c in matched if c["status"] == "info"),
+            }
+        return out
+
+    mccumber = {
+        "states": _dim_counts("state", ("transmission", "storage", "processing")),
+        "properties": _dim_counts("property", ("confidentiality", "integrity", "availability")),
+        "countermeasures": _dim_counts("countermeasure", ("technology", "policy", "human")),
+    }
+    return {"checks": checks, "summary": {s: sum(1 for c in checks if c["status"] == s) for s in order}, "mccumber": mccumber}
 
 
 def _retention_check(add):
@@ -1638,3 +1744,131 @@ def loki_query(query, minutes=60, limit=200):
             lines.append({"ts": int(ts), "labels": {k: str(v)[:80] for k, v in list(labels.items())[:8]}, "line": line[:2000]})
     lines.sort(key=lambda r: -r["ts"])
     return {"configured": True, "lines": lines[:limit], "minutes": minutes}
+
+
+def xdr_overview(hours=24):
+    """Cross-layer XDR correlation across App, Endpoint/SIEM, Network/Firewall, and Identity."""
+    hours = hours_arg(hours)
+    app_ips = {}
+    app_total, app_high, app_det = 0, 0, 0
+    active_bans = 0
+    with read_cursor("public") as cur:
+        ev, ep = soc_scope.events_cte(cur, hours)
+        cur.execute(
+            ev + "SELECT COUNT(*), COUNT(*) FILTER (WHERE level IN ('ERROR','CRITICAL')), "
+            "COUNT(*) FILTER (WHERE event_type LIKE 'detection.%%') FROM ev WHERE " + _WINDOW,
+            ep + [hours],
+        )
+        app_total, app_high, app_det = cur.fetchone()
+        cur.execute(
+            ev + "SELECT ip, COUNT(*), COUNT(*) FILTER (WHERE level IN ('ERROR','CRITICAL')) "
+            "FROM ev WHERE " + _WINDOW + " AND ip IS NOT NULL GROUP BY ip ORDER BY 2 DESC LIMIT 100",
+            ep + [hours],
+        )
+        for ip, cnt, hi in cur.fetchall():
+            app_ips[ip] = {"events": cnt, "high": hi}
+        entries, _ = active_ban_entries(cur)
+        active_bans, _ = _count_bans(entries)
+
+    siem_total, siem_high = 0, 0
+    collectors, hosts, processes, siem_ips = [], [], [], {}
+    fw_total, fw_blocked, fw_ips = 0, 0, {}
+    with read_cursor("att_master") as cur:
+        cur.execute(
+            "SELECT COUNT(*), COUNT(*) FILTER (WHERE severity IN ('critical','high')) "
+            "FROM siem_events WHERE occurred_at >= NOW() - (%s * INTERVAL '1 hour')",
+            (hours,),
+        )
+        siem_total, siem_high = cur.fetchone()
+        cur.execute("SELECT collector, last_seen, events_total FROM siem_collectors ORDER BY last_seen DESC NULLS LAST")
+        collectors = [{"collector": c, "last_seen": iso(ls), "events_total": et} for c, ls, et in cur.fetchall()]
+        cur.execute(
+            "SELECT hostname, COUNT(*), COUNT(*) FILTER (WHERE severity IN ('critical','high')), MAX(occurred_at) "
+            "FROM siem_events WHERE occurred_at >= NOW() - (%s * INTERVAL '1 hour') AND hostname IS NOT NULL AND hostname <> '' "
+            "GROUP BY hostname ORDER BY 3 DESC, 2 DESC LIMIT 12",
+            (hours,),
+        )
+        hosts = [{"hostname": h, "events": c, "high": hi, "last_seen": iso(ts)} for h, c, hi, ts in cur.fetchall()]
+        cur.execute(
+            "SELECT process, COUNT(*) FROM siem_events "
+            "WHERE occurred_at >= NOW() - (%s * INTERVAL '1 hour') AND process IS NOT NULL AND process <> '' "
+            "GROUP BY process ORDER BY 2 DESC LIMIT 10",
+            (hours,),
+        )
+        processes = [{"process": p, "events": c} for p, c in cur.fetchall()]
+        cur.execute(
+            "SELECT src_ip::text, COUNT(*), COUNT(*) FILTER (WHERE severity IN ('critical','high')) "
+            "FROM siem_events WHERE occurred_at >= NOW() - (%s * INTERVAL '1 hour') AND src_ip IS NOT NULL "
+            "GROUP BY 1 ORDER BY 2 DESC LIMIT 100",
+            (hours,),
+        )
+        for ip, cnt, hi in cur.fetchall():
+            siem_ips[ip] = {"events": cnt, "high": hi}
+
+        cur.execute(
+            "SELECT COALESCE(SUM(hits), 0), "
+            "COALESCE(SUM(hits) FILTER (WHERE action IN ('block','ban','challenge')), 0) "
+            "FROM firewall_events WHERE occurred_at >= NOW() - (%s * INTERVAL '1 hour')",
+            (hours,),
+        )
+        fw_total, fw_blocked = cur.fetchone()
+        cur.execute(
+            "SELECT src_ip::text, COALESCE(SUM(hits), 0) FROM firewall_events "
+            "WHERE occurred_at >= NOW() - (%s * INTERVAL '1 hour') AND src_ip IS NOT NULL "
+            "GROUP BY 1 ORDER BY 2 DESC LIMIT 100",
+            (hours,),
+        )
+        for ip, cnt in cur.fetchall():
+            fw_ips[ip] = int(cnt)
+
+    # Correlate IPs seen across 2+ XDR layers (App, SIEM/EDR, Firewall)
+    all_ips = set(app_ips) | set(siem_ips) | set(fw_ips)
+    correlated = []
+    for ip in all_ips:
+        if _protected(ip):
+            continue
+        layers = []
+        total_hits = 0
+        if ip in app_ips:
+            layers.append("app")
+            total_hits += app_ips[ip]["events"]
+        if ip in siem_ips:
+            layers.append("siem")
+            total_hits += siem_ips[ip]["events"]
+        if ip in fw_ips:
+            layers.append("firewall")
+            total_hits += fw_ips[ip]
+        if len(layers) >= 2:
+            correlated.append({
+                "ip": ip,
+                "layers": layers,
+                "layer_count": len(layers),
+                "app_events": app_ips.get(ip, {}).get("events", 0),
+                "siem_events": siem_ips.get(ip, {}).get("events", 0),
+                "fw_hits": fw_ips.get(ip, 0),
+                "total": total_hits,
+            })
+    correlated.sort(key=lambda r: (-r["layer_count"], -r["total"]))
+
+    try:
+        risky = len(risky_sessions().get("sessions") or [])
+    except Exception:
+        risky = 0
+    try:
+        locks = locked_accounts().get("locked_now", 0)
+    except Exception:
+        locks = 0
+
+    return {
+        "hours": hours,
+        "pillars": {
+            "app": {"events": app_total, "high": app_high, "detections": app_det},
+            "endpoint": {"events": siem_total, "high": siem_high, "collectors": len(collectors), "hosts": len(hosts)},
+            "network": {"decisions": int(fw_total), "blocked": int(fw_blocked)},
+            "identity": {"risky_sessions": risky, "locked_accounts": locks, "active_bans": active_bans},
+        },
+        "correlated_ips": correlated[:25],
+        "hosts": hosts,
+        "processes": processes,
+        "collectors": collectors,
+    }

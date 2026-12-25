@@ -75,6 +75,28 @@ FAMILIES = {
     "other": "Other",
 }
 
+FAMILY_MCCUMBER = {
+    "auth": {"state": "transmission", "property": "confidentiality", "countermeasure": "technology"},
+    "access": {"state": "processing", "property": "confidentiality", "countermeasure": "policy"},
+    "waf": {"state": "transmission", "property": "integrity", "countermeasure": "technology"},
+    "honeypot": {"state": "transmission", "property": "availability", "countermeasure": "technology"},
+    "ratelimit": {"state": "transmission", "property": "availability", "countermeasure": "technology"},
+    "session": {"state": "transmission", "property": "confidentiality", "countermeasure": "technology"},
+    "detection": {"state": "processing", "property": "integrity", "countermeasure": "technology"},
+    "audit": {"state": "storage", "property": "integrity", "countermeasure": "policy"},
+    "data": {"state": "storage", "property": "confidentiality", "countermeasure": "policy"},
+    "privacy": {"state": "storage", "property": "confidentiality", "countermeasure": "human"},
+    "billing": {"state": "processing", "property": "integrity", "countermeasure": "policy"},
+    "attendance": {"state": "processing", "property": "integrity", "countermeasure": "human"},
+    "device": {"state": "processing", "property": "integrity", "countermeasure": "technology"},
+    "admin": {"state": "processing", "property": "confidentiality", "countermeasure": "human"},
+    "validation": {"state": "transmission", "property": "integrity", "countermeasure": "technology"},
+    "app": {"state": "processing", "property": "availability", "countermeasure": "technology"},
+    "frontend": {"state": "transmission", "property": "integrity", "countermeasure": "technology"},
+    "soc": {"state": "processing", "property": "integrity", "countermeasure": "human"},
+    "other": {"state": "processing", "property": "integrity", "countermeasure": "technology"},
+}
+
 # Refused sign-ins to the product, at every door (company users, their MFA code,
 # platform admins and theirs). The Overview "Failed logins" tile, its brief, the
 # live strip and the log analyser's brute-force / stuffing rules all count these.
@@ -330,15 +352,21 @@ def classify(event_type, level=None):
     if et in _EXACT:
         fam, label, tids = _EXACT[et]
         return {"family": fam, "family_label": FAMILIES[fam], "label": label,
-                "mitre": [_technique(t) for t in tids], "known": True}
+                "mitre": [_technique(t) for t in tids], "known": True,
+                "mccumber": FAMILY_MCCUMBER.get(fam, FAMILY_MCCUMBER["other"])}
     prefix = et.split(".", 1)[0] if et else ""
     if prefix in _PREFIX:
         fam, tids = _PREFIX[prefix]
         label = et.split(".", 1)[1].replace("_", " ").capitalize() if "." in et else et
         return {"family": fam, "family_label": FAMILIES[fam], "label": label,
-                "mitre": [_technique(t) for t in tids], "known": False}
+                "mitre": [_technique(t) for t in tids], "known": False,
+                "mccumber": FAMILY_MCCUMBER.get(fam, FAMILY_MCCUMBER["other"])}
     return {"family": "other", "family_label": FAMILIES["other"], "label": et or "(blank)",
-            "mitre": [], "known": False}
+            "mitre": [], "known": False, "mccumber": FAMILY_MCCUMBER["other"]}
+
+
+def mccumber_of(event_type):
+    return classify(event_type)["mccumber"]
 
 
 def family_of(event_type):

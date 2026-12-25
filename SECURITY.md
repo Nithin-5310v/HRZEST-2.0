@@ -44,3 +44,12 @@ machine-readable contact details at
 address shown lives in `blueprints/security_txt.py`, and reports are delivered
 to `CONTACT_MAILTO` (default noreply@hrzest.com), the address every email link
 on the website writes to.
+
+## Security Architecture Framework (McCumber Cube)
+
+HRZEST-2.0 aligns its technical controls, policy enforcement, human-factor
+safeguards, and live SOC telemetry/posture checks with the **McCumber Cube**
+(Information States: Transmission, Storage, Processing × Security Properties:
+Confidentiality, Integrity, Availability × Countermeasures: Technology, Policy &
+Practice, Human Factors). See [docs/MCCUMBER_CUBE.md](docs/MCCUMBER_CUBE.md) and
+`/socperson#/posture` for the live control matrix.

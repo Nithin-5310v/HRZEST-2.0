@@ -56,13 +56,13 @@
 
   function eventsTable(rows) {
     return SOC.table({
-      empty: 'No collector events match these filters in the selected window.', rows,
+      empty: 'No collector events match these filters in the selected window.', rows, sortable: true,
       onRow: (e) => SOC.drawer.open('SIEM event', eventDrawer(e)),
       columns: [
-        { label: 'When', render: (e) => whenShort(e.occurred_at) },
-        { label: 'Sev', render: (e) => SOC.chip(e.severity, SEV_CLS[e.severity] || 'plain') },
-        { label: 'Kind', render: (e) => KIND_LABEL[e.kind] || e.kind },
-        { label: 'Source', render: (e) => SOC.ipLink(e.src_ip) },
+        { label: 'When', sort: (e) => e.occurred_at || '', render: (e) => whenShort(e.occurred_at) },
+        { label: 'Sev', key: 'severity', render: (e) => SOC.chip(e.severity, SEV_CLS[e.severity] || 'plain') },
+        { label: 'Kind', key: 'kind', render: (e) => KIND_LABEL[e.kind] || e.kind },
+        { label: 'Source', key: 'src_ip', render: (e) => SOC.ipLink(e.src_ip) },
         { label: 'Account', cls: 'clip', key: 'account' },
         { label: 'Host', cls: 'clip', key: 'hostname' },
         { label: 'Rule', cls: 'clip mono', key: 'rule' },
@@ -116,12 +116,12 @@
             ? SOC.bars(o.top_rules.map((r) => ({ label: r.rule, value: r.hits })))
             : SOC.empty('No parser rule matched in this window.')),
           SOC.card('Collectors', SOC.table({
-            empty: 'Nothing has reported yet.', rows: o.collectors,
+            empty: 'Nothing has reported yet.', rows: o.collectors, sortable: true,
             onRow: (c) => SOC.go('siem', { hours, collector: c.collector }),
             columns: [
               { label: 'Collector', key: 'collector' },
-              { label: 'Events (lifetime)', num: true, render: (c) => fmt.n(c.events_total) },
-              { label: 'Last report', render: (c) => whenShort(c.last_seen) }
+              { label: 'Events (lifetime)', num: true, key: 'events_total', render: (c) => fmt.n(c.events_total) },
+              { label: 'Last report', sort: (c) => c.last_seen || '', render: (c) => whenShort(c.last_seen) }
             ]
           }))));
 
@@ -133,9 +133,12 @@
         const catSel = select([['', 'All categories']].concat(CATEGORIES), category, { 'aria-label': 'Category', onchange: applyFilters });
         const sevSel = select([['', 'All severities']].concat(SEVERITIES), severity, { 'aria-label': 'Severity', onchange: applyFilters });
         const qBox = h('input', { class: 'input', 'aria-label': 'Search lines', placeholder: 'Search line text…', value: q });
+        const savedSiem = SOC.savedFilters('soc.filters.siem', () => ({
+          kind: kindSel.value, category: catSel.value, severity: sevSel.value, q: qBox.value.trim()
+        }), (f) => SOC.go('siem', Object.assign({}, p, f)));
         const filters = h('form', { class: 'filters', onsubmit: (e2) => { e2.preventDefault(); applyFilters(); } },
           kindSel, catSel, sevSel, qBox, h('button', { class: 'btn', type: 'submit' }, 'Hunt'));
-        frag.appendChild(SOC.card('Collector events', h('div', null, filters, eventsTable(ev.events),
+        frag.appendChild(SOC.card('Collector events', h('div', null, savedSiem, filters, eventsTable(ev.events),
           ev.events.length >= PAGE ? h('p', { class: 'note' }, 'Showing the newest ' + PAGE + '. Narrow the filters to see older ones.') : null,
           SOC.can('analyst') && ev.events.length
             ? h('div', { class: 'row' }, h('a', { class: 'btn small', href: '/socperson/api/siem/events.csv?' + SOC.api.qs({ hours, kind, category, severity, collector, q }), download: true }, 'Export CSV'))

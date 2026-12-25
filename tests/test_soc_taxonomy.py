@@ -118,4 +118,20 @@ def test_tenant_hint():
     assert tax.tenant_hint("/super_admin/x") is None
     assert tax.tenant_hint("/socperson/api/overview") is None
     assert tax.tenant_hint("/index.php") is None         # looks like a file, not a slug
+
+
+def test_every_family_maps_to_mccumber_cube():
+    states = {"transmission", "storage", "processing"}
+    props = {"confidentiality", "integrity", "availability"}
+    measures = {"technology", "policy", "human"}
+    for fam in tax.FAMILIES:
+        mc = tax.FAMILY_MCCUMBER[fam]
+        assert mc["state"] in states
+        assert mc["property"] in props
+        assert mc["countermeasure"] in measures
+    assert tax.mccumber_of("waf.sqli_blocked") == {
+        "state": "transmission",
+        "property": "integrity",
+        "countermeasure": "technology",
+    }
     assert tax.tenant_hint("") is None and tax.tenant_hint(None) is None
