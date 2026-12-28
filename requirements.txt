@@ -48,7 +48,7 @@ redis>=8.2.1
 # behind a try/except ImportError, but it was never actually declared here,
 # meaning those four jobs may have been silently no-op-ing in any environment
 # where this wasn't separately installed by hand.
-apscheduler>=3.11.3
+apscheduler>=3.11.4
 
 # ── Malware scanning ──────────────────────────────────────────────────────────
 clamd>=1.0.2
