@@ -38,17 +38,17 @@ bcrypt>=5.1.0
 # Argon2id password hashing (utils/auth.py); bcrypt above stays for verifying
 # and upgrading existing hashes on login.
 argon2-cffi>=25.1.0
-pyotp>=2.12.4
+pyotp>=2.12.5
 
 # ── Cache / rate-limit backend ────────────────────────────────────────────────
-redis>=8.2.0
+redis>=8.2.1
 
 # ── Scheduled cron jobs (wsgi.py: daily attendance report, auto-debit sync,
 # billing dunning, salary disbursement prep) -- wsgi.py already imported this
 # behind a try/except ImportError, but it was never actually declared here,
 # meaning those four jobs may have been silently no-op-ing in any environment
 # where this wasn't separately installed by hand.
-apscheduler>=3.11.3
+apscheduler>=3.11.4
 
 # ── Malware scanning ──────────────────────────────────────────────────────────
 clamd>=1.0.2
