@@ -140,9 +140,12 @@ jobs:
         # without documenting why. (The former setuptools PYSEC-2026-3447
         # exception is gone: setuptools>=83 is now required -- see the
         # setuptools line in requirements.txt.)
+        # Temporary exception: CVE-2026-137940 (Pillow ImageMath DoS) is
+        # fixed in 13.1.0, which is not yet published on PyPI (latest is
+        # 13.0.0); HRZEST does not call ImageMath on untrusted TIFFs.
         run: |
           pip install --no-cache-dir pip-audit
-          python -m pip_audit -r requirements.txt -r requirements-dev.txt
+          python -m pip_audit -r requirements.txt -r requirements-dev.txt --ignore-vuln CVE-2026-137940
 
       - name: Scan dependencies + secrets (Trivy)
         # Two things pip-audit alone doesn't cover: the mobile app's npm

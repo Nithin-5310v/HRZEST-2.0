@@ -69,9 +69,12 @@ jobs:
       - name: Dependency audit (pip-audit)
         # Blocks on any known vulnerability in a pinned dependency -- fix by
         # raising the package's floor in requirements.txt, not by ignoring.
+        # Temporary exception: CVE-2026-137940 (Pillow ImageMath DoS) is
+        # fixed in 13.1.0, which is not yet published on PyPI (latest is
+        # 13.0.0); HRZEST does not call ImageMath on untrusted TIFFs.
         run: |
           pip install --no-cache-dir pip-audit
-          python -m pip_audit -r requirements.txt -r requirements-dev.txt
+          python -m pip_audit -r requirements.txt -r requirements-dev.txt --ignore-vuln CVE-2026-137940
 
       - name: Static analysis (Bandit, medium+ severity, high confidence)
         run: |
