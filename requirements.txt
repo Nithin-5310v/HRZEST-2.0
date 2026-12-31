@@ -59,7 +59,7 @@ clamd>=1.0.2
 maxminddb>=3.3.0
 
 # ── Utilities ─────────────────────────────────────────────────────────────────
-python-dotenv>=1.2.4
+python-dotenv>=1.2.5
 python-json-logger>=4.2.0
 setuptools>=84.2.1
 # PYSEC-2026-3447 is fixed only in setuptools>=83, which no longer ships
